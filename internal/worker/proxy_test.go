@@ -705,8 +705,19 @@ func TestProxyBoundsTheBodiesItHolds(t *testing.T) {
 			t.Errorf("held call: %d, want 200", c)
 		}
 	}
-	// Released: the run fits again.
-	if resp := fx.claudeCall(run.ID, token, "v1/messages", body, nil); resp.StatusCode != http.StatusOK {
-		t.Errorf("after release: %d, want 200", resp.StatusCode)
+	// Released: the run fits again. The worker can read a response before
+	// its handler returns the budget, so allow a moment.
+	code, deadline := 0, time.Now().Add(5*time.Second)
+	for code != http.StatusOK && time.Now().Before(deadline) {
+		resp := fx.claudeCall(run.ID, token, "v1/messages", body, nil)
+		_ = resp.Body.Close()
+		if code = resp.StatusCode; code == http.StatusTooManyRequests {
+			time.Sleep(10 * time.Millisecond)
+		} else if code != http.StatusOK {
+			break
+		}
+	}
+	if code != http.StatusOK {
+		t.Errorf("after release: %d, want 200", code)
 	}
 }
