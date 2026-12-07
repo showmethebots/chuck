@@ -354,7 +354,7 @@ func validRepo(s string) bool {
 			return false
 		}
 		for _, r := range p {
-			if !(r == '-' || r == '_' || r == '.' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			if !strings.ContainsRune("-_.abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", r) {
 				return false
 			}
 		}
