@@ -1,0 +1,4 @@
+# Code owners, from ## Code owners in .claude/project-profile.md. GitHub uses
+# the first CODEOWNERS it finds in .github/, the repository root, then docs/,
+# from the base branch of each pull request. The last matching pattern wins.
+* @cwinters8
