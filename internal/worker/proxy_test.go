@@ -277,6 +277,8 @@ func TestProxyRefusesWithoutForwarding(t *testing.T) {
 		{"launching", launching.ID, mc.Env[EnvToken], "v1/messages", http.StatusUnauthorized},
 		{"outside v1", run.ID, token, "api/oauth/profile", http.StatusNotFound},
 		{"escaped dot-dot", run.ID, token, "v1/%2e%2e/api/oauth/profile", http.StatusNotFound},
+		{"batches", run.ID, token, "v1/messages/batches", http.StatusNotFound},
+		{"files", run.ID, token, "v1/files", http.StatusNotFound},
 	}
 	for _, c := range cases {
 		resp := fx.claudeCall(c.id, c.token, c.path, `{}`, nil)
@@ -361,5 +363,28 @@ func (fx *fixture) usageOf(id int64) memory.Run {
 			return r
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestProxyIgnoresAnEchoedCreditMessage(t *testing.T) {
+	fx := newFixture(t)
+	newUpstream(t, fx, jsonReply(http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) `+"`credit balance is too low`"+` for the anthropic-beta header"}}`))
+	run, token := fx.started(12)
+	_ = fx.claudeCall(run.ID, token, "v1/messages", `{}`, nil).Body.Close()
+	if until, _ := fx.store.APIKeyExhaustedUntil(fx.ctx); !until.IsZero() || len(fx.vs.got) != 0 {
+		t.Errorf("an echoed message marked the key exhausted: %v %+v", until, fx.vs.got)
+	}
+}
+
+func TestProxyPricesAnUnlistedModelAtTheDearest(t *testing.T) {
+	fx := newFixture(t)
+	newUpstream(t, fx, jsonReply(http.StatusOK, `{"model":"claude-unlisted","usage":{"input_tokens":1000000}}`))
+	run, token := fx.started(12)
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{}`, nil)
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	// The dearest input in testPrices is opus's $2, not the run's sonnet $1.
+	if r := fx.usageOf(run.ID); r.CostUSD != 2 {
+		t.Errorf("cost $%v, want $2", r.CostUSD)
 	}
 }

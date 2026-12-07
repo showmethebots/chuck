@@ -81,6 +81,17 @@ func (p Price) USD(input, output, cacheWrite, cacheRead int64) float64 {
 		float64(cacheWrite)*p.CacheWrite + float64(cacheRead)*p.CacheRead) / 1e6
 }
 
+// Dearest is the highest listed price of each kind, for usage on a model
+// with no price of its own; false when nothing is listed.
+func (s Spend) Dearest() (Price, bool) {
+	var d Price
+	for _, p := range s.Prices {
+		d.Input, d.Output = max(d.Input, p.Input), max(d.Output, p.Output)
+		d.CacheWrite, d.CacheRead = max(d.CacheWrite, p.CacheWrite), max(d.CacheRead, p.CacheRead)
+	}
+	return d, len(s.Prices) > 0
+}
+
 // PriceFor is the price of model, matched exactly or, for a dated model
 // id such as claude-x-1-20250101, by the longest listed prefix followed
 // by "-".

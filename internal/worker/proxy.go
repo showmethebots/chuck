@@ -102,8 +102,10 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 	// The path value is decoded, so an escaped "%2e%2e" arrives as "..":
 	// clean it before checking it stays under v1/.
 	rest := strings.TrimPrefix(path.Clean("/"+r.PathValue("rest")), "/")
-	if !strings.HasPrefix(rest, "v1/") {
-		refuse(w, http.StatusNotFound, "only /v1/ is proxied")
+	// Only what is metered: a batch or file call is billed later, outside
+	// any response the proxy can read.
+	if r.Method != http.MethodPost || (rest != "v1/messages" && rest != "v1/messages/count_tokens") {
+		refuse(w, http.StatusNotFound, "only POST /v1/messages and /v1/messages/count_tokens are proxied")
 		return
 	}
 	secret := m.Claude.APIKey
@@ -166,10 +168,12 @@ type apiError struct {
 
 // isBilling reports whether an error response says the credential is out
 // of credit: billing_error (402), or the 400 the API has used for a credit
-// balance too low.
+// balance too low, matched from the start of the message so text a worker
+// put in its request and the API echoed back cannot trigger it.
 func isBilling(status int, e apiError) bool {
 	return status == http.StatusPaymentRequired || e.Error.Type == "billing_error" ||
-		(status == http.StatusBadRequest && strings.Contains(strings.ToLower(e.Error.Message), "credit balance"))
+		(status == http.StatusBadRequest && e.Error.Type == "invalid_request_error" &&
+			strings.HasPrefix(e.Error.Message, "Your credit balance is too low"))
 }
 
 // watchResponse acts on an error response that says the run's credential
@@ -382,8 +386,10 @@ func (r *usageReader) finish() {
 func (m *Manager) recordUsage(run memory.Run, u usage) {
 	p, ok := m.Spend.PriceFor(u.Model)
 	if !ok {
-		p, ok = m.Spend.PriceFor(run.Model)
-		m.log().Warn("claude proxy: no price for the response's model; priced as the run's", "run", run.ID, "model", u.Model, "run_model", run.Model)
+		// The worker picks the model per request: never price an unlisted
+		// one below the dearest listed.
+		p, ok = m.Spend.Dearest()
+		m.log().Warn("claude proxy: no price for the response's model; priced at the dearest listed", "run", run.ID, "model", u.Model)
 	}
 	if !ok {
 		m.log().Error("claude proxy: no price; usage recorded at $0", "run", run.ID, "model", u.Model)
