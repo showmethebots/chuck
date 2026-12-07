@@ -70,7 +70,9 @@ true, not before.
   run's credential; anything else is refused before a byte goes upstream. Every response's usage is priced from
   `spend.prices` in `config/chuck.yaml`, and a launch on an unpriced
   model escalates and a response on an unlisted model is priced at the
-  dearest listed, so the spend caps never count a run as free. Which
+  dearest listed, and a response that ends without its final usage is
+  charged its request's `max_tokens` (a `v1/messages` call without one is
+  refused), so the spend caps never count a run as free. Which
   errors mean the API key cannot spend, and when it is next tried, is
   decided only in `worker.exhaustedUntil`: out of credit balance retries
   after a day (`CreditsResetAt`), a spend limit on the 1st of the next

@@ -114,7 +114,7 @@ func TestProxyMetersACompressedResponse(t *testing.T) {
 		}
 	})
 	run, token := fx.started(12)
-	resp := fx.claudeCall(run.ID, token, "v1/messages", `{}`, map[string]string{"Accept-Encoding": "br, gzip"})
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":64}`, map[string]string{"Accept-Encoding": "br, gzip"})
 	b, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), "msg_1") {
@@ -132,7 +132,7 @@ func TestProxySwapsTheRunTokenForTheAPIKey(t *testing.T) {
 	if run.Credential != memory.CredentialAPIKey {
 		t.Fatalf("credential %s", run.Credential)
 	}
-	resp := fx.claudeCall(run.ID, token, "v1/messages?beta=true", `{"model":"claude-sonnet-5-5"}`,
+	resp := fx.claudeCall(run.ID, token, "v1/messages?beta=true", `{"model":"claude-sonnet-5-5","max_tokens":64}`,
 		map[string]string{"Authorization": "Bearer " + token, "Cookie": "a=b", "Anthropic-Version": "2023-06-01"})
 	b, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
@@ -143,7 +143,7 @@ func TestProxySwapsTheRunTokenForTheAPIKey(t *testing.T) {
 		t.Fatalf("%d upstream requests", up.count())
 	}
 	got := up.reqs[0]
-	if got.URL.Path != "/v1/messages" || got.URL.RawQuery != "beta=true" || up.bodies[0] != `{"model":"claude-sonnet-5-5"}` {
+	if got.URL.Path != "/v1/messages" || got.URL.RawQuery != "beta=true" || up.bodies[0] != `{"model":"claude-sonnet-5-5","max_tokens":64}` {
 		t.Errorf("forwarded %s ?%s %q", got.URL.Path, got.URL.RawQuery, up.bodies[0])
 	}
 	if got.Header.Get("X-Api-Key") != "sk-test-console-key" || got.Header.Get("Authorization") != "" || got.Header.Get("Cookie") != "" {
@@ -181,7 +181,7 @@ func TestProxyOAuthRunSendsTheBearerToken(t *testing.T) {
 	if run.Credential != memory.CredentialOAuth {
 		t.Fatalf("credential %s", run.Credential)
 	}
-	resp := fx.claudeCall(run.ID, token, "v1/messages", `{}`, map[string]string{"Anthropic-Beta": "some-beta"})
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":64}`, map[string]string{"Anthropic-Beta": "some-beta"})
 	_ = resp.Body.Close()
 	got := up.reqs[0]
 	if got.Header.Get("Authorization") != "Bearer oauth-test-token" || got.Header.Get("X-Api-Key") != "" {
@@ -209,7 +209,7 @@ func TestProxyStreams(t *testing.T) {
 		_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
 	})
 	run, token := fx.started(12)
-	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"stream":true}`, nil)
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":64,"stream":true}`, nil)
 	br := bufio.NewReader(resp.Body)
 	first, err := br.ReadString('\n')
 	if err != nil || first != "event: message_start\n" {
@@ -246,7 +246,7 @@ func TestProxyBillingErrorRelaunchesOnOAuth(t *testing.T) {
 			fx := newFixture(t)
 			newUpstream(t, fx, reply)
 			run, token := fx.started(12)
-			resp := fx.claudeCall(run.ID, token, "v1/messages", `{}`, nil)
+			resp := fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":64}`, nil)
 			b, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
 			if resp.StatusCode < 400 || !strings.Contains(string(b), "error") {
@@ -281,7 +281,7 @@ func TestProxyOAuthFailureLeavesNoCredential(t *testing.T) {
 	newUpstream(t, fx, jsonReply(http.StatusUnauthorized, `{"type":"error","error":{"type":"authentication_error","message":"invalid"}}`))
 	_ = fx.store.SetAPIKeyExhaustedUntil(fx.ctx, CreditsResetAt(fx.now), fx.now)
 	run, token := fx.started(12)
-	_ = fx.claudeCall(run.ID, token, "v1/messages", `{}`, nil).Body.Close()
+	_ = fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":64}`, nil).Body.Close()
 	if len(fx.vs.got) != 1 || !fx.vs.got[0].Escalate || !strings.Contains(fx.vs.got[0].Err, "no working Claude credential") {
 		t.Errorf("verdicts %+v", fx.vs.got)
 	}
@@ -294,7 +294,7 @@ func TestProxyOtherErrorsPassThrough(t *testing.T) {
 	fx := newFixture(t)
 	newUpstream(t, fx, jsonReply(http.StatusTooManyRequests, `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`))
 	run, token := fx.started(12)
-	resp := fx.claudeCall(run.ID, token, "v1/messages", `{}`, nil)
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":64}`, nil)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests || len(fx.vs.got) != 0 || fx.run(run.ID).Status != memory.RunRunning {
 		t.Errorf("a rate limit ended the run: %d %+v", resp.StatusCode, fx.vs.got)
@@ -325,7 +325,7 @@ func TestProxyRefusesWithoutForwarding(t *testing.T) {
 		{"files", run.ID, token, "v1/files", http.StatusNotFound},
 	}
 	for _, c := range cases {
-		resp := fx.claudeCall(c.id, c.token, c.path, `{}`, nil)
+		resp := fx.claudeCall(c.id, c.token, c.path, `{"max_tokens":64}`, nil)
 		_ = resp.Body.Close()
 		if resp.StatusCode != c.want {
 			t.Errorf("%s: %d, want %d", c.name, resp.StatusCode, c.want)
@@ -335,7 +335,7 @@ func TestProxyRefusesWithoutForwarding(t *testing.T) {
 	if code, _ := fx.postVerdict(other, otherToken, VerdictPost{Error: "gave up", ExitCode: new(int)}, nil); code != http.StatusOK {
 		t.Fatalf("verdict %d", code)
 	}
-	resp := fx.claudeCall(other.ID, otherToken, "v1/messages", `{}`, nil)
+	resp := fx.claudeCall(other.ID, otherToken, "v1/messages", `{"max_tokens":64}`, nil)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("after close: %d", resp.StatusCode)
@@ -445,7 +445,7 @@ func TestProxyIgnoresAnEchoedCreditMessage(t *testing.T) {
 	fx := newFixture(t)
 	newUpstream(t, fx, jsonReply(http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) `+"`credit balance is too low`"+` for the anthropic-beta header"}}`))
 	run, token := fx.started(12)
-	_ = fx.claudeCall(run.ID, token, "v1/messages", `{}`, nil).Body.Close()
+	_ = fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":64}`, nil).Body.Close()
 	if until, _ := fx.store.APIKeyExhaustedUntil(fx.ctx); !until.IsZero() || len(fx.vs.got) != 0 {
 		t.Errorf("an echoed message marked the key exhausted: %v %+v", until, fx.vs.got)
 	}
@@ -455,7 +455,7 @@ func TestProxyPricesAnUnlistedModelAtTheDearest(t *testing.T) {
 	fx := newFixture(t)
 	newUpstream(t, fx, jsonReply(http.StatusOK, `{"model":"claude-unlisted","usage":{"input_tokens":1000000}}`))
 	run, token := fx.started(12)
-	resp := fx.claudeCall(run.ID, token, "v1/messages", `{}`, nil)
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":64}`, nil)
 	_, _ = io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	// The dearest input in testPrices is opus's $2, not the run's sonnet $1.
@@ -477,11 +477,74 @@ func TestProxyMetersACutOffStream(t *testing.T) {
 		panic(http.ErrAbortHandler) // the connection drops mid-stream
 	})
 	run, token := fx.started(12)
-	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"stream":true}`, nil)
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":64,"stream":true}`, nil)
 	_, _ = io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	r := fx.usageOf(run.ID)
 	if r.OutputTokens < int64(len(text))/streamDeltaBytesPerToken || r.InputTokens != 100 {
 		t.Errorf("usage in %d out %d, want 100 in and at least %d out", r.InputTokens, r.OutputTokens, len(text)/streamDeltaBytesPerToken)
+	}
+}
+
+// Omitted thinking streams an empty thinking_delta and a signature, yet is
+// billed as output: a stream cut off before its message_delta is charged
+// the request's max_tokens.
+func TestProxyMetersACutOffOmittedThinkingStream(t *testing.T) {
+	fx := newFixture(t)
+	newUpstream(t, fx, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}\n\n")
+		_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}}\n\n")
+		_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"c2ln\"}}\n\n")
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	})
+	run, token := fx.started(12)
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":32000,"stream":true}`, nil)
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if r := fx.usageOf(run.ID); r.OutputTokens != 32000 || r.InputTokens != 100 {
+		t.Errorf("usage in %d out %d, want 100 in and 32000 out", r.InputTokens, r.OutputTokens)
+	}
+}
+
+// A non-streamed response cut off before its usage is charged max_tokens.
+func TestProxyMetersACutOffJSONResponse(t *testing.T) {
+	fx := newFixture(t)
+	newUpstream(t, fx, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","content":[`)
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	})
+	run, token := fx.started(12)
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"max_tokens":4096}`, nil)
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if r := fx.usageOf(run.ID); r.OutputTokens != 4096 || r.CostUSD == 0 {
+		t.Errorf("usage $%v out %d, want 4096 out at a price", r.CostUSD, r.OutputTokens)
+	}
+}
+
+// A messages call without a readable, positive max_tokens is refused
+// before anything goes upstream; count_tokens needs none.
+func TestProxyNeedsMaxTokens(t *testing.T) {
+	fx := newFixture(t)
+	up := newUpstream(t, fx, jsonReply(http.StatusOK, `{"input_tokens":5}`))
+	run, token := fx.started(12)
+	for _, body := range []string{`{}`, `{"max_tokens":0}`, `{"max_tokens":"64"}`, `not json`} {
+		resp := fx.claudeCall(run.ID, token, "v1/messages", body, nil)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", body, resp.StatusCode)
+		}
+	}
+	if up.count() != 0 {
+		t.Fatalf("%d requests were forwarded", up.count())
+	}
+	resp := fx.claudeCall(run.ID, token, "v1/messages/count_tokens", `{"messages":[]}`, nil)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || up.count() != 1 || up.bodies[0] != `{"messages":[]}` {
+		t.Errorf("count_tokens: %d, %d forwarded", resp.StatusCode, up.count())
 	}
 }

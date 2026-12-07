@@ -115,7 +115,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`. Build and sweep: contents, pull requests, issues write. Review: pull requests write. Validate: read only. GitHub caps the TTL at 1 h, below build's wall clock, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
 | Humans | Dashboard login, labels that start or approve stages, feedback the sweep acts on | GitHub user ids in `config/chuck.yaml`. One entry to start. |
-| Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when credits are exhausted. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
+| Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
 chuck's own comments carry a hidden marker (`<!-- loop-verdict ... -->`)
 for the audit trail on GitHub. chuck never reads markers back; counts come
@@ -463,7 +463,11 @@ token hash and that the run is `running`, replaces the auth header with
 the credential chosen for the run (`x-api-key` for the Console key,
 `Authorization: Bearer` for the OAuth token), streams the request to
 `api.anthropic.com` and the response back, and records usage from the
-response for `spend`. A credential a prompt-injected worker exfiltrates is
+response for `spend`. A `v1/messages` request must carry a positive
+`max_tokens`; a response that ends without its final usage (a dropped
+connection, or a worker hanging up) is charged that ceiling as output, or
+the estimate from its streamed deltas if higher, so cutting a call short
+never makes it free. A credential a prompt-injected worker exfiltrates is
 therefore the run token, which stops working at the verdict. The proxy
 is a `httputil.ReverseProxy` with streaming on; with `wip_limit: 1` the
 traffic is one session's. The run page shows requests and tokens through
@@ -684,18 +688,19 @@ the clock. Most tests live in `internal/loop`, `internal/worker` and `internal/w
   `auto_advance` off, Re-queue to `escalated_from`.
 - `internal/web`: OAuth (bad state, replayed code, user not in humans,
   PKCE mismatch), sessions (forged, expired, revoked, sliding), CSRF
-  (missing, wrong session, GET on an action), worker API (wrong token,
-  second verdict, verdict after close, token or proxy call after close,
-  oversized evidence, invalid schema), webhook (IP outside the ranges,
-  missing `Fly-Client-IP`, dev override, failed range refresh keeps the
-  list, bad signature, empty secret, duplicate, oversized body), evidence
-  served with sniffed types and never inline for HTML or SVG, CSP on
-  every page, every page with an empty and a full store.
+  (missing, wrong session, GET on an action), webhook (IP outside the
+  ranges, missing `Fly-Client-IP`, dev override, failed range refresh
+  keeps the list, bad signature, empty secret, duplicate, oversized
+  body), evidence served with sniffed types and never inline for HTML or
+  SVG, CSP on every page, every page with an empty and a full store.
 - `internal/worker`: spec and permissions per stage, `statuses` absent
   from every worker token, trusted-text filtering by author, watcher
   cases including stop-then-destroy, credit-exhausted relaunch, spend cap;
-  the proxy (header swap, streaming, usage recorded including a cut-off
-  stream, billing and spend-limit errors flagged, nothing forwarded after
+  the worker API (wrong token, second verdict, verdict after close, token
+  call after close, oversized evidence, invalid schema); the proxy
+  (header swap, streaming, usage recorded including a cut-off stream
+  charged its `max_tokens`, billing and spend-limit errors flagged, a
+  messages call without `max_tokens` refused, nothing forwarded after
   close or with a wrong token).
 - `cmd/chuck-worker`: against an httptest chuck with a fake `claude`;
   token refresh; the deadline path pushes and posts `timeout`; evidence

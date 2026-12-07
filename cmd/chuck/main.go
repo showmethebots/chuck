@@ -31,8 +31,9 @@
 //	LOOP_ENV_<OWNER>_<REPO>    a repo's validate credentials as dotenv lines, served only in a
 //	                           validate run's spec
 //	ANTHROPIC_API_KEY          the Console key the Claude proxy uses first; never given to a worker
-//	CLAUDE_CODE_OAUTH_TOKEN    the proxy's fallback once the key is out of credit; never given to a
-//	                           worker. With neither, every launch escalates
+//	CLAUDE_CODE_OAUTH_TOKEN    the proxy's fallback when the key is unset, out of credit or at a
+//	                           spend limit; never given to a worker. With neither, every
+//	                           launch escalates
 package main
 
 import (

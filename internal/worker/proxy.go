@@ -52,6 +52,9 @@ const (
 	// is estimated at. A token is usually 3 to 4 bytes of text, so 2
 	// overcounts on purpose.
 	streamDeltaBytesPerToken = 2
+	// maxRequestBody bounds a proxied request body, which is read whole to
+	// find its max_tokens. It matches the Messages API's own request limit.
+	maxRequestBody = 32 << 20
 )
 
 // creditRetry is how long an API key out of credit balance waits before it
@@ -145,6 +148,14 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(proxyReadTime))
+	// A response that ends with no final usage is charged its max_tokens
+	// as output, the ceiling on what it can bill (thinking included), so
+	// a messages call must name one chuck can read.
+	maxTokens, status, msg := readMaxTokens(r, rest == "v1/messages")
+	if status != 0 {
+		refuse(w, status, msg)
+		return
+	}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Path, pr.Out.URL.RawPath = "/"+rest, ""
@@ -169,7 +180,7 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 		Transport:     m.AnthropicTransport,
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
-			return m.watchResponse(run, resp)
+			return m.watchResponse(run, resp, maxTokens)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if !errors.Is(err, context.Canceled) {
@@ -179,6 +190,32 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	rp.ServeHTTP(w, r)
+}
+
+// readMaxTokens reads a proxied request's body, bounded by maxRequestBody,
+// puts it back for forwarding, and returns its max_tokens. When need is
+// set, a body whose max_tokens is missing or not positive is refused with
+// the status and message returned; the API would refuse it unbilled too.
+func readMaxTokens(r *http.Request, need bool) (int64, int, string) {
+	b, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody+1))
+	if err != nil {
+		return 0, http.StatusBadRequest, "unreadable request body"
+	}
+	if len(b) > maxRequestBody {
+		return 0, http.StatusRequestEntityTooLarge, "request body too large"
+	}
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	r.ContentLength = int64(len(b))
+	if !need {
+		return 0, 0, ""
+	}
+	var body struct {
+		MaxTokens int64 `json:"max_tokens"`
+	}
+	if json.Unmarshal(b, &body) != nil || body.MaxTokens <= 0 {
+		return 0, http.StatusBadRequest, "a messages request needs a positive max_tokens"
+	}
+	return body.MaxTokens, 0, ""
 }
 
 // apiError is the Anthropic API's error body.
@@ -219,8 +256,10 @@ func exhaustedUntil(status int, e apiError, now time.Time) (time.Time, bool) {
 }
 
 // watchResponse acts on an error response that says the run's credential
-// failed, and meters every other response's usage as it streams.
-func (m *Manager) watchResponse(run memory.Run, resp *http.Response) error {
+// failed, and meters every other response's usage as it streams. maxTokens
+// is the request's max_tokens, charged when the response ends without its
+// final usage.
+func (m *Manager) watchResponse(run memory.Run, resp *http.Response, maxTokens int64) error {
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 		resp.Body = struct {
@@ -233,8 +272,9 @@ func (m *Manager) watchResponse(run memory.Run, resp *http.Response) error {
 		return nil
 	}
 	resp.Body = &usageReader{
-		rc:  resp.Body,
-		sse: strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"),
+		rc:        resp.Body,
+		sse:       strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"),
+		maxTokens: maxTokens,
 		done: func(u usage) {
 			m.recordUsage(run, u)
 		},
@@ -316,9 +356,10 @@ func (u *usage) add(model string, j *usageJSON) {
 // the way: from each event of a stream, or from the whole body of a JSON
 // response. done runs once, at EOF or Close.
 type usageReader struct {
-	rc   io.ReadCloser
-	sse  bool
-	done func(usage)
+	rc        io.ReadCloser
+	sse       bool
+	maxTokens int64 // the request's max_tokens; 0 for count_tokens
+	done      func(usage)
 
 	u    usage
 	buf  []byte // the JSON body, or the stream's unfinished line
@@ -403,6 +444,7 @@ func (r *usageReader) event(line []byte) {
 			Text        string `json:"text"`
 			PartialJSON string `json:"partial_json"`
 			Thinking    string `json:"thinking"`
+			Signature   string `json:"signature"`
 		} `json:"delta"`
 	}
 	if json.Unmarshal(bytes.TrimSpace(data), &ev) != nil {
@@ -415,7 +457,7 @@ func (r *usageReader) event(line []byte) {
 		r.u.add("", ev.Usage)
 		r.final = r.final || ev.Usage != nil
 	case "content_block_delta":
-		r.deltaBytes += int64(len(ev.Delta.Text) + len(ev.Delta.PartialJSON) + len(ev.Delta.Thinking))
+		r.deltaBytes += int64(len(ev.Delta.Text) + len(ev.Delta.PartialJSON) + len(ev.Delta.Thinking) + len(ev.Delta.Signature))
 	}
 }
 
@@ -427,17 +469,23 @@ func (r *usageReader) finish() {
 			}
 			// A stream cut off before its message_delta (a dropped
 			// connection, or a worker hanging up on purpose) is still
-			// billed for what was generated: estimate it, overcounting.
-			if !r.final && r.deltaBytes > 0 {
+			// billed for what was generated, thinking included, and an
+			// omitted thinking block streams almost nothing: charge the
+			// request's max_tokens, or the delta estimate if higher.
+			if !r.final {
 				est := (r.deltaBytes + streamDeltaBytesPerToken - 1) / streamDeltaBytesPerToken
-				r.u.Output = max(r.u.Output, est)
+				r.u.Output = max(r.u.Output, est, r.maxTokens)
 			}
-		} else if !r.over {
+		} else {
 			var body struct {
 				Model string     `json:"model"`
 				Usage *usageJSON `json:"usage"`
 			}
-			if json.Unmarshal(r.buf, &body) == nil {
+			if r.over || json.Unmarshal(r.buf, &body) != nil || body.Usage == nil {
+				// No readable usage (cut off, or past maxUsageBody):
+				// charge max_tokens as output, at the dearest price.
+				r.u.Output = max(r.u.Output, r.maxTokens)
+			} else {
 				r.u.add(body.Model, body.Usage)
 			}
 		}
