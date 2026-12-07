@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -194,10 +195,19 @@ func TestProxyStreams(t *testing.T) {
 }
 
 func TestProxyBillingErrorRelaunchesOnOAuth(t *testing.T) {
-	for name, reply := range map[string]http.HandlerFunc{
-		"credit balance 400": jsonReply(http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}`),
-		"billing_error":      jsonReply(http.StatusPaymentRequired, `{"type":"error","error":{"type":"billing_error","message":"no"}}`),
+	nextDay := t0.Add(24 * time.Hour)
+	firstOfMonth := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		reply http.HandlerFunc
+		until time.Time
+	}{
+		"credit balance 400":  {jsonReply(http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}`), nextDay},
+		"billing_error":       {jsonReply(http.StatusPaymentRequired, `{"type":"error","error":{"type":"billing_error","message":"no"}}`), nextDay},
+		"tier spend cap 429":  {jsonReply(http.StatusTooManyRequests, `{"type":"error","error":{"type":"rate_limit_error","message":"spend limit","details":{"error_code":"enforced_spend_limit_reached"}}}`), firstOfMonth},
+		"own spend limit 400": {jsonReply(http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}}`), firstOfMonth},
+		"workspace limit 400": {jsonReply(http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits."}}`), firstOfMonth},
 	} {
+		reply := c.reply
 		t.Run(name, func(t *testing.T) {
 			fx := newFixture(t)
 			newUpstream(t, fx, reply)
@@ -216,8 +226,8 @@ func TestProxyBillingErrorRelaunchesOnOAuth(t *testing.T) {
 				t.Errorf("verdicts %+v", fx.vs.got)
 			}
 			until, _ := fx.store.APIKeyExhaustedUntil(fx.ctx)
-			if !until.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
-				t.Errorf("exhausted until %v", until)
+			if !until.Equal(c.until) {
+				t.Errorf("exhausted until %v, want %v", until, c.until)
 			}
 			if mc, _ := fx.fake.Get(r.MachineID); !mc.Destroyed {
 				t.Error("the machine was left running")
@@ -341,13 +351,44 @@ func TestLaunchCredentialChoice(t *testing.T) {
 }
 
 func TestCreditsResetAt(t *testing.T) {
+	in := time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)
+	if got, want := CreditsResetAt(in), time.Date(2027, 1, 1, 23, 59, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("CreditsResetAt(%v) = %v, want %v", in, got, want)
+	}
+}
+
+func TestSpendLimitResetAt(t *testing.T) {
 	for in, want := range map[time.Time]time.Time{
 		time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC):  time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC): time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC):    time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
 	} {
-		if got := CreditsResetAt(in); !got.Equal(want) {
-			t.Errorf("CreditsResetAt(%v) = %v, want %v", in, got, want)
+		if got := SpendLimitResetAt(in); !got.Equal(want) {
+			t.Errorf("SpendLimitResetAt(%v) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// Shapes close to an exhaustion error that are not one leave the
+// credential alone: the worker sees the error and retries as it would.
+func TestExhaustedUntilNearMisses(t *testing.T) {
+	for name, c := range map[string]struct {
+		status int
+		body   string
+	}{
+		"plain rate limit":        {429, `{"error":{"type":"rate_limit_error","message":"slow down"}}`},
+		"other 429 error code":    {429, `{"error":{"type":"rate_limit_error","message":"x","details":{"error_code":"something_else"}}}`},
+		"spend code on a 400":     {400, `{"error":{"type":"invalid_request_error","message":"x","details":{"error_code":"enforced_spend_limit_reached"}}}`},
+		"echoed spend limit text": {400, `{"error":{"type":"invalid_request_error","message":"Bad header: You have reached your specified API usage limits"}}`},
+		"spend text on a 429":     {429, `{"error":{"type":"rate_limit_error","message":"You have reached your specified API usage limits"}}`},
+		"overloaded":              {529, `{"error":{"type":"overloaded_error","message":"busy"}}`},
+	} {
+		var e apiError
+		if err := json.Unmarshal([]byte(c.body), &e); err != nil {
+			t.Fatal(err)
+		}
+		if until, ok := exhaustedUntil(c.status, e, t0); ok {
+			t.Errorf("%s: exhausted until %v", name, until)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"os"
 	"strings"
 	"testing"
 )
@@ -43,6 +44,31 @@ func envMap(m map[string]string) func(string) string { return func(k string) str
 func TestShippedChuckConfigParses(t *testing.T) {
 	if _, err := LoadChuck("../../config"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The spec's loop.json example names the models a repo starts on; the
+// shipped prices must cover them, or every launch on them escalates.
+func TestShippedPricesCoverTheSpecExample(t *testing.T) {
+	c, err := LoadChuck("../../config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("testdata/loop/valid/spec-example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := ParseLoop(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Models) == 0 {
+		t.Fatal("the spec example names no models")
+	}
+	for stage, model := range l.Models {
+		if _, ok := c.Spend.PriceFor(model); !ok {
+			t.Errorf("models.%s %q has no price in config/chuck.yaml", stage, model)
+		}
 	}
 }
 

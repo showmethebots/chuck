@@ -50,11 +50,26 @@ const (
 	maxSSELine = 1 << 20
 )
 
-// CreditsResetAt is when an API key that ran out of credit at now is next
-// tried: 00:00 UTC on the 1st of the next month, when the Console's
-// included credits are believed to renew. The one place to change if they
-// renew on another day.
+// creditRetry is how long an API key out of credit balance waits before it
+// is tried again. Purchased credits come back only with a purchase, and a
+// plan's monthly API credits on its own billing day, so chuck does not
+// guess the day: a retry that finds the balance still empty marks the key
+// again and relaunches on the OAuth token as the same attempt, and a
+// top-up is noticed within a day.
+const creditRetry = 24 * time.Hour
+
+// CreditsResetAt is when an API key that ran out of credit balance at now
+// is next tried: creditRetry later.
 func CreditsResetAt(now time.Time) time.Time {
+	return now.Add(creditRetry)
+}
+
+// SpendLimitResetAt is when an API key that reached a spend limit at now
+// is next tried: 00:00 UTC on the 1st of the next month, when the tier's
+// monthly spend cap resets. A limit the organization set itself may name
+// another date in its message; the 1st is the default, and a retry that
+// still finds the limit marks the key again.
+func SpendLimitResetAt(now time.Time) time.Time {
 	y, mo, _ := now.UTC().Date()
 	return time.Date(y, mo+1, 1, 0, 0, 0, 0, time.UTC)
 }
@@ -163,17 +178,36 @@ type apiError struct {
 	Error struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
+		Details struct {
+			ErrorCode string `json:"error_code"`
+		} `json:"details"`
 	} `json:"error"`
 }
 
-// isBilling reports whether an error response says the credential is out
-// of credit: billing_error (402), or the 400 the API has used for a credit
-// balance too low, matched from the start of the message so text a worker
-// put in its request and the API echoed back cannot trigger it.
-func isBilling(status int, e apiError) bool {
-	return status == http.StatusPaymentRequired || e.Error.Type == "billing_error" ||
-		(status == http.StatusBadRequest && e.Error.Type == "invalid_request_error" &&
-			strings.HasPrefix(e.Error.Message, "Your credit balance is too low"))
+// exhaustedUntil reports whether an error response says the credential
+// cannot spend, and when to try it again:
+//
+//   - out of credit balance: billing_error (402), or the 400 the API has
+//     used for a credit balance too low; tried again at CreditsResetAt.
+//   - at a spend limit: the 429 rate_limit_error whose details name
+//     enforced_spend_limit_reached (the tier's monthly cap, sent with no
+//     retry-after), or the 400 for a limit the organization or a workspace
+//     set; tried again at SpendLimitResetAt.
+//
+// Messages are matched from their start, so text a worker put in its
+// request and the API echoed back cannot trigger it.
+func exhaustedUntil(status int, e apiError, now time.Time) (time.Time, bool) {
+	invalid := status == http.StatusBadRequest && e.Error.Type == "invalid_request_error"
+	switch {
+	case status == http.StatusPaymentRequired || e.Error.Type == "billing_error",
+		invalid && strings.HasPrefix(e.Error.Message, "Your credit balance is too low"):
+		return CreditsResetAt(now), true
+	case status == http.StatusTooManyRequests && e.Error.Type == "rate_limit_error" &&
+		e.Error.Details.ErrorCode == "enforced_spend_limit_reached",
+		invalid && strings.HasPrefix(e.Error.Message, "You have reached your specified"):
+		return SpendLimitResetAt(now), true
+	}
+	return time.Time{}, false
 }
 
 // watchResponse acts on an error response that says the run's credential
@@ -201,25 +235,26 @@ func (m *Manager) watchResponse(run memory.Run, resp *http.Response) error {
 }
 
 // credentialFailed ends a run whose credential Claude refused. The API key
-// out of credit is marked exhausted until CreditsResetAt and the run
-// relaunches on the OAuth token as the same attempt; the OAuth token out
-// of credit or refused leaves no working credential.
+// out of credit or at a spend limit is marked exhausted until the date
+// exhaustedUntil gives, and the run relaunches on the OAuth token as the
+// same attempt; the OAuth token exhausted or refused leaves no working
+// credential.
 func (m *Manager) credentialFailed(run memory.Run, status int, e apiError) {
-	billing := isBilling(status, e)
-	authn := status == http.StatusUnauthorized || e.Error.Type == "authentication_error"
 	ctx := context.Background()
 	now := m.now()
+	until, exhausted := exhaustedUntil(status, e, now)
+	authn := status == http.StatusUnauthorized || e.Error.Type == "authentication_error"
 	var v loop.VerdictInput
 	var end memory.RunEnd
 	switch {
-	case run.Credential == memory.CredentialAPIKey && billing:
-		if err := m.Store.SetAPIKeyExhaustedUntil(ctx, CreditsResetAt(now), now); err != nil {
+	case run.Credential == memory.CredentialAPIKey && exhausted:
+		if err := m.Store.SetAPIKeyExhaustedUntil(ctx, until, now); err != nil {
 			m.log().Error("claude proxy: mark api key exhausted", "run", run.ID, "err", err.Error())
 			return
 		}
-		v = loop.VerdictInput{Err: "API key out of credit; relaunching on the OAuth token", SameAttempt: true}
+		v = loop.VerdictInput{Err: "API key out of credit or at a spend limit; relaunching on the OAuth token", SameAttempt: true}
 		end = memory.RunEnd{Status: memory.RunFailed, Reason: memory.ReasonCredits}
-	case run.Credential == memory.CredentialOAuth && (billing || authn):
+	case run.Credential == memory.CredentialOAuth && (exhausted || authn):
 		v = loop.VerdictInput{Err: errNoCredential.Reason + fmt.Sprintf(": the OAuth token got %d %s", status, oneLine(e.Error.Type, 60)), Escalate: true}
 		end = memory.RunEnd{Status: memory.RunFailed, Reason: "credential"}
 	default:
