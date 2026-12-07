@@ -115,8 +115,8 @@ proxy (version and boot count only) and `POST /webhooks/github`
 `hooks` ranges of `https://api.github.com/meta` (fetched at startup and
 daily, keeping the last good list, built-in `internal/github/hooks.txt`
 until the first fetch succeeds; every change is logged with the ranges
-added and removed, and the weekly `hook-ranges` workflow pushes a
-`hooks.txt` update to a branch and opens an issue for a person to PR) and answers 403 before reading the body or taking a read slot
+added and removed, and the weekly `hook-ranges` workflow opens an
+issue holding the new `hooks.txt` for a person to PR) and answers 403 before reading the body or taking a read slot
 when the sender is outside them or the header is missing or repeated.
 `CHUCK_WEBHOOK_ALLOW_ANY_IP=1` skips that check for local runs behind a
 tunnel and is logged at Warn on startup; it must never be set in
@@ -143,8 +143,8 @@ deploy token that only the CI `deploy` job can reach, through the
 never enter the repo. The `ci` workflow runs on `pull_request` and its token
 is `contents: read`, so a fork PR can't reach either credential. The
 `hook-ranges` workflow runs only on a schedule or by dispatch, never on a
-PR. Its token can write contents and issues, it doesn't keep checkout
-credentials, and it can't open or approve PRs: "Allow GitHub Actions to
+PR. Its token can write issues only (contents stay read), it pushes no
+branch, it doesn't keep checkout credentials, and it can't open or approve PRs: "Allow GitHub Actions to
 create and approve pull requests" stays off, so no workflow can satisfy the
 human merge approval.
 
