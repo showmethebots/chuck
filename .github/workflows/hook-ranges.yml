@@ -2,8 +2,8 @@ name: hook-ranges
 
 # Weekly: compare internal/github/hooks.txt, the webhook source ranges chuck
 # boots with, to GitHub's current "hooks" list. When they differ, open an
-# issue holding the new file and its diff against main, or refresh the body
-# of the one this workflow already opened. A person puts the list in a PR,
+# issue holding the new file and its diff against the default branch, or
+# refresh the body of the one this workflow already opened. A person puts the list in a PR,
 # so CI runs and a human reviews the change. chuck also refreshes the list
 # at runtime and logs every change; this keeps the built-in copy current.
 #
@@ -28,6 +28,12 @@ permissions:
 
 jobs:
   check:
+    # A dispatch can name any ref; only the default branch's hooks.txt may
+    # reach an issue this token writes. A schedule always runs on the default
+    # branch, and its payload has no repository to compare with.
+    if: >-
+      github.event_name == 'schedule' ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,6 +43,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          BASE: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           file=internal/github/hooks.txt
@@ -62,7 +69,7 @@ jobs:
           cat "$RUNNER_TEMP/hooks.diff"
           sha=$(git rev-parse HEAD)
           {
-            printf "GitHub's \`hooks\` list at https://api.github.com/meta no longer matches \`%s\` on \`main\` (%s).\n\n" "$file" "$sha"
+            printf "GitHub's \`hooks\` list at https://api.github.com/meta no longer matches \`%s\` on \`%s\` (%s).\n\n" "$file" "$BASE" "$sha"
             printf 'Put the new file below in a PR and check the diff. An added range lets that range send webhooks; a removed one stops it. Check the ranges against the meta endpoint yourself: only this body is written by the workflow, and comments are not.\n\n'
             printf '### Diff\n\n```diff\n'
             cat "$RUNNER_TEMP/hooks.diff"
