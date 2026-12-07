@@ -80,8 +80,13 @@ type Manager struct {
 	// github.RevokeToken against api.github.com.
 	Revoke func(ctx context.Context, token string) error
 
-	mu     sync.Mutex
-	minted map[int64][]string // run id → GitHub tokens served, until the run ends
+	// ProxyMemory bounds the request bodies the Claude proxy holds at
+	// once; one run may hold half. Zero means 64 MiB.
+	ProxyMemory int64
+
+	mu       sync.Mutex
+	minted   map[int64][]string // run id → GitHub tokens served, until the run ends
+	proxyMem proxyBudget
 }
 
 var _ engine.Launcher = (*Manager)(nil)

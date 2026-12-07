@@ -383,7 +383,9 @@ there is nothing to ratchet for them.
 3. Machine size per stage from `loop.json` `machines`.
 
 Before any launch chuck checks spend against `config/chuck.yaml`; at the
-cap the item goes to `needs-human` with reason "budget".
+cap the item goes to `needs-human` with reason "budget". A stage whose
+model has no `spend.prices` entry escalates instead of launching, since
+its usage could not be priced.
 
 ### In the Machine
 
@@ -461,13 +463,23 @@ worker points at `/api/runs/{id}/anthropic/` on chuck, and the
 `ANTHROPIC_API_KEY` the worker sends is its run token. chuck checks the
 token hash and that the run is `running`, replaces the auth header with
 the credential chosen for the run (`x-api-key` for the Console key,
-`Authorization: Bearer` for the OAuth token), streams the request to
-`api.anthropic.com` and the response back, and records usage from the
-response for `spend`. A `v1/messages` request must carry a positive
+`Authorization: Bearer` for the OAuth token), forwards the request to
+`api.anthropic.com`, streams the response back, and records usage from
+the response for `spend`. Only `POST v1/messages` and
+`v1/messages/count_tokens` are forwarded; anything else gets 404, since a
+batch or file call is billed outside any response the proxy can read.
+The request body is read whole first (413 over 32 MiB, the API's own
+limit) to check its `max_tokens`, under a read deadline that is cleared
+once the body is in, so a long stream is never cut off. The bodies held
+at once are bounded (64 MiB overall, half of it per run); a request past
+that gets 429 with `Retry-After`, so a worker cannot run chuck out of
+memory. A `v1/messages` request must carry a positive
 `max_tokens`; a response that ends without its final usage (a dropped
 connection, or a worker hanging up) is charged that ceiling as output, or
-the estimate from its streamed deltas if higher, so cutting a call short
-never makes it free. A credential a prompt-injected worker exfiltrates is
+the estimate from its streamed deltas if higher. A call written upstream
+that fails before any response is charged `max_tokens` as output and
+one input token per 4 bytes of its body, at the dearest listed price.
+So cutting a call short never makes it free. A credential a prompt-injected worker exfiltrates is
 therefore the run token, which stops working at the verdict. The proxy
 is a `httputil.ReverseProxy` with streaming on; with `wip_limit: 1` the
 traffic is one session's. The run page shows requests and tokens through
@@ -663,10 +675,13 @@ the transition row, idempotent effects are retried on the tick, and
 | Worker | Machine gone without a verdict, or ten minutes past the deadline | Stopped with SIGTERM then destroyed; `error` verdict; same retry rule |
 | Worker | Verdict fails schema validation | 422; run becomes failed with the validation error quoted; escalates |
 | Worker | Proxy call after the run left `running`, or with a wrong token | 401; nothing forwarded |
+| Worker | Proxy call to any route but `POST v1/messages` or `v1/messages/count_tokens` | 404; nothing forwarded |
+| Worker | Proxied request bodies past the memory budget (64 MiB, half per run) | 429 with `Retry-After`; nothing forwarded |
 | Worker | API key out of credit or at a spend limit (seen at the proxy) | Relaunch on the OAuth token, same attempt; key retried after a day (credit) or on the 1st (spend limit); flag shown on `/spend` |
 | Worker | Both credentials fail | Every launch → `needs-human`, "no working Claude credential" |
 | Worker | Evidence over 20 MB | Verdict accepted, evidence dropped, run flagged |
 | Policy | Spend cap reached | `needs-human`, "budget"; raise by PR, then Re-queue |
+| Policy | Stage model has no `spend.prices` entry | Escalated before launch; add the price by PR, then Re-queue |
 | Policy | Stale item | Escalated by the tick with state and age |
 | Deploy | deploy-dev or deploy-prod fails | Escalated with the run link; prod rollback is manual |
 | Deploy | deploy-dev never fires | Sits in `merged` until stale, then escalates |

@@ -3,6 +3,7 @@ package worker
 import (
 	"bufio"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -546,5 +547,166 @@ func TestProxyNeedsMaxTokens(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || up.count() != 1 || up.bodies[0] != `{"messages":[]}` {
 		t.Errorf("count_tokens: %d, %d forwarded", resp.StatusCode, up.count())
+	}
+}
+
+// The read deadline covers reading the body only: a stream that outlasts
+// it still reaches the worker whole and is metered exactly.
+func TestProxyLongStreamOutlastsTheReadDeadline(t *testing.T) {
+	old := proxyReadTime
+	proxyReadTime = 200 * time.Millisecond
+	t.Cleanup(func() { proxyReadTime = old })
+	fx := newFixture(t)
+	newUpstream(t, fx, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(4 * proxyReadTime)
+		_, _ = io.WriteString(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7}}\n\n")
+	})
+	// With and without a Content-Length: a body of unknown length is read
+	// to EOF, which starts net/http's background read on the connection.
+	for i, sized := range []bool{true, false} {
+		run, token := fx.started(12 + i)
+		var body io.Reader = strings.NewReader(`{"max_tokens":32000,"stream":true}`)
+		if !sized {
+			body = io.MultiReader(body)
+		}
+		req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/api/runs/%d/anthropic/v1/messages", fx.srv.URL, run.ID), body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Api-Key", token)
+		resp, err := fx.srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || !strings.Contains(string(b), "message_delta") {
+			t.Fatalf("sized %v: stream cut off: %v, %q", sized, err, b)
+		}
+		if r := fx.usageOf(run.ID); r.OutputTokens != 7 || r.InputTokens != 100 {
+			t.Errorf("sized %v: usage in %d out %d, want 100 and 7", sized, r.InputTokens, r.OutputTokens)
+		}
+	}
+}
+
+// A messages call written upstream that fails before any response is
+// charged its max_tokens and an input estimate; a call refused before it
+// went upstream is not charged.
+func TestProxyMetersACallThatGotNoResponse(t *testing.T) {
+	fx := newFixture(t)
+	newUpstream(t, fx, func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler) // the connection resets before headers
+	})
+	run, token := fx.started(12)
+	body := `{"max_tokens":4096,"pad":"` + strings.Repeat("x", 4000) + `"}`
+	resp := fx.claudeCall(run.ID, token, "v1/messages", body, nil)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status %d, want 502", resp.StatusCode)
+	}
+	r := fx.usageOf(run.ID)
+	if r.OutputTokens != 4096 || r.InputTokens != int64(len(body))/inputBytesPerToken || r.CostUSD == 0 {
+		t.Errorf("usage $%v in %d out %d, want %d in and 4096 out at a price", r.CostUSD, r.InputTokens, r.OutputTokens, len(body)/inputBytesPerToken)
+	}
+
+	// Unreachable upstream: nothing was written, nothing is charged.
+	fx2 := newFixture(t)
+	up := newUpstream(t, fx2, jsonReply(http.StatusOK, messageReply))
+	up.srv.Close()
+	run2, token2 := fx2.started(12)
+	resp = fx2.claudeCall(run2.ID, token2, "v1/messages", `{"max_tokens":4096}`, nil)
+	_ = resp.Body.Close()
+	if r := fx2.usageOf(run2.ID); resp.StatusCode != http.StatusBadGateway || r.OutputTokens != 0 || r.CostUSD != 0 {
+		t.Errorf("unreachable: %d, usage $%v out %d, want 502 and nothing", resp.StatusCode, r.CostUSD, r.OutputTokens)
+	}
+}
+
+// A worker that cancels while upstream is still working (a long prefill)
+// is charged too.
+func TestProxyMetersAWorkerThatHangsUpBeforeAResponse(t *testing.T) {
+	fx := newFixture(t)
+	arrived := make(chan struct{})
+	release := make(chan struct{})
+	newUpstream(t, fx, func(http.ResponseWriter, *http.Request) {
+		close(arrived)
+		<-release
+	})
+	// After newUpstream, so it runs before the server's Close.
+	t.Cleanup(func() { close(release) })
+	run, token := fx.started(12)
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost,
+		fmt.Sprintf("%s/api/runs/%d/anthropic/v1/messages", fx.srv.URL, run.ID), strings.NewReader(`{"max_tokens":2048}`))
+	req.Header.Set("X-Api-Key", token)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if resp, err := fx.srv.Client().Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	<-arrived
+	cancel()
+	<-done
+	deadline := time.Now().Add(5 * time.Second)
+	for fx.usageOf(run.ID).OutputTokens == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r := fx.usageOf(run.ID); r.OutputTokens != 2048 {
+		t.Errorf("usage out %d, want 2048", r.OutputTokens)
+	}
+}
+
+// Request bodies held at once are bounded per run and overall; a request
+// past the budget gets 429 without going upstream.
+func TestProxyBoundsTheBodiesItHolds(t *testing.T) {
+	fx := newFixture(t)
+	fx.m.ProxyMemory = 2000 // 1000 per run
+	arrived := make(chan struct{}, 4)
+	release := make(chan struct{})
+	up := newUpstream(t, fx, func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		<-release
+		jsonReply(http.StatusOK, messageReply)(w, r)
+	})
+	run, token := fx.started(12)
+	other, otherToken := fx.started(13)
+	body := `{"max_tokens":64,"pad":"` + strings.Repeat("x", 700) + `"}`
+
+	results := make(chan int, 2)
+	call := func(id int64, tok string) {
+		resp := fx.claudeCall(id, tok, "v1/messages", body, nil)
+		_ = resp.Body.Close()
+		results <- resp.StatusCode
+	}
+	go call(run.ID, token)
+	<-arrived
+	// The same run is at its half of the budget.
+	if resp := fx.claudeCall(run.ID, token, "v1/messages", body, nil); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Errorf("same run: %d, want 429 with Retry-After", resp.StatusCode)
+	}
+	// Another run still fits.
+	go call(other.ID, otherToken)
+	<-arrived
+	// Overall the budget is now full.
+	third, thirdToken := fx.started(14)
+	if resp := fx.claudeCall(third.ID, thirdToken, "v1/messages", body, nil); resp.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("third run: %d, want 429", resp.StatusCode)
+	}
+	if up.count() != 2 {
+		t.Errorf("%d forwarded, want 2", up.count())
+	}
+	close(release)
+	for range 2 {
+		if c := <-results; c != http.StatusOK {
+			t.Errorf("held call: %d, want 200", c)
+		}
+	}
+	// Released: the run fits again.
+	if resp := fx.claudeCall(run.ID, token, "v1/messages", body, nil); resp.StatusCode != http.StatusOK {
+		t.Errorf("after release: %d, want 200", resp.StatusCode)
 	}
 }

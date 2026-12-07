@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
@@ -37,11 +39,14 @@ const DefaultAnthropicURL = "https://api.anthropic.com"
 // OAuth token, and a worker holds the run token as an API key.
 const oauthBeta = "oauth-2025-04-20"
 
+// proxyReadTime replaces the server's 30 s read timeout while a proxied
+// request's body is read: a long conversation is a large body. Once the
+// body is in, the deadline is cleared, so a long stream is not cut off. A
+// variable so a test can shorten it.
+var proxyReadTime = 10 * time.Minute
+
 // Proxy limits.
 const (
-	// proxyReadTime replaces the server's 30 s read timeout for a proxied
-	// request: a long conversation is a large body.
-	proxyReadTime = 10 * time.Minute
 	// maxUsageBody bounds how much of a non-streamed response is kept to
 	// read its usage, and maxErrorBody of an error response.
 	maxUsageBody = 4 << 20
@@ -55,7 +60,50 @@ const (
 	// maxRequestBody bounds a proxied request body, which is read whole to
 	// find its max_tokens. It matches the Messages API's own request limit.
 	maxRequestBody = 32 << 20
+	// defaultProxyMemory bounds the request bodies the proxy holds at
+	// once, across all runs; one run may hold half of it, enough for one
+	// body of maxRequestBody. A body is held until its response ends.
+	// Beside the webhook's 2×25 MB, it keeps the proxy well inside the
+	// Machine's 512 MB.
+	defaultProxyMemory = 2 * maxRequestBody
+	// inputBytesPerToken estimates the input of a messages call that got
+	// no response: about one token per 4 bytes of request JSON.
+	inputBytesPerToken = 4
 )
+
+// proxyBudget counts the request body bytes the proxy holds, overall and
+// per run.
+type proxyBudget struct {
+	mu    sync.Mutex
+	total int64
+	runs  map[int64]int64
+}
+
+// take reserves n bytes for run, or reports false when that would pass
+// limit overall, or limit/2 for the run.
+func (b *proxyBudget) take(run, n, limit int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.total+n > limit || b.runs[run]+n > limit/2 {
+		return false
+	}
+	if b.runs == nil {
+		b.runs = map[int64]int64{}
+	}
+	b.total += n
+	b.runs[run] += n
+	return true
+}
+
+// give returns n bytes run took.
+func (b *proxyBudget) give(run, n int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.total -= n
+	if b.runs[run] -= n; b.runs[run] <= 0 {
+		delete(b.runs, run)
+	}
+}
 
 // creditRetry is how long an API key out of credit balance waits before it
 // is tried again. Purchased credits come back only with a purchase, and a
@@ -147,7 +195,28 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusInternalServerError, "bad upstream")
 		return
 	}
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(proxyReadTime))
+	// Hold a body only within the memory budget. A body of unknown length
+	// reserves the most a body may be.
+	size := r.ContentLength
+	if size < 0 {
+		size = maxRequestBody
+	}
+	if size > maxRequestBody {
+		refuse(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	limit := m.ProxyMemory
+	if limit <= 0 {
+		limit = defaultProxyMemory
+	}
+	if !m.proxyMem.take(run.ID, size, limit) {
+		w.Header().Set("Retry-After", "5")
+		refuse(w, http.StatusTooManyRequests, "too many proxied requests in flight")
+		return
+	}
+	defer m.proxyMem.give(run.ID, size)
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(proxyReadTime))
 	// A response that ends with no final usage is charged its max_tokens
 	// as output, the ceiling on what it can bill (thinking included), so
 	// a messages call must name one chuck can read.
@@ -156,6 +225,25 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 		refuse(w, status, msg)
 		return
 	}
+	// The body is in. net/http's background read of the connection would
+	// still carry the deadline, and its timeout cancels the request
+	// mid-stream: clear it.
+	_ = rc.SetReadDeadline(time.Time{})
+	// A messages call written upstream that then fails before any
+	// response (the worker hangs up during a long prefill, or the
+	// connection resets) may still be billed: charge it max_tokens. A call
+	// that never reached upstream is not charged.
+	var sent atomic.Bool
+	if maxTokens > 0 {
+		r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
+			WroteRequest: func(i httptrace.WroteRequestInfo) {
+				if i.Err == nil {
+					sent.Store(true)
+				}
+			},
+		}))
+	}
+	bodyLen := r.ContentLength
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Path, pr.Out.URL.RawPath = "/"+rest, ""
@@ -186,6 +274,10 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 			if !errors.Is(err, context.Canceled) {
 				m.log().Warn("claude proxy", "run", run.ID, "err", err.Error())
 			}
+			if sent.Load() {
+				// No model named in a response: priced at the dearest.
+				m.recordUsage(run, usage{Input: bodyLen / inputBytesPerToken, Output: maxTokens})
+			}
 			refuse(w, http.StatusBadGateway, "upstream unreachable")
 		},
 	}
@@ -197,7 +289,16 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 // set, a body whose max_tokens is missing or not positive is refused with
 // the status and message returned; the API would refuse it unbilled too.
 func readMaxTokens(r *http.Request, need bool) (int64, int, string) {
-	b, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody+1))
+	var b []byte
+	var err error
+	if r.ContentLength >= 0 {
+		// Sized up front, so a large body is never held twice while a
+		// growing buffer is copied. The caller refused one over the limit.
+		b = make([]byte, r.ContentLength)
+		_, err = io.ReadFull(r.Body, b)
+	} else {
+		b, err = io.ReadAll(io.LimitReader(r.Body, maxRequestBody+1))
+	}
 	if err != nil {
 		return 0, http.StatusBadRequest, "unreadable request body"
 	}
