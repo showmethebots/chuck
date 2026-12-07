@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bufio"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,6 +92,38 @@ func (fx *fixture) claudeCall(runID int64, token, path, body string, hdr map[str
 
 const messageReply = `{"id":"msg_1","type":"message","model":"claude-sonnet-5-5-20261101","content":[],
 	"usage":{"input_tokens":1000,"output_tokens":200,"cache_creation_input_tokens":3000,"cache_read_input_tokens":4000}}`
+
+// A worker asking for a compressed response still gets its usage metered:
+// the proxy drops the worker's Accept-Encoding, so upstream sees only the
+// transport's own gzip, which the transport undoes before the meter.
+func TestProxyMetersACompressedResponse(t *testing.T) {
+	fx := newFixture(t)
+	newUpstream(t, fx, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch ae := r.Header.Get("Accept-Encoding"); {
+		case strings.Contains(ae, "br"):
+			w.Header().Set("Content-Encoding", "br")
+			_, _ = io.WriteString(w, "\x1b\x00not json")
+		case strings.Contains(ae, "gzip"):
+			w.Header().Set("Content-Encoding", "gzip")
+			zw := gzip.NewWriter(w)
+			_, _ = io.WriteString(zw, messageReply)
+			_ = zw.Close()
+		default:
+			_, _ = io.WriteString(w, messageReply)
+		}
+	})
+	run, token := fx.started(12)
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{}`, map[string]string{"Accept-Encoding": "br, gzip"})
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), "msg_1") {
+		t.Fatalf("the worker got %d %q", resp.StatusCode, b)
+	}
+	if r := fx.usageOf(run.ID); r.InputTokens != 8000 || r.OutputTokens != 200 {
+		t.Errorf("usage in %d out %d, want 8000 and 200", r.InputTokens, r.OutputTokens)
+	}
+}
 
 func TestProxySwapsTheRunTokenForTheAPIKey(t *testing.T) {
 	fx := newFixture(t)

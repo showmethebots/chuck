@@ -65,9 +65,9 @@ true, not before.
 - **Workers reach Claude only through the proxy.** `worker.serveAnthropic`
   forwards only `POST` `v1/messages` and `v1/messages/count_tokens`
   under `/api/runs/{id}/anthropic/`, only for a `running` run whose token
-  matches, strips the run token, `Authorization` and
-  `Cookie`, and sets the run's credential; anything else is refused
-  before a byte goes upstream. Every response's usage is priced from
+  matches, strips the run token, `Authorization`, `Cookie` and
+  `Accept-Encoding` (so usage is read from a plain body), and sets the
+  run's credential; anything else is refused before a byte goes upstream. Every response's usage is priced from
   `spend.prices` in `config/chuck.yaml`, and a launch on an unpriced
   model escalates and a response on an unlisted model is priced at the
   dearest listed, so the spend caps never count a run as free. Which

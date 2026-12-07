@@ -441,10 +441,16 @@ cap the item goes to `needs-human` with reason "budget".
   build 90m, validate 60m, others 30m), under an absolute ceiling in
   `config/chuck.yaml` (4h). Run duration per stage and timeout count are
   dashboard metrics.
-- Credit exhaustion: the proxy sees Claude's billing error directly. chuck
-  marks the run `failed` with reason `credits`, sets
-  `api_key_exhausted_until` to the 1st of next month, and relaunches the
-  same stage on the OAuth token as the same attempt.
+- Credit exhaustion: the proxy sees Claude's error directly. chuck marks
+  the run `failed` with reason `credits`, sets `api_key_exhausted_until`,
+  and relaunches the same stage on the OAuth token as the same attempt.
+  Out of credit balance (402 `billing_error`, or the 400 "Your credit
+  balance is too low") retries the key a day later: purchased credits
+  return only with a purchase and plan credits on the plan's billing day,
+  so chuck does not guess the day. A spend limit (the 429
+  `enforced_spend_limit_reached`, which has no `retry-after`, or the 400
+  "You have reached your specified ... usage limits") retries it at 00:00
+  UTC on the 1st of next month, when the tier's cap resets.
 - Running workers keep their image through a chuck deploy; `runs.image`
   records which ran.
 
@@ -591,6 +597,9 @@ workers:
 spend:
   monthly_usd: 100
   per_repo_monthly_usd: 60
+  prices:                      # USD per million tokens, by model
+    claude-opus-5-5: { input: 4, output: 20, cache_write: 8, cache_read: 0.20 }
+    claude-sonnet-5-5: { input: 2, output: 10, cache_write: 4, cache_read: 0.10 }
 tick: 30m
 webhook_retention: 720h
 ```
@@ -650,7 +659,7 @@ the transition row, idempotent effects are retried on the tick, and
 | Worker | Machine gone without a verdict, or ten minutes past the deadline | Stopped with SIGTERM then destroyed; `error` verdict; same retry rule |
 | Worker | Verdict fails schema validation | 422; run becomes failed with the validation error quoted; escalates |
 | Worker | Proxy call after the run left `running`, or with a wrong token | 401; nothing forwarded |
-| Worker | API key credits exhausted (seen at the proxy) | Relaunch on the OAuth token, same attempt; flag shown on `/spend` |
+| Worker | API key out of credit or at a spend limit (seen at the proxy) | Relaunch on the OAuth token, same attempt; key retried after a day (credit) or on the 1st (spend limit); flag shown on `/spend` |
 | Worker | Both credentials fail | Every launch → `needs-human`, "no working Claude credential" |
 | Worker | Evidence over 20 MB | Verdict accepted, evidence dropped, run flagged |
 | Policy | Spend cap reached | `needs-human`, "budget"; raise by PR, then Re-queue |

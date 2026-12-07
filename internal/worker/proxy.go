@@ -149,6 +149,10 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 			h.Del("X-Api-Key")
 			h.Del("Authorization")
 			h.Del("Cookie")
+			// The usage reader needs a plain body. With no Accept-Encoding
+			// of the worker's, the transport asks for gzip itself and
+			// decompresses before the reader sees it.
+			h.Del("Accept-Encoding")
 			if run.Credential == memory.CredentialOAuth {
 				h.Set("Authorization", "Bearer "+secret)
 				if b := h.Get("Anthropic-Beta"); !strings.Contains(b, oauthBeta) {
