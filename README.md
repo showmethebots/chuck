@@ -97,6 +97,7 @@ documents are current and which are history.
 
 ```text
 cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check)
+cmd/chuck-worker/   the worker image's entrypoint: spec, token, clone, claude, verdict
 internal/config/    config/chuck.yaml and per-repo .claude/loop.json: strict decoding, validation
 internal/loop/      the pure Transition function, stage prompts and verdict schemas
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
