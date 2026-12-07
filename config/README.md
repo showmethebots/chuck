@@ -3,7 +3,11 @@
 chuck-wide configuration, changed only by pull request.
 
 - `chuck.yaml`: the humans chuck trusts, the GitHub Apps it acts as, where
-  workers run, and the monthly spend caps. `${VAR}` is the only
+  workers run, the monthly spend caps, and `spend.prices`: what the
+  Claude proxy charges a run per million tokens, by model. A launch on a
+  model with no price escalates, and a response on an unlisted model is
+  priced at the dearest listed, so add a model here before a repo's
+  `loop.json` names it. `${VAR}` is the only
   substitution and resolves from the environment; `private_key` and
   `oauth_client_secret` may only be references.
 - `loop.schema.json`: the JSON Schema for a consumer repo's

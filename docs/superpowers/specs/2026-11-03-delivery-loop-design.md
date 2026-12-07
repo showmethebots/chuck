@@ -74,8 +74,8 @@ document and its successors in `docs/superpowers/specs/` are.
 | `internal/github` | App auth (JWT, installation tokens scoped per call), the REST calls the loop makes, the webhook receiver | `internal/events`, octokit in the sketch |
 | `internal/loop` | `Transition(item, repo, cfg, input, now) Result`, WIP and stale rules, embedded prompts and verdict schemas | `loop/dispatch.cjs`, `prep.sh` |
 | `internal/engine` | Webhook mapping, facts, the effect executor, the tick (reconciliation, retries, label drift), `loop.json` discovery | `loop/dispatch.cjs`, `prep.sh` |
-| `internal/worker` | Launch a Machine with a run token; serve it the spec and short-lived GitHub tokens; watch; stop and destroy; accept the callback; filter trusted text | `claude-code-action` |
-| `internal/web` | OAuth login, sessions, CSRF, dashboard pages, worker API, the Claude proxy, `/healthz`, webhook mount | `internal/notify`, `internal/daemon` |
+| `internal/worker` | Launch a Machine with a run token; serve it the spec and short-lived GitHub tokens; watch; stop and destroy; accept the callback; filter trusted text; the run API and the Claude proxy | `claude-code-action` |
+| `internal/web` | OAuth login, sessions, CSRF, dashboard pages, `/healthz`, webhook mount | `internal/notify`, `internal/daemon` |
 | `internal/memory` | SQLite as today, migration `0004_loop.sql` | same package |
 | `internal/config` | `config/chuck.yaml` and per-repo `loop.json`, strict as today | the three YAML files |
 | `cmd/chuck` | `run`, `validate`; wires packages from the environment | same, minus `replay` |
@@ -115,7 +115,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`. Build and sweep: contents, pull requests, issues write. Review: pull requests write. Validate: read only. GitHub caps the TTL at 1 h, below build's wall clock, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
 | Humans | Dashboard login, labels that start or approve stages, feedback the sweep acts on | GitHub user ids in `config/chuck.yaml`. One entry to start. |
-| Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when credits are exhausted. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
+| Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
 chuck's own comments carry a hidden marker (`<!-- loop-verdict ... -->`)
 for the audit trail on GitHub. chuck never reads markers back; counts come
@@ -383,7 +383,9 @@ there is nothing to ratchet for them.
 3. Machine size per stage from `loop.json` `machines`.
 
 Before any launch chuck checks spend against `config/chuck.yaml`; at the
-cap the item goes to `needs-human` with reason "budget".
+cap the item goes to `needs-human` with reason "budget". A stage whose
+model has no `spend.prices` entry escalates instead of launching, since
+its usage could not be priced.
 
 ### In the Machine
 
@@ -441,10 +443,16 @@ cap the item goes to `needs-human` with reason "budget".
   build 90m, validate 60m, others 30m), under an absolute ceiling in
   `config/chuck.yaml` (4h). Run duration per stage and timeout count are
   dashboard metrics.
-- Credit exhaustion: the proxy sees Claude's billing error directly. chuck
-  marks the run `failed` with reason `credits`, sets
-  `api_key_exhausted_until` to the 1st of next month, and relaunches the
-  same stage on the OAuth token as the same attempt.
+- Credit exhaustion: the proxy sees Claude's error directly. chuck marks
+  the run `failed` with reason `credits`, sets `api_key_exhausted_until`,
+  and relaunches the same stage on the OAuth token as the same attempt.
+  Out of credit balance (402 `billing_error`, or the 400 "Your credit
+  balance is too low") retries the key a day later: purchased credits
+  return only with a purchase and plan credits on the plan's billing day,
+  so chuck does not guess the day. A spend limit (the 429
+  `enforced_spend_limit_reached`, which has no `retry-after`, or the 400
+  "You have reached your specified ... usage limits") retries it at 00:00
+  UTC on the 1st of next month, when the tier's cap resets.
 - Running workers keep their image through a chuck deploy; `runs.image`
   records which ran.
 
@@ -455,9 +463,23 @@ worker points at `/api/runs/{id}/anthropic/` on chuck, and the
 `ANTHROPIC_API_KEY` the worker sends is its run token. chuck checks the
 token hash and that the run is `running`, replaces the auth header with
 the credential chosen for the run (`x-api-key` for the Console key,
-`Authorization: Bearer` for the OAuth token), streams the request to
-`api.anthropic.com` and the response back, and records usage from the
-response for `spend`. A credential a prompt-injected worker exfiltrates is
+`Authorization: Bearer` for the OAuth token), forwards the request to
+`api.anthropic.com`, streams the response back, and records usage from
+the response for `spend`. Only `POST v1/messages` and
+`v1/messages/count_tokens` are forwarded; anything else gets 404, since a
+batch or file call is billed outside any response the proxy can read.
+The request body is read whole first (413 over 32 MiB, the API's own
+limit) to check its `max_tokens`, under a read deadline that is cleared
+once the body is in, so a long stream is never cut off. The bodies held
+at once are bounded (64 MiB overall, half of it per run); a request past
+that gets 429 with `Retry-After`, so a worker cannot run chuck out of
+memory. A `v1/messages` request must carry a positive
+`max_tokens`; a response that ends without its final usage (a dropped
+connection, or a worker hanging up) is charged that ceiling as output, or
+the estimate from its streamed deltas if higher. A call written upstream
+that fails before any response is charged `max_tokens` as output and
+one input token per 4 bytes of its body, at the dearest listed price.
+So cutting a call short never makes it free. A credential a prompt-injected worker exfiltrates is
 therefore the run token, which stops working at the verdict. The proxy
 is a `httputil.ReverseProxy` with streaming on; with `wip_limit: 1` the
 traffic is one session's. The run page shows requests and tokens through
@@ -591,6 +613,9 @@ workers:
 spend:
   monthly_usd: 100
   per_repo_monthly_usd: 60
+  prices:                      # USD per million tokens, by model
+    claude-opus-5-5: { input: 4, output: 20, cache_write: 8, cache_read: 0.20 }
+    claude-sonnet-5-5: { input: 2, output: 10, cache_write: 4, cache_read: 0.10 }
 tick: 30m
 webhook_retention: 720h
 ```
@@ -650,10 +675,13 @@ the transition row, idempotent effects are retried on the tick, and
 | Worker | Machine gone without a verdict, or ten minutes past the deadline | Stopped with SIGTERM then destroyed; `error` verdict; same retry rule |
 | Worker | Verdict fails schema validation | 422; run becomes failed with the validation error quoted; escalates |
 | Worker | Proxy call after the run left `running`, or with a wrong token | 401; nothing forwarded |
-| Worker | API key credits exhausted (seen at the proxy) | Relaunch on the OAuth token, same attempt; flag shown on `/spend` |
+| Worker | Proxy call to any route but `POST v1/messages` or `v1/messages/count_tokens` | 404; nothing forwarded |
+| Worker | Proxied request bodies past the memory budget (64 MiB, half per run) | 429 with `Retry-After`; nothing forwarded |
+| Worker | API key out of credit or at a spend limit (seen at the proxy) | Relaunch on the OAuth token, same attempt; key retried after a day (credit) or on the 1st (spend limit); flag shown on `/spend` |
 | Worker | Both credentials fail | Every launch → `needs-human`, "no working Claude credential" |
 | Worker | Evidence over 20 MB | Verdict accepted, evidence dropped, run flagged |
 | Policy | Spend cap reached | `needs-human`, "budget"; raise by PR, then Re-queue |
+| Policy | Stage model has no `spend.prices` entry | Escalated before launch; add the price by PR, then Re-queue |
 | Policy | Stale item | Escalated by the tick with state and age |
 | Deploy | deploy-dev or deploy-prod fails | Escalated with the run link; prod rollback is manual |
 | Deploy | deploy-dev never fires | Sits in `merged` until stale, then escalates |
@@ -665,7 +693,7 @@ the transition row, idempotent effects are retried on the tick, and
 ## Testing
 
 Every package tests through its interface with fakes for GitHub, Fly and
-the clock. Most tests live in `internal/loop` and `internal/web`.
+the clock. Most tests live in `internal/loop`, `internal/worker` and `internal/web`.
 
 - `internal/loop`: every row of the transition table, WIP waiting and
   release, every cap including a same-attempt relaunch that does not
@@ -675,17 +703,20 @@ the clock. Most tests live in `internal/loop` and `internal/web`.
   `auto_advance` off, Re-queue to `escalated_from`.
 - `internal/web`: OAuth (bad state, replayed code, user not in humans,
   PKCE mismatch), sessions (forged, expired, revoked, sliding), CSRF
-  (missing, wrong session, GET on an action), worker API (wrong token,
-  second verdict, verdict after close, token or proxy call after close,
-  oversized evidence, invalid schema), the proxy (header swap, streaming,
-  usage recorded, billing error flagged), webhook (IP outside the ranges,
-  missing `Fly-Client-IP`, dev override, failed range refresh keeps the
-  list, bad signature, empty secret, duplicate, oversized body), evidence
-  served with sniffed types and never inline for HTML or SVG, CSP on
-  every page, every page with an empty and a full store.
+  (missing, wrong session, GET on an action), webhook (IP outside the
+  ranges, missing `Fly-Client-IP`, dev override, failed range refresh
+  keeps the list, bad signature, empty secret, duplicate, oversized
+  body), evidence served with sniffed types and never inline for HTML or
+  SVG, CSP on every page, every page with an empty and a full store.
 - `internal/worker`: spec and permissions per stage, `statuses` absent
   from every worker token, trusted-text filtering by author, watcher
-  cases including stop-then-destroy, credit-exhausted relaunch, spend cap.
+  cases including stop-then-destroy, credit-exhausted relaunch, spend cap;
+  the worker API (wrong token, second verdict, verdict after close, token
+  call after close, oversized evidence, invalid schema); the proxy
+  (header swap, streaming, usage recorded including a cut-off stream
+  charged its `max_tokens`, billing and spend-limit errors flagged, a
+  messages call without `max_tokens` refused, nothing forwarded after
+  close or with a wrong token).
 - `cmd/chuck-worker`: against an httptest chuck with a fake `claude`;
   token refresh; the deadline path pushes and posts `timeout`; evidence
   tar excludes `.git` and the token files; non-zero exit still posts.
@@ -752,10 +783,12 @@ checks, time from `ready` to `done`, cost per item, flaky-test count.
 
 ## Open questions
 
-- Whether Claude Code with `CLAUDE_CODE_OAUTH_TOKEN` honours
-  `ANTHROPIC_BASE_URL` the way the API-key path does. Verify before the
-  first exhaustion; until then the fallback is manual (set
-  `api_key_exhausted_until` from the dashboard's `/spend`).
+- Whether api.anthropic.com accepts a Claude Code subscription OAuth
+  token as `Authorization: Bearer` with `anthropic-beta:
+  oauth-2025-04-20` on `/v1/messages`. The worker never holds the OAuth
+  token (it always runs as an API-key client against the proxy, which
+  sends the bearer upstream), so the fallback is automatic; check it on
+  the first OAuth run.
 - The `cwinters8` App joining the loop: config and a key, no code, but
   untested until a personal repo needs it.
 - Evidence size in practice. 20 MB is a guess; the cap is one constant.

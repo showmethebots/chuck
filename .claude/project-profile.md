@@ -191,8 +191,8 @@ worker can still read any comment itself with its token or the public
 API, so the controls behind it are the fresh review of the head, the
 risk-path hold and the worker's egress limits (#29).
 
-Workers are the second inbound path. `/api/runs/{id}/spec`, `/token` and
-`/verdict` are public routes authenticated only by the run's own token (32
+Workers are the second inbound path. `/api/runs/{id}/spec`, `/token`,
+`/verdict` and the Claude proxy under `/anthropic/` are public routes authenticated only by the run's own token (32
 random bytes, stored as its sha256), checked against the run in the path,
 and refused once the run has ended; a worker's Machine is given that token
 and `CHUCK_URL`/`CHUCK_RUN_ID`, nothing else. A worker is untrusted: it
@@ -200,7 +200,9 @@ runs a model over a public repo's text, so what it posts is validated
 against the stage schema again (a failure escalates), its evidence tar is
 capped at 20 MB with paths cleaned, and its GitHub token is minted per call
 from `github.StagePermissions` (never `statuses`, read-only for validate).
-chuck's outbound calls gain Fly's Machines API, with an API token scoped to
+chuck's outbound calls gain `api.anthropic.com` through the Claude proxy
+(only `POST /v1/messages` and `count_tokens`, with chuck's Claude credential
+swapped in for the run token, which never leaves chuck), and Fly's Machines API, with an API token scoped to
 the workers app (`FLY_WORKERS_API_TOKEN`), which never reaches a worker. Workers run
 model-driven code, so `chuck-workers` lives on its own Fly network, not
 the organization's default one: on the default network a worker could

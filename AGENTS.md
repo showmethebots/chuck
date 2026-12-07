@@ -62,6 +62,24 @@ true, not before.
   prompt, GitHub tokens and validate credentials come from the run API,
   which refuses the token once the run leaves `running`. chuck's App key,
   its own installation tokens and the Claude credentials never leave chuck.
+- **Workers reach Claude only through the proxy.** `worker.serveAnthropic`
+  forwards only `POST` `v1/messages` and `v1/messages/count_tokens`
+  under `/api/runs/{id}/anthropic/`, only for a `running` run whose token
+  matches, strips the run token, `Authorization`, `Cookie` and
+  `Accept-Encoding` (so usage is read from a plain body), and sets the
+  run's credential; anything else is refused before a byte goes upstream. Every response's usage is priced from
+  `spend.prices` in `config/chuck.yaml`, and a launch on an unpriced
+  model escalates and a response on an unlisted model is priced at the
+  dearest listed, and a response that ends without its final usage is
+  charged its request's `max_tokens` (a `v1/messages` call without one is
+  refused), as is one written upstream that gets no response at all, so
+  the spend caps never count a run as free. The request bodies it holds
+  at once are bounded overall and per run (`proxyBudget`; 429 past it).
+  Which
+  errors mean the API key cannot spend, and when it is next tried, is
+  decided only in `worker.exhaustedUntil`: out of credit balance retries
+  after a day (`CreditsResetAt`), a spend limit on the 1st of the next
+  month (`SpendLimitResetAt`).
 - **No worker token carries `statuses`, and validate's is read-only.**
   `github.StagePermissions` is the only source of a worker's permission
   set, `WorkerToken` refuses a token GitHub widened, and the run API

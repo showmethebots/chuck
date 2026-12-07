@@ -159,7 +159,8 @@ func newFixture(t *testing.T) *fixture {
 	fx.vs = &fakeVerdicts{store: s, now: clock}
 	fx.m = &Manager{Store: s, Launcher: fx.fake, Tokens: fx.tokens, Verdicts: fx.vs,
 		URL: "https://chuck.example.com", Image: "registry.fly.io/chuck-workers:abc",
-		WallClockCeiling: 4 * time.Hour, Spend: config.Spend{MonthlyUSD: 100, PerRepoMonthlyUSD: 60},
+		WallClockCeiling: 4 * time.Hour, Spend: config.Spend{MonthlyUSD: 100, PerRepoMonthlyUSD: 60, Prices: testPrices},
+		Claude: Claude{APIKey: "sk-test-console-key", OAuthToken: "oauth-test-token"},
 		Getenv: func(k string) string { return fx.env[k] },
 		Log:    slog.New(slog.DiscardHandler), Now: clock}
 	fx.m.Repos = fakeRepos{fx.api}
@@ -377,3 +378,9 @@ var buildOK = map[string]any{"structured_output": map[string]any{
 	"outcome": "pr_opened", "summary": "did it", "pr_number": 13, "tests_added": []string{},
 	"tests_retired": []string{}, "blockers": []string{}, "skills_not_run": []string{},
 }, "exit_code": 0, "duration_ms": 1234, "log_tail": "done"}
+
+// testPrices are made-up round numbers for arithmetic, not Anthropic's.
+var testPrices = map[string]config.Price{
+	"claude-sonnet-5-5": {Input: 1, Output: 10, CacheWrite: 2, CacheRead: 0.5},
+	"claude-opus-5-5":   {Input: 2, Output: 20, CacheWrite: 4, CacheRead: 1},
+}

@@ -87,12 +87,14 @@ type VerdictPost struct {
 
 // Handler serves the run API under /api/runs/. Every route authenticates
 // with the run's own token as a bearer token, and refuses once the run has
-// ended. The Claude proxy (#28) mounts beside these.
+// ended. The Claude proxy serves beside them, authenticated the same way
+// by the x-api-key header Claude Code sends.
 func (m *Manager) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/runs/{id}/spec", m.serveSpec)
 	mux.HandleFunc("GET /api/runs/{id}/token", m.serveToken)
 	mux.HandleFunc("POST /api/runs/{id}/verdict", m.serveVerdict)
+	mux.HandleFunc("/api/runs/{id}/anthropic/{rest...}", m.serveAnthropic)
 	return mux
 }
 
