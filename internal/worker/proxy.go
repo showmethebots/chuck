@@ -48,6 +48,10 @@ const (
 	maxErrorBody = 64 << 10
 	// maxSSELine bounds one server-sent event line kept for parsing.
 	maxSSELine = 1 << 20
+	// streamDeltaBytesPerToken is the rate an unfinished stream's output
+	// is estimated at. A token is usually 3 to 4 bytes of text, so 2
+	// overcounts on purpose.
+	streamDeltaBytesPerToken = 2
 )
 
 // creditRetry is how long an API key out of credit balance waits before it
@@ -320,6 +324,12 @@ type usageReader struct {
 	buf  []byte // the JSON body, or the stream's unfinished line
 	over bool   // buf passed its cap; the rest of it is skipped
 	once sync.Once
+
+	// A stream's output count arrives only in message_delta, near its
+	// end. Until one does, deltaBytes keeps what an estimate needs: the
+	// bytes of generated deltas, and of stream lines too long to parse.
+	final      bool
+	deltaBytes int64
 }
 
 func (r *usageReader) Read(p []byte) (int, error) {
@@ -362,9 +372,11 @@ func (r *usageReader) feed(b []byte) {
 
 func (r *usageReader) keep(b []byte) {
 	if r.over {
+		r.deltaBytes += int64(len(b))
 		return
 	}
 	if len(r.buf)+len(b) > maxSSELine {
+		r.deltaBytes += int64(len(r.buf) + len(b))
 		r.over, r.buf = true, r.buf[:0]
 		return
 	}
@@ -372,7 +384,9 @@ func (r *usageReader) keep(b []byte) {
 }
 
 // event reads one stream line: message_start carries the model and the
-// input counts, message_delta the running output count.
+// input counts, message_delta the running output count, and each
+// content_block_delta the generated text an unfinished stream is
+// estimated from.
 func (r *usageReader) event(line []byte) {
 	data, ok := bytes.CutPrefix(bytes.TrimRight(line, "\r"), []byte("data:"))
 	if !ok {
@@ -385,6 +399,11 @@ func (r *usageReader) event(line []byte) {
 			Usage *usageJSON `json:"usage"`
 		} `json:"message"`
 		Usage *usageJSON `json:"usage"`
+		Delta struct {
+			Text        string `json:"text"`
+			PartialJSON string `json:"partial_json"`
+			Thinking    string `json:"thinking"`
+		} `json:"delta"`
 	}
 	if json.Unmarshal(bytes.TrimSpace(data), &ev) != nil {
 		return
@@ -394,6 +413,9 @@ func (r *usageReader) event(line []byte) {
 		r.u.add(ev.Message.Model, ev.Message.Usage)
 	case "message_delta":
 		r.u.add("", ev.Usage)
+		r.final = r.final || ev.Usage != nil
+	case "content_block_delta":
+		r.deltaBytes += int64(len(ev.Delta.Text) + len(ev.Delta.PartialJSON) + len(ev.Delta.Thinking))
 	}
 }
 
@@ -402,6 +424,13 @@ func (r *usageReader) finish() {
 		if r.sse {
 			if len(r.buf) > 0 && !r.over {
 				r.event(r.buf)
+			}
+			// A stream cut off before its message_delta (a dropped
+			// connection, or a worker hanging up on purpose) is still
+			// billed for what was generated: estimate it, overcounting.
+			if !r.final && r.deltaBytes > 0 {
+				est := (r.deltaBytes + streamDeltaBytesPerToken - 1) / streamDeltaBytesPerToken
+				r.u.Output = max(r.u.Output, est)
 			}
 		} else if !r.over {
 			var body struct {
@@ -420,8 +449,8 @@ func (r *usageReader) finish() {
 }
 
 // recordUsage adds a response's usage to its run and the month's spend,
-// priced by the model the response names, or the run's when the response
-// names one with no price.
+// priced by the model the response names, or at the dearest listed price
+// when that model has none.
 func (m *Manager) recordUsage(run memory.Run, u usage) {
 	p, ok := m.Spend.PriceFor(u.Model)
 	if !ok {

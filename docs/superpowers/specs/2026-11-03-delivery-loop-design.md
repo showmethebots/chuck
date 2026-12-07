@@ -74,8 +74,8 @@ document and its successors in `docs/superpowers/specs/` are.
 | `internal/github` | App auth (JWT, installation tokens scoped per call), the REST calls the loop makes, the webhook receiver | `internal/events`, octokit in the sketch |
 | `internal/loop` | `Transition(item, repo, cfg, input, now) Result`, WIP and stale rules, embedded prompts and verdict schemas | `loop/dispatch.cjs`, `prep.sh` |
 | `internal/engine` | Webhook mapping, facts, the effect executor, the tick (reconciliation, retries, label drift), `loop.json` discovery | `loop/dispatch.cjs`, `prep.sh` |
-| `internal/worker` | Launch a Machine with a run token; serve it the spec and short-lived GitHub tokens; watch; stop and destroy; accept the callback; filter trusted text | `claude-code-action` |
-| `internal/web` | OAuth login, sessions, CSRF, dashboard pages, worker API, the Claude proxy, `/healthz`, webhook mount | `internal/notify`, `internal/daemon` |
+| `internal/worker` | Launch a Machine with a run token; serve it the spec and short-lived GitHub tokens; watch; stop and destroy; accept the callback; filter trusted text; the run API and the Claude proxy | `claude-code-action` |
+| `internal/web` | OAuth login, sessions, CSRF, dashboard pages, `/healthz`, webhook mount | `internal/notify`, `internal/daemon` |
 | `internal/memory` | SQLite as today, migration `0004_loop.sql` | same package |
 | `internal/config` | `config/chuck.yaml` and per-repo `loop.json`, strict as today | the three YAML files |
 | `cmd/chuck` | `run`, `validate`; wires packages from the environment | same, minus `replay` |
@@ -674,7 +674,7 @@ the transition row, idempotent effects are retried on the tick, and
 ## Testing
 
 Every package tests through its interface with fakes for GitHub, Fly and
-the clock. Most tests live in `internal/loop` and `internal/web`.
+the clock. Most tests live in `internal/loop`, `internal/worker` and `internal/web`.
 
 - `internal/loop`: every row of the transition table, WIP waiting and
   release, every cap including a same-attempt relaunch that does not
@@ -686,15 +686,17 @@ the clock. Most tests live in `internal/loop` and `internal/web`.
   PKCE mismatch), sessions (forged, expired, revoked, sliding), CSRF
   (missing, wrong session, GET on an action), worker API (wrong token,
   second verdict, verdict after close, token or proxy call after close,
-  oversized evidence, invalid schema), the proxy (header swap, streaming,
-  usage recorded, billing error flagged), webhook (IP outside the ranges,
+  oversized evidence, invalid schema), webhook (IP outside the ranges,
   missing `Fly-Client-IP`, dev override, failed range refresh keeps the
   list, bad signature, empty secret, duplicate, oversized body), evidence
   served with sniffed types and never inline for HTML or SVG, CSP on
   every page, every page with an empty and a full store.
 - `internal/worker`: spec and permissions per stage, `statuses` absent
   from every worker token, trusted-text filtering by author, watcher
-  cases including stop-then-destroy, credit-exhausted relaunch, spend cap.
+  cases including stop-then-destroy, credit-exhausted relaunch, spend cap;
+  the proxy (header swap, streaming, usage recorded including a cut-off
+  stream, billing and spend-limit errors flagged, nothing forwarded after
+  close or with a wrong token).
 - `cmd/chuck-worker`: against an httptest chuck with a fake `claude`;
   token refresh; the deadline path pushes and posts `timeout`; evidence
   tar excludes `.git` and the token files; non-zero exit still posts.
@@ -761,10 +763,12 @@ checks, time from `ready` to `done`, cost per item, flaky-test count.
 
 ## Open questions
 
-- Whether Claude Code with `CLAUDE_CODE_OAUTH_TOKEN` honours
-  `ANTHROPIC_BASE_URL` the way the API-key path does. Verify before the
-  first exhaustion; until then the fallback is manual (set
-  `api_key_exhausted_until` from the dashboard's `/spend`).
+- Whether api.anthropic.com accepts a Claude Code subscription OAuth
+  token as `Authorization: Bearer` with `anthropic-beta:
+  oauth-2025-04-20` on `/v1/messages`. The worker never holds the OAuth
+  token (it always runs as an API-key client against the proxy, which
+  sends the bearer upstream), so the fallback is automatic; check it on
+  the first OAuth run.
 - The `cwinters8` App joining the loop: config and a key, no code, but
   untested until a personal repo needs it.
 - Evidence size in practice. 20 MB is a guess; the cap is one constant.

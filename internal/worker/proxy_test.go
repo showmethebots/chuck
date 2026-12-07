@@ -204,6 +204,7 @@ func TestProxyStreams(t *testing.T) {
 		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":1,\"cache_read_input_tokens\":1000}}}\n\n")
 		w.(http.Flusher).Flush()
 		<-release // the client must see the first event before the rest exists
+		_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\""+strings.Repeat("y", 400)+"\"}}\n\n")
 		_, _ = io.WriteString(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":50}}\n\n")
 		_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
 	})
@@ -460,5 +461,27 @@ func TestProxyPricesAnUnlistedModelAtTheDearest(t *testing.T) {
 	// The dearest input in testPrices is opus's $2, not the run's sonnet $1.
 	if r := fx.usageOf(run.ID); r.CostUSD != 2 {
 		t.Errorf("cost $%v, want $2", r.CostUSD)
+	}
+}
+
+// A stream cut off before its message_delta is still metered for what was
+// generated, estimated high, so hanging up early cannot dodge the caps.
+func TestProxyMetersACutOffStream(t *testing.T) {
+	fx := newFixture(t)
+	text := strings.Repeat("x", 400)
+	newUpstream(t, fx, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}\n\n")
+		_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\""+text+"\"}}\n\n")
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler) // the connection drops mid-stream
+	})
+	run, token := fx.started(12)
+	resp := fx.claudeCall(run.ID, token, "v1/messages", `{"stream":true}`, nil)
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	r := fx.usageOf(run.ID)
+	if r.OutputTokens < int64(len(text))/streamDeltaBytesPerToken || r.InputTokens != 100 {
+		t.Errorf("usage in %d out %d, want 100 in and at least %d out", r.InputTokens, r.OutputTokens, len(text)/streamDeltaBytesPerToken)
 	}
 }
