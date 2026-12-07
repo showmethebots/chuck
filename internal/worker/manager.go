@@ -55,6 +55,11 @@ type Manager struct {
 	Image            string
 	WallClockCeiling time.Duration
 	Spend            config.Spend
+	// Claude is chuck's Claude credentials, for the proxy. AnthropicURL
+	// and AnthropicTransport override the upstream, for tests.
+	Claude             Claude
+	AnthropicURL       string
+	AnthropicTransport http.RoundTripper
 	// Getenv reads a repo's validate credentials (LOOP_ENV_<owner>_<repo>)
 	// when its worker asks for its spec. They never go in the Machine
 	// config or the runs row.
@@ -128,12 +133,12 @@ func (m *Manager) Launch(ctx context.Context, req engine.LaunchRequest) error {
 	if err != nil {
 		return err
 	}
-	cred := memory.CredentialAPIKey
-	switch until, err := m.Store.APIKeyExhaustedUntil(ctx); {
-	case err != nil:
+	cred, err := m.credential(ctx, now)
+	if err != nil {
 		return err
-	case now.Before(until):
-		cred = memory.CredentialOAuth
+	}
+	if _, ok := m.Spend.PriceFor(req.Config.ModelFor(stage)); !ok {
+		return &engine.Escalation{Reason: fmt.Sprintf("no price for model %q in config/chuck.yaml spend.prices; a run on it would count as free against the caps", req.Config.ModelFor(stage))}
 	}
 	token, err := newToken()
 	if err != nil {

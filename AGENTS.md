@@ -62,6 +62,14 @@ true, not before.
   prompt, GitHub tokens and validate credentials come from the run API,
   which refuses the token once the run leaves `running`. chuck's App key,
   its own installation tokens and the Claude credentials never leave chuck.
+- **Workers reach Claude only through the proxy.** `worker.serveAnthropic`
+  forwards `/api/runs/{id}/anthropic/v1/...` only for a `running` run
+  whose token matches, strips the run token, `Authorization` and
+  `Cookie`, and sets the run's credential; anything else is refused
+  before a byte goes upstream. Every response's usage is priced from
+  `spend.prices` in `config/chuck.yaml`, and a launch on an unpriced
+  model escalates, so the spend caps never count a run as free. The
+  credits reset date is the one value `worker.CreditsResetAt`.
 - **No worker token carries `statuses`, and validate's is read-only.**
   `github.StagePermissions` is the only source of a worker's permission
   set, `WorkerToken` refuses a token GitHub widened, and the run API

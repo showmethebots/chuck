@@ -1,0 +1,393 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/engine"
+	"github.com/showmethebots/chuck/internal/loop"
+	"github.com/showmethebots/chuck/internal/memory"
+)
+
+// Claude holds chuck's Claude credentials. They never leave chuck: a
+// worker reaches Claude through the proxy with its run token.
+type Claude struct {
+	APIKey     string // ANTHROPIC_API_KEY, the Console key, used first
+	OAuthToken string // CLAUDE_CODE_OAUTH_TOKEN, the fallback
+}
+
+// DefaultAnthropicURL is where the proxy forwards when Manager.AnthropicURL
+// is empty.
+const DefaultAnthropicURL = "https://api.anthropic.com"
+
+// oauthBeta is the anthropic-beta flag the Messages API wants alongside an
+// OAuth bearer token. Claude Code sends it itself only when it holds the
+// OAuth token, and a worker holds the run token as an API key.
+const oauthBeta = "oauth-2025-04-20"
+
+// Proxy limits.
+const (
+	// proxyReadTime replaces the server's 30 s read timeout for a proxied
+	// request: a long conversation is a large body.
+	proxyReadTime = 10 * time.Minute
+	// maxUsageBody bounds how much of a non-streamed response is kept to
+	// read its usage, and maxErrorBody of an error response.
+	maxUsageBody = 4 << 20
+	maxErrorBody = 64 << 10
+	// maxSSELine bounds one server-sent event line kept for parsing.
+	maxSSELine = 1 << 20
+)
+
+// CreditsResetAt is when an API key that ran out of credit at now is next
+// tried: 00:00 UTC on the 1st of the next month, when the Console's
+// included credits are believed to renew. The one place to change if they
+// renew on another day.
+func CreditsResetAt(now time.Time) time.Time {
+	y, mo, _ := now.UTC().Date()
+	return time.Date(y, mo+1, 1, 0, 0, 0, 0, time.UTC)
+}
+
+// errNoCredential escalates a launch when neither Claude credential is
+// usable.
+var errNoCredential = &engine.Escalation{Reason: "no working Claude credential"}
+
+// credential picks a launch's credential: the API key unless it is marked
+// exhausted until after now (a past date reads as usable: nothing clears
+// the setting) or unset, then the OAuth token.
+func (m *Manager) credential(ctx context.Context, now time.Time) (string, error) {
+	until, err := m.Store.APIKeyExhaustedUntil(ctx)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case m.Claude.APIKey != "" && !until.After(now):
+		return memory.CredentialAPIKey, nil
+	case m.Claude.OAuthToken != "":
+		return memory.CredentialOAuth, nil
+	}
+	return "", errNoCredential
+}
+
+// proxyAuth finds the run a proxied request belongs to. Claude Code sends
+// ANTHROPIC_API_KEY, the run token, as x-api-key.
+func (m *Manager) proxyAuth(r *http.Request) (memory.Run, bool) {
+	if k := r.Header.Get("X-Api-Key"); k != "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("Authorization", "Bearer "+k)
+	}
+	return m.auth(r)
+}
+
+// serveAnthropic is the Claude proxy: /api/runs/{id}/anthropic/v1/... to
+// the Anthropic API, with the run token swapped for the run's credential,
+// the response streamed back and its usage recorded.
+func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
+	run, ok := m.proxyAuth(r)
+	if !ok || run.Status != memory.RunRunning {
+		refuse(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	rest := r.PathValue("rest")
+	if !strings.HasPrefix(rest, "v1/") {
+		refuse(w, http.StatusNotFound, "only /v1/ is proxied")
+		return
+	}
+	secret := m.Claude.APIKey
+	if run.Credential == memory.CredentialOAuth {
+		secret = m.Claude.OAuthToken
+	}
+	if secret == "" {
+		refuse(w, http.StatusBadGateway, "chuck holds no "+run.Credential+" credential")
+		return
+	}
+	base := m.AnthropicURL
+	if base == "" {
+		base = DefaultAnthropicURL
+	}
+	target, err := url.Parse(base)
+	if err != nil {
+		refuse(w, http.StatusInternalServerError, "bad upstream")
+		return
+	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(proxyReadTime))
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Path, pr.Out.URL.RawPath = "/"+rest, ""
+			pr.SetURL(target)
+			h := pr.Out.Header
+			h.Del("X-Api-Key")
+			h.Del("Authorization")
+			h.Del("Cookie")
+			if run.Credential == memory.CredentialOAuth {
+				h.Set("Authorization", "Bearer "+secret)
+				if b := h.Get("Anthropic-Beta"); !strings.Contains(b, oauthBeta) {
+					h.Set("Anthropic-Beta", strings.TrimPrefix(b+","+oauthBeta, ","))
+				}
+			} else {
+				h.Set("X-Api-Key", secret)
+			}
+		},
+		Transport:     m.AnthropicTransport,
+		FlushInterval: -1,
+		ModifyResponse: func(resp *http.Response) error {
+			return m.watchResponse(run, resp)
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if !errors.Is(err, context.Canceled) {
+				m.log().Warn("claude proxy", "run", run.ID, "err", err.Error())
+			}
+			refuse(w, http.StatusBadGateway, "upstream unreachable")
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
+
+// apiError is the Anthropic API's error body.
+type apiError struct {
+	Error struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// isBilling reports whether an error response says the credential is out
+// of credit: billing_error (402), or the 400 the API has used for a credit
+// balance too low.
+func isBilling(status int, e apiError) bool {
+	return status == http.StatusPaymentRequired || e.Error.Type == "billing_error" ||
+		(status == http.StatusBadRequest && strings.Contains(strings.ToLower(e.Error.Message), "credit balance"))
+}
+
+// watchResponse acts on an error response that says the run's credential
+// failed, and meters every other response's usage as it streams.
+func (m *Manager) watchResponse(run memory.Run, resp *http.Response) error {
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(b), resp.Body), resp.Body}
+		var e apiError
+		_ = json.Unmarshal(b, &e)
+		m.credentialFailed(run, resp.StatusCode, e)
+		return nil
+	}
+	resp.Body = &usageReader{
+		rc:  resp.Body,
+		sse: strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"),
+		done: func(u usage) {
+			m.recordUsage(run, u)
+		},
+	}
+	return nil
+}
+
+// credentialFailed ends a run whose credential Claude refused. The API key
+// out of credit is marked exhausted until CreditsResetAt and the run
+// relaunches on the OAuth token as the same attempt; the OAuth token out
+// of credit or refused leaves no working credential.
+func (m *Manager) credentialFailed(run memory.Run, status int, e apiError) {
+	billing := isBilling(status, e)
+	authn := status == http.StatusUnauthorized || e.Error.Type == "authentication_error"
+	ctx := context.Background()
+	now := m.now()
+	var v loop.VerdictInput
+	var end memory.RunEnd
+	switch {
+	case run.Credential == memory.CredentialAPIKey && billing:
+		if err := m.Store.SetAPIKeyExhaustedUntil(ctx, CreditsResetAt(now), now); err != nil {
+			m.log().Error("claude proxy: mark api key exhausted", "run", run.ID, "err", err.Error())
+			return
+		}
+		v = loop.VerdictInput{Err: "API key out of credit; relaunching on the OAuth token", SameAttempt: true}
+		end = memory.RunEnd{Status: memory.RunFailed, Reason: memory.ReasonCredits}
+	case run.Credential == memory.CredentialOAuth && (billing || authn):
+		v = loop.VerdictInput{Err: errNoCredential.Reason + fmt.Sprintf(": the OAuth token got %d %s", status, oneLine(e.Error.Type, 60)), Escalate: true}
+		end = memory.RunEnd{Status: memory.RunFailed, Reason: "credential"}
+	default:
+		return
+	}
+	v.RunID, v.Stage, v.Attempt = run.ID, config.Stage(run.Stage), run.Attempt
+	if _, err := m.Verdicts.Verdict(ctx, v, end); err != nil {
+		if !errors.Is(err, memory.ErrStale) {
+			m.log().Error("claude proxy: end run", "run", run.ID, "err", err.Error())
+		}
+		return
+	}
+	m.log().Warn("claude credential failed", "run", run.ID, "credential", run.Credential, "status", status, "type", e.Error.Type)
+	if err := m.destroy(ctx, run); err != nil {
+		m.log().Warn("claude proxy: destroy", "run", run.ID, "err", err.Error())
+	}
+}
+
+// usage is one response's token counts. Each field keeps the largest value
+// seen, since a stream's message_delta repeats message_start's counts
+// cumulatively.
+type usage struct {
+	Model      string
+	Input      int64
+	Output     int64
+	CacheWrite int64
+	CacheRead  int64
+}
+
+type usageJSON struct {
+	InputTokens              int64 `json:"input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+}
+
+func (u *usage) add(model string, j *usageJSON) {
+	if model != "" {
+		u.Model = model
+	}
+	if j == nil {
+		return
+	}
+	u.Input = max(u.Input, j.InputTokens)
+	u.Output = max(u.Output, j.OutputTokens)
+	u.CacheWrite = max(u.CacheWrite, j.CacheCreationInputTokens)
+	u.CacheRead = max(u.CacheRead, j.CacheReadInputTokens)
+}
+
+// usageReader passes a response through unchanged and reads its usage on
+// the way: from each event of a stream, or from the whole body of a JSON
+// response. done runs once, at EOF or Close.
+type usageReader struct {
+	rc   io.ReadCloser
+	sse  bool
+	done func(usage)
+
+	u    usage
+	buf  []byte // the JSON body, or the stream's unfinished line
+	over bool   // buf passed its cap; the rest of it is skipped
+	once sync.Once
+}
+
+func (r *usageReader) Read(p []byte) (int, error) {
+	n, err := r.rc.Read(p)
+	r.feed(p[:n])
+	if err != nil {
+		r.finish()
+	}
+	return n, err
+}
+
+func (r *usageReader) Close() error {
+	r.finish()
+	return r.rc.Close()
+}
+
+func (r *usageReader) feed(b []byte) {
+	if !r.sse {
+		if !r.over && len(r.buf)+len(b) > maxUsageBody {
+			r.over, r.buf = true, nil
+		}
+		if !r.over {
+			r.buf = append(r.buf, b...)
+		}
+		return
+	}
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			r.keep(b)
+			return
+		}
+		r.keep(b[:i])
+		if !r.over {
+			r.event(r.buf)
+		}
+		r.buf, r.over, b = r.buf[:0], false, b[i+1:]
+	}
+}
+
+func (r *usageReader) keep(b []byte) {
+	if r.over {
+		return
+	}
+	if len(r.buf)+len(b) > maxSSELine {
+		r.over, r.buf = true, r.buf[:0]
+		return
+	}
+	r.buf = append(r.buf, b...)
+}
+
+// event reads one stream line: message_start carries the model and the
+// input counts, message_delta the running output count.
+func (r *usageReader) event(line []byte) {
+	data, ok := bytes.CutPrefix(bytes.TrimRight(line, "\r"), []byte("data:"))
+	if !ok {
+		return
+	}
+	var ev struct {
+		Type    string `json:"type"`
+		Message struct {
+			Model string     `json:"model"`
+			Usage *usageJSON `json:"usage"`
+		} `json:"message"`
+		Usage *usageJSON `json:"usage"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(data), &ev) != nil {
+		return
+	}
+	switch ev.Type {
+	case "message_start":
+		r.u.add(ev.Message.Model, ev.Message.Usage)
+	case "message_delta":
+		r.u.add("", ev.Usage)
+	}
+}
+
+func (r *usageReader) finish() {
+	r.once.Do(func() {
+		if r.sse {
+			if len(r.buf) > 0 && !r.over {
+				r.event(r.buf)
+			}
+		} else if !r.over {
+			var body struct {
+				Model string     `json:"model"`
+				Usage *usageJSON `json:"usage"`
+			}
+			if json.Unmarshal(r.buf, &body) == nil {
+				r.u.add(body.Model, body.Usage)
+			}
+		}
+		r.buf = nil
+		if r.u != (usage{}) && r.done != nil {
+			r.done(r.u)
+		}
+	})
+}
+
+// recordUsage adds a response's usage to its run and the month's spend,
+// priced by the model the response names, or the run's when the response
+// names one with no price.
+func (m *Manager) recordUsage(run memory.Run, u usage) {
+	p, ok := m.Spend.PriceFor(u.Model)
+	if !ok {
+		p, ok = m.Spend.PriceFor(run.Model)
+		m.log().Warn("claude proxy: no price for the response's model; priced as the run's", "run", run.ID, "model", u.Model, "run_model", run.Model)
+	}
+	if !ok {
+		m.log().Error("claude proxy: no price; usage recorded at $0", "run", run.ID, "model", u.Model)
+	}
+	usd := p.USD(u.Input, u.Output, u.CacheWrite, u.CacheRead)
+	in := u.Input + u.CacheWrite + u.CacheRead
+	if err := m.Store.AddRunUsage(context.Background(), run.ID, usd, in, u.Output, m.now()); err != nil {
+		m.log().Error("claude proxy: record usage", "run", run.ID, "err", err.Error())
+	}
+}

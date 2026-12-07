@@ -5,10 +5,12 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +61,40 @@ type Workers struct {
 type Spend struct {
 	MonthlyUSD        float64 `yaml:"monthly_usd"`
 	PerRepoMonthlyUSD float64 `yaml:"per_repo_monthly_usd"`
+	// Prices is what the Claude proxy charges a run, by model. A launch
+	// on a model with no price escalates, so the caps above never count
+	// an unpriced run as free.
+	Prices map[string]Price `yaml:"prices"`
+}
+
+// Price is a model's price in US dollars per million tokens.
+type Price struct {
+	Input      float64 `yaml:"input"`
+	Output     float64 `yaml:"output"`
+	CacheWrite float64 `yaml:"cache_write"`
+	CacheRead  float64 `yaml:"cache_read"`
+}
+
+// USD is what usage costs at p.
+func (p Price) USD(input, output, cacheWrite, cacheRead int64) float64 {
+	return (float64(input)*p.Input + float64(output)*p.Output +
+		float64(cacheWrite)*p.CacheWrite + float64(cacheRead)*p.CacheRead) / 1e6
+}
+
+// PriceFor is the price of model, matched exactly or, for a dated model
+// id such as claude-x-1-20250101, by the longest listed prefix followed
+// by "-".
+func (s Spend) PriceFor(model string) (Price, bool) {
+	if p, ok := s.Prices[model]; ok {
+		return p, true
+	}
+	best, found := "", false
+	for k := range s.Prices {
+		if k != "" && strings.HasPrefix(model, k+"-") && len(k) > len(best) {
+			best, found = k, true
+		}
+	}
+	return s.Prices[best], found
 }
 
 // IsHuman reports whether id is in humans.
@@ -149,6 +185,23 @@ func (c *Chuck) validate() error {
 	}
 	if c.Spend.PerRepoMonthlyUSD > c.Spend.MonthlyUSD && c.Spend.MonthlyUSD > 0 {
 		p.add("spend.per_repo_monthly_usd: %v is above spend.monthly_usd %v", c.Spend.PerRepoMonthlyUSD, c.Spend.MonthlyUSD)
+	}
+	for _, model := range slices.Sorted(maps.Keys(c.Spend.Prices)) {
+		pr, at := c.Spend.Prices[model], "spend.prices."+model
+		if strings.TrimSpace(model) == "" {
+			p.add("spend.prices: a model name is empty")
+		}
+		for _, f := range []struct {
+			name string
+			v    float64
+		}{{"input", pr.Input}, {"output", pr.Output}, {"cache_write", pr.CacheWrite}, {"cache_read", pr.CacheRead}} {
+			if !(f.v >= 0) || math.IsInf(f.v, 1) { // also NaN
+				p.add("%s.%s: want a finite price, zero or above", at, f.name)
+			}
+		}
+		if !(pr.Input > 0) || !(pr.Output > 0) {
+			p.add("%s: input and output are required, above zero", at)
+		}
 	}
 	if c.Tick < Duration(time.Minute) {
 		p.add("tick: required, at least 1m")

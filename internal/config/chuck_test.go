@@ -188,3 +188,37 @@ func TestSpendCapsRejectNaNAndInf(t *testing.T) {
 		}
 	}
 }
+
+func TestSpendPrices(t *testing.T) {
+	y := strings.Replace(validChuck, "per_repo_monthly_usd: 60", `per_repo_monthly_usd: 60
+  prices:
+    claude-test: {input: 2, output: 10, cache_write: 2.5, cache_read: 0.2}
+    claude-test-long: {input: 4, output: 20}`, 1)
+	c, err := ParseChuck([]byte(y))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for model, want := range map[string]float64{"claude-test": 2, "claude-test-20260101": 2, "claude-test-long-1": 4} {
+		p, ok := c.Spend.PriceFor(model)
+		if !ok || p.Input != want {
+			t.Errorf("PriceFor(%q) = %+v, %v; want input %v", model, p, ok, want)
+		}
+	}
+	if _, ok := c.Spend.PriceFor("claude-testing"); ok {
+		t.Error("claude-testing matched claude-test without a dash")
+	}
+	if got := (Price{Input: 2, Output: 10, CacheWrite: 2.5, CacheRead: 0.2}).USD(1e6, 1e5, 1e6, 1e6); got != 2+1+2.5+0.2 {
+		t.Errorf("USD = %v", got)
+	}
+
+	bad := strings.Replace(validChuck, "per_repo_monthly_usd: 60", `per_repo_monthly_usd: 60
+  prices:
+    claude-a: {input: .nan, output: 1}
+    claude-b: {input: 1, output: 0, cache_read: -1}`, 1)
+	_, err = ParseChuck([]byte(bad))
+	for _, want := range []string{"spend.prices.claude-a.input", "spend.prices.claude-b: input and output", "spend.prices.claude-b.cache_read"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to mention %q", err, want)
+		}
+	}
+}

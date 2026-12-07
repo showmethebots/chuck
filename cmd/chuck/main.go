@@ -30,6 +30,9 @@
 //	CHUCK_WORKER_LOCAL_BIN     launches workers as child processes of this binary, for a laptop
 //	LOOP_ENV_<OWNER>_<REPO>    a repo's validate credentials as dotenv lines, served only in a
 //	                           validate run's spec
+//	ANTHROPIC_API_KEY          the Console key the Claude proxy uses first; never given to a worker
+//	CLAUDE_CODE_OAUTH_TOKEN    the proxy's fallback once the key is out of credit; never given to a
+//	                           worker. With neither, every launch escalates
 package main
 
 import (
@@ -271,6 +274,7 @@ func newEngine(c *config.Chuck, getenv func(string) string, store *memory.Store,
 	m := &worker.Manager{
 		Store: store, Launcher: l, Tokens: src, Repos: src, Verdicts: eng, URL: pub,
 		Image: r.Workers.Image, WallClockCeiling: r.Workers.WallClockCeiling.Std(), Spend: r.Spend,
+		Claude: worker.Claude{APIKey: getenv("ANTHROPIC_API_KEY"), OAuthToken: getenv("CLAUDE_CODE_OAUTH_TOKEN")},
 		Getenv: getenv, Log: log,
 	}
 	eng.Launcher = m
