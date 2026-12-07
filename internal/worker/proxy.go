@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -98,7 +99,9 @@ func (m *Manager) serveAnthropic(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	rest := r.PathValue("rest")
+	// The path value is decoded, so an escaped "%2e%2e" arrives as "..":
+	// clean it before checking it stays under v1/.
+	rest := strings.TrimPrefix(path.Clean("/"+r.PathValue("rest")), "/")
 	if !strings.HasPrefix(rest, "v1/") {
 		refuse(w, http.StatusNotFound, "only /v1/ is proxied")
 		return

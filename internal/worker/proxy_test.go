@@ -276,6 +276,7 @@ func TestProxyRefusesWithoutForwarding(t *testing.T) {
 		{"another run's token", run.ID, otherToken, "v1/messages", http.StatusUnauthorized},
 		{"launching", launching.ID, mc.Env[EnvToken], "v1/messages", http.StatusUnauthorized},
 		{"outside v1", run.ID, token, "api/oauth/profile", http.StatusNotFound},
+		{"escaped dot-dot", run.ID, token, "v1/%2e%2e/api/oauth/profile", http.StatusNotFound},
 	}
 	for _, c := range cases {
 		resp := fx.claudeCall(c.id, c.token, c.path, `{}`, nil)
