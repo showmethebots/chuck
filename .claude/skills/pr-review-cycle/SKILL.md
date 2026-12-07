@@ -10,7 +10,7 @@ description: >
   it's clean", "keep reviewing until it passes", or "don't bring it to me until
   the review passes".
 ---
-<!-- vendored from @cwinters8/agent-skills@2.9.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.10.0 — edit upstream, then re-run the sync -->
 
 # PR review cycle
 
