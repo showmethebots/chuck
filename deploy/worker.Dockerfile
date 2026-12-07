@@ -2,6 +2,11 @@
 # chuck-worker is the entrypoint (docs/superpowers/specs/
 # 2026-11-03-delivery-loop-design.md, "In the Machine"). Playwright and
 # Chromium are here for validate runs.
+#
+# Known gap: this image does not limit egress. A worker can connect to any
+# host, so a prompt-injected validate run could send its test credentials
+# or GitHub token anywhere with curl. A network-level limit is planned as a
+# follow-up; until it lands, give validate throwaway test credentials only.
 
 FROM golang:1.27-trixie AS go
 
