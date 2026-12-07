@@ -7,7 +7,7 @@ description: >
   when a change is ready to ship, or when asked to "preflight", "run the QA
   gate", or "get this ready for review".
 ---
-<!-- vendored from @cwinters8/agent-skills@2.9.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.10.0 — edit upstream, then re-run the sync -->
 
 # PR preflight
 
@@ -98,6 +98,20 @@ Review the diff yourself against the profile:
   nothing to do. **The skill owns the question of whether there is work** — read
   its trigger list there, in the skill, and let it answer. Apply any carve-out in
   `## Exemptions`.
+- **Code owners** — run the `codeowners` skill's check against the base
+  branch on every preflight, whatever the diff touches. A rule requiring review
+  from Code Owners passes every PR while the file behind it is missing or
+  broken, and nothing in any diff shows that, so a path-based trigger would
+  never fire on it. Put its one-line result in the PR description. If the file
+  is missing and the skill can add one, it does so **on its own branch and
+  PR**, never in this one: the file decides who reviews everything after it,
+  so it should not ride along inside an unrelated change. Link that PR from
+  this one. When this branch itself adds a CODEOWNERS file, it is that fix:
+  add nothing, and rely on the change mode below. What it reports about the base branch is the repository's state,
+  not this diff's, so it does not fail this preflight. When this diff changes
+  a CODEOWNERS file or `## Code owners`, the skill's change mode (its §3) runs
+  in §5, after the push and before the PR is opened. If the
+  skill is not vendored here, skip this and say so.
 - **Docs currency** — run the `docs-currency` skill on the whole branch diff. It
   reads the profile sections it needs itself, and its rules are not restated
   here: a second copy drifts, and the clause it drops is the one that mattered.
@@ -146,6 +160,11 @@ this repo; a harness without it should substitute reasoning through the flow.
   run them again — the gate applies to the exact tree being pushed, not the
   tree that existed at step 1.
 - Commit with a clear message and push with `git push -u origin <branch>`.
+- If the diff changes a CODEOWNERS file or `## Code owners` and `codeowners`
+  is vendored, run its change mode (§3) on the pushed branch now. It needs the
+  branch on GitHub, which is why it waits until here. What it reports fails
+  the gate: fix, re-run the mechanical checks, push again, and run it again
+  before opening the PR.
 - Open the PR the way `## Ship` says. Absent instructions: a PR **ready for
   review**, using the `mcp__github__*` tools where a session has no `gh` CLI.
   Open a draft only when `## Ship` asks for one. The description should say what

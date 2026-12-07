@@ -106,6 +106,15 @@ none
 Push a branch and open a draft PR with `gh`. CI runs on every PR, and a merge
 to `main` deploys to production through the `production` environment.
 
+## Code owners
+
+```
+* @cwinters8
+```
+
+Clark is the only owner. `main`'s ruleset requires a Code Owners review, so
+this one line is what that rule waits for.
+
 ## Threat model
 
 The repo ships a container image to a single Fly Machine (`chuck`). Its
