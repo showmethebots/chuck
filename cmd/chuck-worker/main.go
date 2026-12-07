@@ -61,6 +61,7 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 		return 2
 	}
 	w := newWorker(url, id, token, home, getenv("PATH"), stderr)
+	w.browsers = getenv("PLAYWRIGHT_BROWSERS_PATH")
 	if err := w.Run(ctx); err != nil {
 		_, _ = fmt.Fprintf(stderr, "chuck-worker: %v\n", err)
 		return 1

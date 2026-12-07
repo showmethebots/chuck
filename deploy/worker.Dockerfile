@@ -20,7 +20,7 @@ ARG CLAUDE_CODE_VERSION=2.1.296
 ARG PLAYWRIGHT_VERSION=1.65.2
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates openssh-client curl \
+    && apt-get install -y --no-install-recommends git ca-certificates openssh-client curl gh \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH

@@ -64,6 +64,8 @@ type runner struct {
 	token string // the run token
 	home  string
 	path  string // PATH for git and claude
+	// browsers is the image's PLAYWRIGHT_BROWSERS_PATH, passed to claude.
+	browsers string
 
 	claude     string // claude binary
 	cloneBase  string // repo URLs are cloneBase + owner/name + ".git"
@@ -399,6 +401,10 @@ func (w *runner) claudeEnv(spec worker.Spec) []string {
 		if spec.DevURL != "" {
 			env = append(env, "DEV_URL="+spec.DevURL)
 		}
+	}
+	if w.browsers != "" {
+		// The image installs Chromium here, not under HOME.
+		env = append(env, "PLAYWRIGHT_BROWSERS_PATH="+w.browsers)
 	}
 	return append(env, w.gitEnv()...) // later entries win
 }

@@ -167,7 +167,7 @@ func newTestRunner(t *testing.T, f *fakeChuck, cloneBase, claude string) (*runne
 	f.spec.Anthropic = f.srv.URL + "/api/runs/7/anthropic/"
 	home := t.TempDir()
 	w := newWorker(f.srv.URL+"/", 7, runToken, home, os.Getenv("PATH"), io.Discard)
-	w.claude, w.cloneBase = claude, cloneBase
+	w.claude, w.cloneBase, w.browsers = claude, cloneBase, "/ms-playwright"
 	w.retryFirst, w.retryFor, w.killAfter = 10*time.Millisecond, 5*time.Second, 2*time.Second
 	return w, home
 }
@@ -348,7 +348,7 @@ echo '`+okResult+`'`))
 		t.Errorf("validate args:\n%s", args)
 	}
 	env := readFile(t, filepath.Join(home, "claude.env"))
-	if !strings.Contains(env, "DEV_URL=https://dev.example.com\n") || !strings.Contains(env, "TEST_USER=demo\n") ||
+	if !strings.Contains(env, "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright\n") || !strings.Contains(env, "DEV_URL=https://dev.example.com\n") || !strings.Contains(env, "TEST_USER=demo\n") ||
 		strings.Contains(env, "CHUCK_RUN_TOKEN") || strings.Contains(env, "PATH=/evil") {
 		t.Errorf("validate env:\n%s", env)
 	}
