@@ -49,7 +49,9 @@ labels), or either with `:port`; without a port it allows 80 and 443. At
 most 100 entries. A wildcard over a public suffix is refused, including
 shared hosting such as `*.github.io`, `*.cloudfront.net` or
 `*.vercel.app` (`golang.org/x/net/publicsuffix`): any tenant could get a
-host there and receive a worker's tokens. List those hosts exactly
+host there and receive a worker's tokens. A wildcard one level up, such as
+`*.amazonaws.com`, is accepted but never matches past a suffix below it
+(`anyone.s3.amazonaws.com` stays refused at the proxy). List those hosts exactly
 (`d111111abcdef8.cloudfront.net`). Every entry, wildcards included, is a
 place a prompt-injected worker can send what it holds, so approve each one
 as such. chuck serves the run's whole list to the worker in its
