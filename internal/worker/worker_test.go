@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -102,6 +103,12 @@ func TestSpecPerStage(t *testing.T) {
 			}
 			if s.Anthropic != fmt.Sprintf("https://chuck.example.com/api/runs/%d/anthropic/", run.ID) {
 				t.Errorf("anthropic base %q", s.Anthropic)
+			}
+			if !slices.Contains(s.Egress, "chuck.example.com") || !slices.Contains(s.Egress, "api.github.com") {
+				t.Errorf("egress %q lacks chuck or GitHub", s.Egress)
+			}
+			if slices.Contains(s.Egress, "dev.example.com") != c.env {
+				t.Errorf("%s: dev host in egress %q", c.stage, s.Egress)
 			}
 			if c.env {
 				if s.Env["TEST_USER"] != "alice" || s.DevURL != "https://dev.example.com" || s.Setup != "npm ci" {

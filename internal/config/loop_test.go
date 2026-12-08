@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -247,5 +248,32 @@ func TestIsRiskPathFailsClosed(t *testing.T) {
 	l.RiskPaths = []string{"db/[bad]"}
 	if !l.IsRiskPath("src/app.ts") {
 		t.Error("uncompilable pattern: want every path treated as a risk path")
+	}
+}
+
+func TestEgressProblemsReportedTogether(t *testing.T) {
+	b := readFixture(t, filepath.Join("testdata", "loop", "valid", "minimal.json"))
+	b = []byte(strings.Replace(string(b), `"default_branch"`,
+		`"egress": ["ok.example", "https://a.example", "*.com", "b.example:0", "c.example/x"], "default_branch"`, 1))
+	_, err := ParseLoop(b)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range []string{"egress[1]", "egress[2]", "egress[3]", "egress[4]"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %s in %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "egress[0]") {
+		t.Errorf("a good entry was reported: %v", err)
+	}
+	long := make([]string, MaxEgress+1)
+	for i := range long {
+		long[i] = fmt.Sprintf(`"h%d.example"`, i)
+	}
+	b = []byte(strings.Replace(string(readFixture(t, filepath.Join("testdata", "loop", "valid", "minimal.json"))),
+		`"default_branch"`, `"egress": [`+strings.Join(long, ",")+`], "default_branch"`, 1))
+	if _, err := ParseLoop(b); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("an over-long list: %v", err)
 	}
 }

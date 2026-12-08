@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/showmethebots/chuck/internal/egress"
 )
 
 // LoopFile is where a consumer repo keeps its loop config.
@@ -46,6 +48,12 @@ type Loop struct {
 	RiskPaths     []string          `json:"risk_paths"`
 	Deploy        Deploy            `json:"deploy"`
 	Validate      ValidateConfig    `json:"validate"`
+	// Egress is the hosts this repo's workers may reach beyond the ones
+	// chuck always allows (itself, GitHub, and for validate the dev URL's
+	// host): package registries, CDNs the dev app loads, browser
+	// downloads. An entry is a host name, "*.domain" (subdomains only), or
+	// either with ":port"; without a port it allows 80 and 443.
+	Egress []string `json:"egress"`
 
 	risk []*regexp.Regexp
 }
@@ -80,7 +88,13 @@ var (
 	e2eRe    = regexp.MustCompile(`^(npx playwright|node)( |$)`)
 	modelRe  = regexp.MustCompile(`^claude-[a-z0-9-]+$`)
 	branchRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	// egressRe is the shape of an egress entry, the same as the schema's
+	// pattern; egress.ParseAllowlist then checks the port's range.
+	egressRe = regexp.MustCompile(`^(\*\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+|[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*)\.?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$`)
 )
+
+// MaxEgress caps loop.json's egress list; the schema's maxItems agrees.
+const MaxEgress = 100
 
 // ParseLoop decodes loop.json strictly and reports every problem at once.
 // A repo whose file fails here shows as "config invalid" and launches
@@ -186,6 +200,16 @@ func (l *Loop) validate() error {
 	for i, s := range l.Validate.Smoke {
 		if strings.TrimSpace(s) == "" {
 			p.add("validate.smoke[%d]: empty", i)
+		}
+	}
+	if len(l.Egress) > MaxEgress {
+		p.add("egress: at most %d entries, got %d", MaxEgress, len(l.Egress))
+	}
+	for i, e := range l.Egress {
+		if !egressRe.MatchString(e) {
+			p.add("egress[%d]: want a host name, \"*.domain\", or either with \":port\", got %q", i, e)
+		} else if _, err := egress.ParseAllowlist([]string{e}); err != nil {
+			p.add("egress[%d]: %v", i, err)
 		}
 	}
 	return p.err()
