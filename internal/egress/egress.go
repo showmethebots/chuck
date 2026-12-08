@@ -28,7 +28,9 @@ import (
 // Allowlist matches host names and ports. An entry is a host name
 // ("api.github.com"), a wildcard covering subdomains only ("*.github.com"
 // matches "codeload.github.com" but not "github.com"), or either with a
-// port ("localhost:3000"). An entry without a port allows 80 and 443.
+// port ("dev.example.com:3000"). An entry without a port allows 80 and
+// 443. A listed name still cannot reach a loopback or link-local address
+// unless Proxy.AllowAddr allows it.
 type Allowlist struct {
 	entries []entry
 }
@@ -241,8 +243,8 @@ func (p *Proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Bytes the client sent after the CONNECT line may already be buffered.
-	if n := buf.Reader.Buffered(); n > 0 {
-		pending, _ := buf.Reader.Peek(n)
+	if n := buf.Buffered(); n > 0 {
+		pending, _ := buf.Peek(n)
 		if _, err := upstream.Write(pending); err != nil {
 			_ = client.Close()
 			_ = upstream.Close()
