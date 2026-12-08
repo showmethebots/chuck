@@ -34,8 +34,11 @@ RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "playwrigh
     && rm -rf /var/lib/apt/lists/* \
     && npm cache clean --force
 COPY --from=build /out/chuck-worker /usr/local/bin/chuck-worker
-# Claude Code will not skip permission prompts as root.
-RUN useradd --create-home --shell /bin/bash worker
+# Claude Code will not skip permission prompts as root. worker owns the
+# browser directory so a repo's validate.setup can install the Chromium its
+# own Playwright version wants (without --with-deps: no root).
+RUN useradd --create-home --shell /bin/bash worker \
+    && chown -R worker:worker /ms-playwright
 USER worker
 WORKDIR /home/worker
 ENTRYPOINT ["/usr/local/bin/chuck-worker"]

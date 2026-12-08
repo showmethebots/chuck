@@ -464,3 +464,119 @@ func TestValidRepo(t *testing.T) {
 		}
 	}
 }
+
+func validateSpec(t *testing.T, f *fakeChuck, base string) {
+	f.spec.Ref = gitT(t, filepath.Join(base, "acme", "shop.git"), "rev-parse", "main")
+	f.spec.SHA = f.spec.Ref
+}
+
+func TestValidateRunsSetupFirst(t *testing.T) {
+	f := newFakeChuck(t, baseSpec("validate"))
+	base := origin(t)
+	validateSpec(t, f, base)
+	f.spec.Setup = `echo "setting up for $BASE_URL"; env > "$HOME/setup.env"; touch node_modules_ready`
+	// claude must see what setup left behind.
+	w, home := newTestRunner(t, f, base, fakeClaude(t, `test -f node_modules_ready || exit 9
+echo '`+okResult+`'`))
+	if err := w.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	v, ev, _ := f.posted()
+	if v == nil || v.Error != "" {
+		t.Fatalf("verdict %+v", v)
+	}
+	env := readFile(t, filepath.Join(home, "setup.env"))
+	if !strings.Contains(env, "TEST_USER=demo\n") || !strings.Contains(env, "BASE_URL=https://dev.example.com\n") ||
+		strings.Contains(env, "ANTHROPIC_") || strings.Contains(env, runToken) || strings.Contains(env, "CHUCK_") {
+		t.Errorf("setup env:\n%s", env)
+	}
+	if env := readFile(t, filepath.Join(home, "claude.env")); !strings.Contains(env, "BASE_URL=https://dev.example.com\n") {
+		t.Errorf("claude env has no BASE_URL:\n%s", env)
+	}
+	prompt := readFile(t, filepath.Join(home, "claude.prompt"))
+	if !strings.HasPrefix(prompt, "do the thing") || !strings.Contains(prompt, "### Setup result") || !strings.Contains(prompt, "It succeeded.") {
+		t.Errorf("prompt:\n%s", prompt)
+	}
+	if log := tarFile(t, ev, "setup.log"); log != "setting up for https://dev.example.com\n" {
+		t.Errorf("setup.log in evidence: %q", log)
+	}
+}
+
+func TestFailedSetupStillRunsClaude(t *testing.T) {
+	f := newFakeChuck(t, baseSpec("validate"))
+	base := origin(t)
+	validateSpec(t, f, base)
+	f.spec.Setup = "echo npm broke >&2; exit 4"
+	w, home := newTestRunner(t, f, base, fakeClaude(t, "echo '"+okResult+"'"))
+	if err := w.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, _ := f.posted(); v == nil || v.Error != "" {
+		t.Fatalf("verdict %+v", v)
+	}
+	prompt := readFile(t, filepath.Join(home, "claude.prompt"))
+	if !strings.Contains(prompt, "It failed: exit status 4.") || !strings.Contains(prompt, "`undetermined`") {
+		t.Errorf("prompt:\n%s", prompt)
+	}
+}
+
+func TestSetupGetsHalfTheTimeLeft(t *testing.T) {
+	f := newFakeChuck(t, baseSpec("validate"))
+	base := origin(t)
+	validateSpec(t, f, base)
+	f.spec.Setup = "sleep 60"
+	w, home := newTestRunner(t, f, base, fakeClaude(t, "echo '"+okResult+"'"))
+	w.grace = 0
+	f.spec.Deadline = time.Now().Add(4 * time.Second)
+	start := time.Now()
+	if err := w.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 3500*time.Millisecond {
+		t.Errorf("run took %s; setup should have been stopped at about 2s", took)
+	}
+	if prompt := readFile(t, filepath.Join(home, "claude.prompt")); !strings.Contains(prompt, "was stopped after") {
+		t.Errorf("prompt:\n%s", prompt)
+	}
+}
+
+func TestSetupLogIsNotFollowedThroughALink(t *testing.T) {
+	dir := t.TempDir()
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(dir, "evidence")); err != nil {
+		t.Fatal(err)
+	}
+	if f := openSetupLog(dir); f != nil {
+		_ = f.Close()
+		t.Error("opened setup.log through a linked evidence/")
+	}
+	dir = t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "evidence"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(target, "x"), filepath.Join(dir, "evidence", "setup.log")); err != nil {
+		t.Fatal(err)
+	}
+	if f := openSetupLog(dir); f != nil {
+		_ = f.Close()
+		t.Error("opened setup.log through a link")
+	}
+	if _, err := os.Stat(filepath.Join(target, "x")); err == nil {
+		t.Error("wrote through the link")
+	}
+}
+
+func tarFile(t *testing.T, tb []byte, name string) string {
+	t.Helper()
+	tr := tar.NewReader(bytes.NewReader(tb))
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			t.Fatalf("%s not in evidence: %v", name, err)
+		}
+		if h.Name == name {
+			b, _ := io.ReadAll(tr)
+			return string(b)
+		}
+	}
+}

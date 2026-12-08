@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -138,8 +139,11 @@ func (w *runner) work(ctx context.Context, spec worker.Spec) outcome {
 	if err := w.checkout(ctx, spec, dir); err != nil {
 		return outcome{err: "checkout: " + err.Error()}
 	}
-	out, timedOut := w.runClaude(ctx, spec, dir)
 	stage := config.Stage(spec.Stage)
+	if stage == config.StageValidate && strings.TrimSpace(spec.Setup) != "" {
+		spec.Prompt += w.runSetup(ctx, spec, dir)
+	}
+	out, timedOut := w.runClaude(ctx, spec, dir)
 	if timedOut && spec.Push != "" && (stage == config.StageBuild || stage == config.StageSweep) {
 		// So the next attempt starts from here.
 		if err := w.pushTree(context.WithoutCancel(ctx), dir, spec); err != nil {
@@ -399,7 +403,9 @@ func (w *runner) claudeEnv(spec worker.Spec) []string {
 			env = append(env, k+"="+v)
 		}
 		if spec.DevURL != "" {
-			env = append(env, "DEV_URL="+spec.DevURL)
+			// BASE_URL too, so an e2e_command of plain `npx playwright
+			// test` reaches dev and fits Bash(npx playwright:*).
+			env = append(env, "DEV_URL="+spec.DevURL, "BASE_URL="+spec.DevURL)
 		}
 	}
 	if w.browsers != "" {
@@ -458,14 +464,7 @@ func (w *runner) runClaude(ctx context.Context, spec worker.Spec, dir string) (o
 	}
 	if reason != "" {
 		w.logf("%s: stopping claude", reason)
-		pg := -cmd.Process.Pid
-		_ = syscall.Kill(pg, syscall.SIGTERM)
-		select {
-		case <-done:
-		case <-time.After(w.killAfter):
-			_ = syscall.Kill(pg, syscall.SIGKILL)
-			<-done
-		}
+		w.stopGroup(cmd, done)
 		code := cmd.ProcessState.ExitCode()
 		return outcome{err: reason, exitCode: &code, usage: parseUsage(stdout.Bytes())}, reason == "timeout"
 	}
@@ -676,4 +675,84 @@ func (l *tailLog) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return string(l.buf)
+}
+
+// runSetup runs validate's setup command before claude starts, as the
+// image's non-root user, with the env claude gets minus the proxy key. It
+// may use half the time left before the worker's own deadline. Its output
+// goes to the log and to evidence/setup.log. A failed setup does not fail
+// the run: the returned text, added to the prompt, tells claude what
+// happened.
+func (w *runner) runSetup(ctx context.Context, spec worker.Spec, dir string) string {
+	var out io.Writer = w.log
+	if f := openSetupLog(dir); f != nil {
+		defer func() { _ = f.Close() }()
+		out = io.MultiWriter(f, w.log)
+	}
+	cmd := exec.Command("bash", "-c", spec.Setup)
+	cmd.Dir = dir
+	cmd.Env = w.claudeEnv(spec)
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	w.logf("running validate setup")
+	result := ""
+	if err := cmd.Start(); err != nil {
+		result = "could not start: " + err.Error()
+	} else {
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		limit := max(spec.Deadline.Add(-w.grace).Sub(w.now())/2, 0)
+		timer := time.NewTimer(limit)
+		defer timer.Stop()
+		select {
+		case err := <-done:
+			if err != nil {
+				result = "failed: " + err.Error()
+			}
+		case <-timer.C:
+			w.stopGroup(cmd, done)
+			result = fmt.Sprintf("was stopped after %s, half the time the run had left", limit.Round(time.Second))
+		case <-ctx.Done():
+			w.stopGroup(cmd, done)
+			result = "was stopped"
+		}
+	}
+	w.logf("validate setup: %s", cmp.Or(result, "succeeded"))
+	note := "\n\n### Setup result\n\nchuck-worker ran the setup command before you started, so do not run it again. "
+	if result == "" {
+		return note + "It succeeded. Its output is in `evidence/setup.log`.\n"
+	}
+	return note + "It " + result + ". Its output, if any, is in `evidence/setup.log`. " +
+		"The regression checks may not run without it: report any you cannot run as `undetermined` and say why in `notes`.\n"
+}
+
+// openSetupLog creates evidence/setup.log, or returns nil when evidence/
+// is not a plain directory or the file already exists (the repo could
+// ship either as a link).
+func openSetupLog(dir string) *os.File {
+	ev := filepath.Join(dir, "evidence")
+	if err := os.Mkdir(ev, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if fi, err := os.Lstat(ev); err != nil || !fi.IsDir() {
+		return nil
+	}
+	f, err := os.OpenFile(filepath.Join(ev, "setup.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
+// stopGroup sends SIGTERM to cmd's process group, then SIGKILL after
+// killAfter, and waits for cmd to exit.
+func (w *runner) stopGroup(cmd *exec.Cmd, done <-chan error) {
+	pg := -cmd.Process.Pid
+	_ = syscall.Kill(pg, syscall.SIGTERM)
+	select {
+	case <-done:
+	case <-time.After(w.killAfter):
+		_ = syscall.Kill(pg, syscall.SIGKILL)
+		<-done
+	}
 }

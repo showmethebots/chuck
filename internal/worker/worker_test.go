@@ -104,13 +104,13 @@ func TestSpecPerStage(t *testing.T) {
 				t.Errorf("anthropic base %q", s.Anthropic)
 			}
 			if c.env {
-				if s.Env["TEST_USER"] != "alice" || s.DevURL != "https://dev.example.com" {
-					t.Errorf("validate env %v, dev url %q", s.Env, s.DevURL)
+				if s.Env["TEST_USER"] != "alice" || s.DevURL != "https://dev.example.com" || s.Setup != "npm ci" {
+					t.Errorf("validate env %v, dev url %q, setup %q", s.Env, s.DevURL, s.Setup)
 				}
 				if strings.Contains(run.Prompt, "hunter2") {
 					t.Error("test credentials reached the stored prompt")
 				}
-			} else if s.Env != nil || s.DevURL != "" {
+			} else if s.Env != nil || s.DevURL != "" || s.Setup != "" {
 				t.Errorf("%s got validate's env: %v", c.stage, s.Env)
 			}
 			if fx.run(run.ID).Status != memory.RunRunning {

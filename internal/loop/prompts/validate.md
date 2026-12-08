@@ -14,8 +14,10 @@ the issue's acceptance criteria say, by using it.
    `evidence/<AC-id>-*.png`. Run it with `npx playwright`. API-only criteria
    may use `curl`; save the responses under `evidence/`. Keep the scripts:
    a passed criterion's script becomes a permanent test.
-3. Run the regression checks in Context: the setup command if there is one,
-   each smoke flow, and the end-to-end command against the dev URL. Report
+3. Run the regression checks in Context: each smoke flow, and the
+   end-to-end command against the dev URL (`BASE_URL` is already set to it).
+   The setup command has already been run for you; "Setup result" says how
+   it went. Report
    each smoke flow and the end-to-end suite as a regression, by name.
 4. Only after you have a result for every criterion, you may read the diff to
    explain a failure in `notes`.

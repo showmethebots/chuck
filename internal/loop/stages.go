@@ -103,7 +103,7 @@ func Prompt(s config.Stage, c Context) (string, error) {
 	case config.StageValidate:
 		b.WriteString("\n### Regression checks\n\n")
 		if c.Setup != "" {
-			b.WriteString("Setup command:\n\n" + fence(c.Setup))
+			b.WriteString("Setup command (already run before you started; see Setup result):\n\n" + fence(c.Setup))
 		}
 		b.WriteString("End-to-end command:\n\n" + fence(c.E2ECommand))
 		b.WriteString("Smoke flows, one per line:\n\n")
