@@ -403,8 +403,10 @@ its usage could not be priced.
 3. Clone the repo at the ref; exclude `evidence/` and both token files
    from git. For validate, run `validate.setup` (if any) under `bash -c`
    as the image's non-root user, with the repo's test credentials,
-   `DEV_URL` and `BASE_URL` but not the run token, for at most half the
-   time left. Its output goes to `evidence/setup.log`, and a line on how
+   `DEV_URL` and `BASE_URL`, for at most half the time left. The run
+   token is left out of its environment, but setup runs as the same user
+   as `chuck-worker`, so it could read it from `/proc`, just as anything
+   claude runs can; this is a tidiness measure, not a boundary. Its output goes to `evidence/setup.log`, and a line on how
    it ended is added to the prompt. A failed setup does not fail the run;
    claude reports what it cannot run as `undetermined`. Validate's tools
    below cannot run a setup command, and setup has no root, so it cannot
