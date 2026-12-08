@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/showmethebots/chuck/internal/egress"
 )
 
@@ -210,9 +212,29 @@ func (l *Loop) validate() error {
 			p.add("egress[%d]: want a host name, \"*.domain\", or either with \":port\", got %q", i, e)
 		} else if _, err := egress.ParseAllowlist([]string{e}); err != nil {
 			p.add("egress[%d]: %v", i, err)
+		} else if base, ok := publicWildcard(e); ok {
+			p.add("egress[%d]: %q covers every tenant of %s, a public suffix anyone can register under; list exact host names instead", i, e, base)
 		}
 	}
 	return p.err()
+}
+
+// publicWildcard reports whether e is a wildcard over a public suffix,
+// private section included ("*.co.uk", "*.github.io", "*.cloudfront.net"):
+// anyone can get a host there, so the entry would let a worker reach a
+// host an attacker controls. A wildcard over one owner's domain
+// ("*.example.com", "*.myapp.github.io") is fine.
+func publicWildcard(e string) (string, bool) {
+	if !strings.HasPrefix(e, "*.") {
+		return "", false
+	}
+	base := strings.TrimPrefix(e, "*.")
+	if i := strings.LastIndexByte(base, ':'); i >= 0 {
+		base = base[:i]
+	}
+	base = strings.TrimSuffix(strings.ToLower(base), ".")
+	suffix, _ := publicsuffix.PublicSuffix(base)
+	return base, suffix == base
 }
 
 func keys[V any](m map[string]V) []string {

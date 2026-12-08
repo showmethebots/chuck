@@ -11,7 +11,7 @@ import (
 func TestRunEgress(t *testing.T) {
 	cfg := &config.Loop{
 		Deploy: config.Deploy{DevURL: "https://dev.example.com:8443/app"},
-		Egress: []string{"registry.npmjs.org", "GitHub.com.", "*.cloudfront.net"},
+		Egress: []string{"registry.npmjs.org", "GitHub.com.", "*.example.com"},
 	}
 	cases := []struct {
 		stage config.Stage
@@ -20,15 +20,15 @@ func TestRunEgress(t *testing.T) {
 	}{
 		{config.StageBuild, "https://chuck.example.com", []string{
 			"github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com",
-			"chuck.example.com", "registry.npmjs.org", "*.cloudfront.net",
+			"chuck.example.com", "registry.npmjs.org", "*.example.com",
 		}},
 		{config.StageValidate, "http://127.0.0.1:8080/", []string{
 			"github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com",
-			"127.0.0.1:8080", "dev.example.com:8443", "registry.npmjs.org", "*.cloudfront.net",
+			"127.0.0.1:8080", "dev.example.com:8443", "registry.npmjs.org", "*.example.com",
 		}},
 		{config.StageReview, "https://[2001:db8::1]", []string{
 			"github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com",
-			"[2001:db8::1]", "registry.npmjs.org", "*.cloudfront.net",
+			"[2001:db8::1]", "registry.npmjs.org", "*.example.com",
 		}},
 	}
 	for _, c := range cases {
