@@ -21,6 +21,7 @@ import (
 func TestAllowlistMatching(t *testing.T) {
 	a, err := ParseAllowlist([]string{
 		"api.github.com", "*.githubusercontent.com", "Proxy.Golang.org.", "localhost:3000", "10.0.0.5",
+		"[2001:db8::1]", "[2001:db8::2]:8443",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +47,10 @@ func TestAllowlistMatching(t *testing.T) {
 		{"localhost", 443, false},
 		{"10.0.0.5", 443, true},
 		{"10.0.0.6", 443, false},
+		{"2001:db8::1", 443, true},
+		{"2001:db8::1", 8443, false},
+		{"2001:db8::2", 8443, true},
+		{"2001:db8::2", 443, false},
 		{"", 443, false},
 	}
 	for _, c := range cases {

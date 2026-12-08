@@ -8,6 +8,7 @@ import (
 	"net"
 	"os/exec"
 	"runtime"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -22,8 +23,9 @@ import (
 // namespace for the Namespace's life and does all its work. Go never
 // reuses a thread that exits while locked, so Close ends it.
 type Namespace struct {
-	calls chan func()
-	done  chan struct{}
+	calls     chan func()
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 // NewNamespace creates the namespace and brings its loopback up.
@@ -99,11 +101,7 @@ func (n *Namespace) Start(cmd *exec.Cmd) error {
 // Close ends the namespace's thread. The namespace itself is freed once
 // the last process and socket in it are gone.
 func (n *Namespace) Close() {
-	select {
-	case <-n.done:
-	default:
-		close(n.done)
-	}
+	n.closeOnce.Do(func() { close(n.done) })
 }
 
 // loopbackUp sets IFF_UP on lo with SIOCSIFFLAGS, without netlink.

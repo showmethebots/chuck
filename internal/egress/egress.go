@@ -68,6 +68,8 @@ func parseEntry(raw string) (entry, error) {
 			return e, fmt.Errorf("egress entry %q: bad port", raw)
 		}
 		s, e.port = h, port
+	} else if len(s) > 2 && s[0] == '[' && s[len(s)-1] == ']' {
+		s = s[1 : len(s)-1] // a bracketed IPv6 address with no port
 	}
 	if strings.HasPrefix(s, "*.") {
 		e.wildcard = true
@@ -75,7 +77,7 @@ func parseEntry(raw string) (entry, error) {
 	}
 	s = normalize(s)
 	name := strings.TrimPrefix(s, ".")
-	if name == "" || strings.ContainsAny(name, "*/@ ") || strings.Contains(name, "..") {
+	if name == "" || strings.ContainsAny(name, "*/@ []") || strings.Contains(name, "..") {
 		return e, fmt.Errorf("egress entry %q: not a host name", raw)
 	}
 	if e.wildcard && !strings.Contains(name, ".") {
