@@ -160,7 +160,10 @@ type Proxy struct {
 // DefaultAllowAddr refuses loopback, unspecified, link-local (which
 // includes the cloud metadata address 169.254.169.254) and multicast
 // addresses, so a listed name that resolves to one cannot reach the
-// Machine's own services.
+// Machine's loopback services or the metadata address. It allows
+// private ranges (10/8, 172.16/12, 192.168/16, fc00::/7, which holds
+// Fly's fdaa::/16), because CHUCK_URL may be a private address; a caller
+// that knows its private destinations should pass a tighter AllowAddr.
 func DefaultAllowAddr(a netip.Addr) bool {
 	a = a.Unmap()
 	return a.IsValid() && !a.IsLoopback() && !a.IsUnspecified() &&

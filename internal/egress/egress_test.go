@@ -79,7 +79,8 @@ func TestDefaultAllowAddr(t *testing.T) {
 		"127.0.0.1": false, "::1": false, "0.0.0.0": false, "::": false,
 		"169.254.169.254": false, "fe80::1": false, "224.0.0.1": false,
 		"::ffff:127.0.0.1": false,
-		"140.82.112.3":     true, "10.1.2.3": true, "fdaa::3": true, "2606:4700::1": true,
+		// Private ranges stay allowed by default; see the doc comment.
+		"140.82.112.3": true, "10.1.2.3": true, "fdaa::3": true, "2606:4700::1": true,
 	} {
 		if got := DefaultAllowAddr(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("DefaultAllowAddr(%s) = %v, want %v", addr, got, want)
