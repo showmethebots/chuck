@@ -243,7 +243,7 @@ func (p *Proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Bytes the client sent after the CONNECT line may already be buffered.
-	if n := buf.Buffered(); n > 0 {
+	if n := buf.Reader.Buffered(); n > 0 {
 		pending, _ := buf.Peek(n)
 		if _, err := upstream.Write(pending); err != nil {
 			_ = client.Close()
