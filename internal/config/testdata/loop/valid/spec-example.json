@@ -16,8 +16,8 @@
   "risk_paths": [".github/**", ".claude/**", "**/migrations/**", "**/auth/**", "package.json", "package-lock.json"],
   "deploy": { "dev_url": "https://dev.example.com", "dev_workflow": "deploy-dev", "prod_workflow": "deploy-prod.yml" },
   "validate": {
-    "setup": "npm ci && npx playwright install --with-deps chromium",
-    "e2e_command": "BASE_URL=$DEV_URL npx playwright test",
+    "setup": "npm ci && npx playwright install chromium",
+    "e2e_command": "npx playwright test",
     "smoke": ["Home page loads and lists the demo bots"]
   }
 }

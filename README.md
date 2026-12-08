@@ -16,8 +16,8 @@ and a person approves anything risky.**
 > built and tested: config, state store, the transition engine, stage
 > prompts and verdict schemas, the GitHub client with a hardened webhook
 > receiver, the executor and tick that drive it, and the worker launcher
-> with its run API, watcher and Claude proxy. The pieces that make it run
-> end to end (worker entrypoint and dashboard) are still being built, so chuck does not yet move real issues. Progress is
+> with its run API, watcher and Claude proxy, and the chuck-worker entrypoint. The pieces that make it run
+> end to end (the dashboard, and standing up the workers app) are still being built, so chuck does not yet move real issues. Progress is
 > tracked on [issue #17](https://github.com/showmethebots/chuck/issues/17).
 > Production today serves `/healthz` and stores signed GitHub webhook
 > deliveries; the loop stays off until its secrets are set.
@@ -97,6 +97,7 @@ documents are current and which are history.
 
 ```text
 cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check)
+cmd/chuck-worker/   the worker image's entrypoint: spec, token, clone, claude, verdict
 internal/config/    config/chuck.yaml and per-repo .claude/loop.json: strict decoding, validation
 internal/loop/      the pure Transition function, stage prompts and verdict schemas
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick

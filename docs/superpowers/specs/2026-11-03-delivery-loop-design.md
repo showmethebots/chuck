@@ -401,13 +401,23 @@ its usage could not be priced.
    refreshes it every 45 minutes, so a push in minute 80 of a build uses
    a token minted in minute 45. Validate runs get a read-only token.
 3. Clone the repo at the ref; exclude `evidence/` and both token files
-   from git.
+   from git. For validate, run `validate.setup` (if any) under `bash -c`
+   as the image's non-root user, with the repo's test credentials,
+   `DEV_URL` and `BASE_URL`, for at most half the time left. The run
+   token is left out of its environment, but setup runs as the same user
+   as `chuck-worker`, so it could read it from `/proc`, just as anything
+   claude runs can; this is a tidiness measure, not a boundary. Its output goes to `evidence/setup.log`, and a line on how
+   it ended is added to the prompt. A failed setup does not fail the run;
+   claude reports what it cannot run as `undetermined`. Validate's tools
+   below cannot run a setup command, and setup has no root, so it cannot
+   use `--with-deps` (the image has Chromium's system libraries).
 4. Run `claude -p` with `--json-schema`, `--model`, `--max-turns`,
    `--output-format json`, `ANTHROPIC_BASE_URL` pointing at chuck's proxy
    for this run and `ANTHROPIC_API_KEY` set to the run token; for
    validate, `--allowedTools` limited to read, write under `evidence/`,
-   `Bash(npx playwright:*)`, `Bash(node:*)`, `Bash(curl:*)`. Tee output
-   to a log.
+   `Bash(npx playwright:*)`, `Bash(node:*)`, `Bash(curl:*)`, and
+   `BASE_URL` set to the dev URL, so `validate.e2e_command` must start
+   with `npx playwright` or `node`. Tee output to a log.
 5. Five minutes before the deadline, if `claude` is still running:
    SIGTERM it, and during build or sweep commit and push the working tree
    to the stage's branch so the next attempt starts from it. The verdict
@@ -644,8 +654,8 @@ secrets). Strict decoding, every error reported at once, as today.
   "risk_paths": [".github/**", ".claude/**", "**/migrations/**", "**/auth/**", "package.json", "package-lock.json"],
   "deploy": { "dev_url": "https://dev.example.com", "dev_workflow": "deploy-dev", "prod_workflow": "deploy-prod.yml" },
   "validate": {
-    "setup": "npm ci && npx playwright install --with-deps chromium",
-    "e2e_command": "BASE_URL=$DEV_URL npx playwright test",
+    "setup": "npm ci && npx playwright install chromium",
+    "e2e_command": "npx playwright test",
     "smoke": ["Home page loads and lists the demo bots"]
   }
 }

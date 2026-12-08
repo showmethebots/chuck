@@ -58,13 +58,21 @@ make skills-check
   bump must update both checksums.
 - **Claude Code** (worker image): an npm global pinned by `CLAUDE_CODE_VERSION`
   in `deploy/worker.Dockerfile`.
+- **Playwright** (worker image): an npm global pinned by `PLAYWRIGHT_VERSION`
+  in `deploy/worker.Dockerfile`. `playwright install --with-deps chromium`
+  downloads the Chromium build that version names into
+  `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright` and installs its apt
+  dependencies. `/ms-playwright` is owned by `worker`, so a repo's
+  `validate.setup` can install the Chromium its own Playwright version
+  wants (without `--with-deps`, since setup has no root).
 - **agent-skills:** the npm package `@cwinters8/agent-skills`, fetched by
   `npx` from GitHub and pinned to a full commit SHA in `Makefile`
   `AGENT_SKILLS`. It vendors `.claude/skills/` and writes the lock in
   `.claude/skills.json`. It has no dependencies of its own. Bump it with the
   `skills-adopt` skill's "Bumping the pinned ref" steps.
-- **Alpine and apt packages:** `ca-certificates`, `git` and `openssh-client`.
-  These are unpinned.
+- **Alpine and apt packages:** `ca-certificates`, `git` and `openssh-client`,
+  plus `curl`, `gh` and Chromium's dependencies in the worker image. These
+  are unpinned.
 - **CI:** GitHub Actions are SHA-pinned in `.github/workflows/ci.yml` and
   `.github/workflows/hook-ranges.yml`.
   golangci-lint is pinned to `v2.14.0` in the same file.
@@ -189,7 +197,8 @@ mentions, is left out because every worker posts as the App. Everything left out
 in `ignored_feedback`. The filter governs only the prompt chuck builds: a
 worker can still read any comment itself with its token or the public
 API, so the controls behind it are the fresh review of the head, the
-risk-path hold and the worker's egress limits (#29).
+risk-path hold and, once it exists, a limit on where a worker can connect
+(workers have no egress limit yet; see `## Known gaps`).
 
 Workers are the second inbound path. `/api/runs/{id}/spec`, `/token`,
 `/verdict` and the Claude proxy under `/anthropic/` are public routes authenticated only by the run's own token (32
@@ -299,6 +308,13 @@ which `make deploy` sends to Fly's remote builder.
   (`fly apps create chuck-workers --network <name>`), so workers cannot
   reach chuck or other apps over the organization's private network. A
   #34 human step; until then no worker runs.
+- **open:** workers have no egress limit. A worker can connect to any
+  host, so a prompt-injected run can send what it holds anywhere with
+  `curl`: its GitHub token and, for validate, the repo's
+  `LOOP_ENV_<OWNER>_<REPO>` test credentials. #29 shipped without a limit
+  (the gap is also in the `deploy/worker.Dockerfile` header); #62 tracks
+  the limit. Until it lands, give validate throwaway test credentials
+  only.
 - **open:** Docker base images (`Dockerfile`, `deploy/worker.Dockerfile`) use
   mutable tags, not digests. This was recorded when the Phase 0 scaffold was
   committed.

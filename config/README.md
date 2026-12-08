@@ -27,6 +27,18 @@ loop exactly when that file exists, is valid, and names the repo's real
 default branch. Deleting the file is how to take a repo out; there is no
 off switch that a later tick would not undo.
 
+`validate.setup` in `loop.json` is run by `chuck-worker`, not by the
+validator, after the clone and before claude starts: `bash -c` as the
+image's non-root user, with the repo's test credentials, `DEV_URL` and
+`BASE_URL` (both the dev URL), for at most half the run's time. So it
+cannot use `--with-deps` (the image has Chromium's system libraries;
+validation refuses it), and its output is kept as evidence, so it must not
+print credentials. If it fails the run goes on, and the validator reports
+what it cannot run as `undetermined`. `validate.e2e_command` is run by the
+validator, whose only test tools are `npx playwright` and `node`, so it
+must start with one of them; `BASE_URL` is already set, so
+`npx playwright test` reaches dev.
+
 Check everything with `make validate`, or a consumer's file with
 `go run ./cmd/chuck validate path/to/loop.json`.
 

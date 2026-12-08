@@ -70,8 +70,8 @@
       "additionalProperties": false,
       "required": ["e2e_command"],
       "properties": {
-        "setup": { "type": "string" },
-        "e2e_command": { "type": "string", "pattern": "\\S" },
+        "setup": { "type": "string", "not": { "pattern": "--with-deps" } },
+        "e2e_command": { "type": "string", "pattern": "^(npx playwright|node)( |$)" },
         "smoke": { "type": "array", "items": { "type": "string", "pattern": "\\S" } }
       }
     }

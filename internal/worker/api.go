@@ -67,6 +67,9 @@ type Spec struct {
 	// Validate only.
 	DevURL string            `json:"dev_url,omitempty"`
 	Env    map[string]string `json:"env,omitempty"`
+	// Setup is loop.json's validate.setup. chuck-worker runs it before
+	// claude starts, since validate's tools cannot.
+	Setup string `json:"setup,omitempty"`
 }
 
 // VerdictPost is the "verdict" part of POST /api/runs/{id}/verdict. The
@@ -208,7 +211,7 @@ func (m *Manager) spec(ctx context.Context, run memory.Run) (Spec, error) {
 	case config.StageBuild, config.StageSweep:
 		s.Push = run.Ref
 	case config.StageValidate:
-		s.SHA, s.DevURL = run.Ref, cfg.Deploy.DevURL
+		s.SHA, s.DevURL, s.Setup = run.Ref, cfg.Deploy.DevURL, cfg.Validate.Setup
 		if s.Env, err = m.validateEnv(repo); err != nil {
 			return Spec{}, err
 		}

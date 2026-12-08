@@ -75,8 +75,11 @@ type ValidateConfig struct {
 var (
 	mergeMethods = map[string]bool{"MERGE": true, "SQUASH": true, "REBASE": true}
 	machineRe    = regexp.MustCompile(`^(shared|performance)-cpu-[0-9]+x:[0-9]+$`)
-	modelRe      = regexp.MustCompile(`^claude-[a-z0-9-]+$`)
-	branchRe     = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	// e2eRe is what validate.e2e_command may start with: the two of
+	// validate's Bash tools that run tests. The schema's pattern matches it.
+	e2eRe    = regexp.MustCompile(`^(npx playwright|node)( |$)`)
+	modelRe  = regexp.MustCompile(`^claude-[a-z0-9-]+$`)
+	branchRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 )
 
 // ParseLoop decodes loop.json strictly and reports every problem at once.
@@ -170,6 +173,15 @@ func (l *Loop) validate() error {
 	}
 	if strings.TrimSpace(l.Validate.E2ECommand) == "" {
 		p.add("validate.e2e_command: required")
+	} else if !e2eRe.MatchString(l.Validate.E2ECommand) {
+		// The validator may run only Bash(npx playwright:*) and
+		// Bash(node:*); chuck-worker sets BASE_URL to the dev URL.
+		p.add("validate.e2e_command: must start with \"npx playwright\" or \"node\" (BASE_URL is already the dev URL)")
+	}
+	if strings.Contains(l.Validate.Setup, "--with-deps") {
+		// Setup runs as the image's non-root user, which cannot install
+		// system packages; the image already has Chromium's.
+		p.add("validate.setup: drop --with-deps; setup runs without root and the image has Chromium's system libraries")
 	}
 	for i, s := range l.Validate.Smoke {
 		if strings.TrimSpace(s) == "" {

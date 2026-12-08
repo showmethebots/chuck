@@ -41,7 +41,7 @@ const validLoop = `{
   "machines": {"default": "shared-cpu-2x:2048", "validate": "performance-cpu-4x:8192"},
   "risk_paths": [],
   "deploy": {"dev_url": "https://dev.example.com", "dev_workflow": "deploy-dev", "prod_workflow": "deploy-prod.yml"},
-  "validate": {"e2e_command": "npx playwright test", "smoke": ["sign in"]}
+  "validate": {"setup": "npm ci", "e2e_command": "npx playwright test", "smoke": ["sign in"]}
 }`
 
 // fakeAPI is the GitHub reads a launch makes. Anything else panics: the
