@@ -8,8 +8,9 @@
 //	CHUCK_RUN_ID     the run this Machine serves
 //	CHUCK_RUN_TOKEN  the run's token; the only credential it holds
 //
-// plus PATH and HOME from the image. Everything else (the prompt, the
-// GitHub token, validate's credentials) comes from chuck's run API.
+// plus PATH, HOME and PLAYWRIGHT_BROWSERS_PATH from the image. Everything
+// else (the prompt, the GitHub token, validate's credentials) comes from
+// chuck's run API.
 //
 // The steps:
 //
@@ -17,7 +18,9 @@
 //  2. GET /api/runs/{id}/token, written to the files git's credential
 //     helper and gh's hosts file read, refreshed every 45 minutes.
 //  3. Clone the repo at the spec's ref; evidence/ and the token files are
-//     excluded from git.
+//     excluded from git. Validate then runs validate.setup, if any, with
+//     half the time left, logging to evidence/setup.log, and tells claude
+//     how it ended.
 //  4. Run claude -p with the stage's schema, model and max turns, the
 //     Claude proxy as ANTHROPIC_BASE_URL and the run token as
 //     ANTHROPIC_API_KEY. Validate gets a restricted --allowedTools.
