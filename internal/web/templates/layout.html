@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/static/chuck.css">
+<script src="/static/chuck.js" defer></script>
+</head>
+<body{{if .Refresh}} data-refresh="{{.Refresh}}"{{end}}>
+<header class="bar">
+  <a class="brand" href="/">chuck</a>
+  <nav><a href="/">repos</a> <a href="/webhooks">webhooks</a> <a href="/spend">spend</a></nav>
+  {{if .Login}}<form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><span class="mono">{{.Login}}</span> <button type="submit">Log out</button></form>{{end}}
+</header>
+<main>
+{{template "main" .D}}
+</main>
+</body>
+</html>

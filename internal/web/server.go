@@ -1,7 +1,7 @@
 // Package web is chuck's HTTP surface and process lifetime: it serves
 // /healthz, the GitHub webhook, the worker run API and the dashboard
-// login, logs a heartbeat, and runs background jobs for its lifetime. The
-// dashboard's pages mount here when they land.
+// login and pages, logs a heartbeat, and runs background jobs for its
+// lifetime.
 package web
 
 import (
@@ -31,6 +31,9 @@ type Server struct {
 	// Auth is the dashboard login: /login, /oauth/callback and /logout.
 	// Nil leaves them unmounted.
 	Auth *Auth
+	// Pages is the dashboard, mounted behind Auth. Nil, or a nil Auth,
+	// leaves it unmounted: no page is ever served without a login.
+	Pages *Pages
 	// Integrations names what the environment switched on, for /healthz.
 	Integrations []string
 	// Background jobs run for the daemon's lifetime and must return once
@@ -128,6 +131,11 @@ func (d *Server) Handler() http.Handler {
 	}
 	if d.Auth != nil {
 		d.Auth.Mount(mux)
+		if d.Pages != nil {
+			if err := d.Pages.Mount(mux, d.Auth); err != nil {
+				d.Log.Error("dashboard pages not mounted", "err", err)
+			}
+		}
 	}
 	return nosniff(mux)
 }

@@ -1,0 +1,20 @@
+{{define "main"}}
+<h1>Spend, {{.Month}}</h1>
+{{if not .ExhaustedUntil.IsZero}}<section class="card pop"><p>The API key is exhausted until {{stamp .ExhaustedUntil}}.</p></section>{{end}}
+<dl>
+  <dt>Month to date</dt><dd>{{usd .Total}}</dd>
+  <dt>Monthly cap</dt><dd>{{if .MonthlyCap}}{{usd .MonthlyCap}}{{else}}none set{{end}}</dd>
+  <dt>Per-repo cap</dt><dd>{{if .PerRepoCap}}{{usd .PerRepoCap}}{{else}}none set{{end}}</dd>
+  <dt>API key</dt><dd>{{if .ExhaustedUntil.IsZero}}available{{else}}exhausted{{end}}</dd>
+</dl>
+{{if .Rows}}
+<table>
+<thead><tr><th>Repo</th><th>Credential</th><th>Runs</th><th>Spend</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><td>{{.Repo}}</td><td class="mono">{{.Credential}}</td><td>{{.Runs}}</td><td>{{usd .USD}}</td></tr>{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">No spend this month.</p>
+{{end}}
+{{end}}

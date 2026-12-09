@@ -320,6 +320,11 @@ func (s *Store) RunsForItem(ctx context.Context, itemID int64, stage string) ([]
 		itemID, stage)
 }
 
+// AllRunsForItem returns an item's runs at every stage, oldest first.
+func (s *Store) AllRunsForItem(ctx context.Context, itemID int64) ([]Run, error) {
+	return s.queryRuns(ctx, `SELECT `+runCols+` FROM runs WHERE item_id = ? ORDER BY id`, itemID)
+}
+
 // UndestroyedRuns returns every ended run whose Machine is not yet known
 // to be gone, oldest first. A stopped Machine still bills, so the watcher
 // destroys what auto_destroy left behind.
@@ -404,6 +409,17 @@ func (s *Store) EvidenceForRun(ctx context.Context, runID int64) ([]Evidence, er
 func (s *Store) EvidenceContent(ctx context.Context, id int64) ([]byte, error) {
 	var b []byte
 	err := s.db.QueryRowContext(ctx, `SELECT content FROM evidence WHERE id = ?`, id).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return b, err
+}
+
+// EvidenceHead returns the first n bytes of one evidence file, enough to
+// sniff its type without reading the whole blob.
+func (s *Store) EvidenceHead(ctx context.Context, id int64, n int) ([]byte, error) {
+	var b []byte
+	err := s.db.QueryRowContext(ctx, `SELECT substr(content, 1, ?) FROM evidence WHERE id = ?`, n, id).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

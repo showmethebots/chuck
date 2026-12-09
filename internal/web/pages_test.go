@@ -1,0 +1,269 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/showmethebots/chuck/internal/memory"
+)
+
+const hostile = `<script>alert(1)</script>`
+
+type pagesFixture struct {
+	*authFixture
+	cookie *http.Cookie
+}
+
+func newPagesFixture(t *testing.T) *pagesFixture {
+	t.Helper()
+	f := newAuthFixture(t)
+	p := &Pages{Store: f.store, Log: f.auth.Log, MonthlyCapUSD: 100, PerRepoCapUSD: 40, Now: f.clock}
+	srv := &Server{Log: f.auth.Log, Auth: f.auth, Pages: p}
+	f.h = srv.Handler()
+	return &pagesFixture{authFixture: f, cookie: f.login("code-1")}
+}
+
+func (f *pagesFixture) get(path string) *httptest.ResponseRecorder {
+	return f.do(httptest.NewRequest(http.MethodGet, path, nil), f.cookie)
+}
+
+// seeded fills the store: one repo with an issue, its PR, a run with a
+// verdict and evidence, a webhook and spend, and a second repo with a run
+// of its own.
+type seeded struct {
+	run, otherRun        int64
+	png, html, otherEvid int64
+}
+
+func (f *pagesFixture) seed() seeded {
+	f.t.Helper()
+	ctx := context.Background()
+	s := f.store
+	at := f.clock().Add(-2 * time.Hour)
+	must := func(err error) {
+		f.t.Helper()
+		if err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	repo, err := s.UpsertRepo(ctx, memory.Repo{Owner: "showmethebots", Name: "demos", InstallationID: 7, AppOwner: "showmethebots", DefaultBranch: "main", Enabled: true})
+	must(err)
+	must(s.SetRepoConfig(ctx, repo, `{"wip_limit":1,"note":"`+strings.ReplaceAll(hostile, `"`, `\"`)+`"}`, "0123456789abcdef", at))
+	other, err := s.UpsertRepo(ctx, memory.Repo{Owner: "showmethebots", Name: "other", InstallationID: 7, AppOwner: "showmethebots", DefaultBranch: "main"})
+	must(err)
+	c, err := s.Commit(ctx, at,
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 5, Title: "Add a thing " + hostile}, To: "in-pr", InputKind: "dashboard", Actor: "cwinters8"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 6, Title: "PR for #5", IssueNumber: 5}, To: "review", InputKind: "webhook", InputRef: "d-1", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 7, Title: "Stuck"}, To: "needs-human", InputKind: "tick", Reason: "review rounds used up", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 8, Title: "Next"}, To: "ready", InputKind: "dashboard", Actor: "cwinters8"},
+		memory.Change{New: &memory.Item{RepoID: other, Kind: memory.KindIssue, Number: 1, Title: "Elsewhere"}, To: "building", InputKind: "dashboard", Actor: "cwinters8"},
+	)
+	must(err)
+	pr, otherItem := c[1].ItemID, c[4].ItemID
+	run, err := s.InsertRun(ctx, memory.Run{ItemID: pr, Stage: "review", Image: "img", Model: "claude-x", Credential: memory.CredentialAPIKey,
+		Prompt: "p", SchemaName: "review", Ref: "abc", TokenHash: memory.HashToken("t1"), DeadlineAt: at.Add(time.Hour)}, at)
+	must(err)
+	must(s.MarkRunRunning(ctx, run.ID, at))
+	must(s.AddRunUsage(ctx, run.ID, 1.25, 1000, 200, at))
+	must(s.InsertEvidence(ctx, run.ID, []memory.Evidence{
+		{Path: "shots/home.png", ContentType: "image/png", Content: pngBytes},
+		{Path: "report.html", ContentType: "image/png", Content: []byte("<html><body>" + hostile)},
+	}, at))
+	must(s.EndRun(ctx, run.ID, memory.RunEnd{Status: memory.RunFinished, VerdictJSON: `{"verdict":"clean","note":"` + strings.ReplaceAll(hostile, `"`, `\"`) + `"}`, LogTail: "log " + hostile}, at))
+	orun, err := s.InsertRun(ctx, memory.Run{ItemID: otherItem, Stage: "build", Image: "img", Model: "claude-x", Credential: memory.CredentialAPIKey,
+		Prompt: "p", SchemaName: "build", Ref: "main", TokenHash: memory.HashToken("t2"), DeadlineAt: at.Add(time.Hour)}, at)
+	must(err)
+	must(s.InsertEvidence(ctx, orun.ID, []memory.Evidence{{Path: "o.png", Content: pngBytes}}, at))
+	_, _, err = s.InsertWebhook(ctx, memory.Webhook{DeliveryID: "d-1", Event: "pull_request", Action: "opened", Repo: "showmethebots/demos", SenderLogin: hostile, Payload: []byte(`{}`), ReceivedAt: at})
+	must(err)
+	ev, err := s.EvidenceForRun(ctx, run.ID)
+	must(err)
+	oev, err := s.EvidenceForRun(ctx, orun.ID)
+	must(err)
+	out := seeded{run: run.ID, otherRun: orun.ID, otherEvid: oev[0].ID}
+	for _, e := range ev {
+		if e.Path == "report.html" {
+			out.html = e.ID
+		} else {
+			out.png = e.ID
+		}
+	}
+	return out
+}
+
+func checkPageHeaders(t *testing.T, path string, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if got := rec.Header().Get("Content-Security-Policy"); got != PageCSP {
+		t.Errorf("%s: CSP = %q", path, got)
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("%s: no nosniff", path)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, hostile) {
+		t.Errorf("%s: unescaped markup from the store reached the page", path)
+	}
+	// No inline script: the only <script> is the one under /static/.
+	if n := strings.Count(body, "<script"); n != strings.Count(body, `<script src="/static/chuck.js" defer></script>`) {
+		t.Errorf("%s: inline script on the page", path)
+	}
+	if strings.Contains(body, " style=") || strings.Contains(body, "<style") || strings.Contains(body, " on") && strings.Contains(body, "=\"javascript") {
+		t.Errorf("%s: inline style or handler on the page", path)
+	}
+}
+
+var pagePaths = []string{"/", "/r/showmethebots/demos", "/webhooks", "/spend"}
+
+func TestEveryPageWithAnEmptyStore(t *testing.T) {
+	f := newPagesFixture(t)
+	for _, path := range pagePaths {
+		rec := f.get(path)
+		want := http.StatusOK
+		if strings.HasPrefix(path, "/r/") {
+			want = http.StatusNotFound // no such repo yet
+		}
+		if rec.Code != want {
+			t.Errorf("%s: status %d, want %d: %s", path, rec.Code, want, rec.Body)
+			continue
+		}
+		checkPageHeaders(t, path, rec)
+		if want == http.StatusOK && !strings.Contains(rec.Body.String(), `class="empty"`) {
+			t.Errorf("%s: no empty-state text", path)
+		}
+	}
+}
+
+func TestEveryPageWithAFullStore(t *testing.T) {
+	f := newPagesFixture(t)
+	s := f.seed()
+	cases := map[string][]string{
+		"/":                          {"showmethebots/demos", "read-only", "0123456", "$1.25", "/runs/" + itoa(s.otherRun)},
+		"/r/showmethebots/demos":     {"needs-human", "in-pr", "review", "#5", "#6", "PR for #5", "wip_limit", "&lt;script&gt;"},
+		"/r/showmethebots/demos/i/5": {"in-pr", "#6", "cwinters8", "https://github.com/showmethebots/demos/issues/5"},
+		"/r/showmethebots/demos/i/6": {"review", "Serves", "/runs/" + itoa(s.run), "d-1", "$1.25"},
+		"/r/showmethebots/demos/i/7": {"needs-human", "review rounds used up", "card pop"},
+		"/r/showmethebots/demos/runs/" + itoa(s.run): {"finished", "claude-x", "&#34;verdict&#34;", "shots/home.png", "report.html", "<img src=\"/r/showmethebots/demos/runs/" + itoa(s.run) + "/evidence/" + itoa(s.png) + "\"", "log &lt;script&gt;"},
+		"/webhooks": {"pull_request.opened", "d-1", "not yet"},
+		"/spend":    {"showmethebots/demos", "$1.25", "$100.00", "$40.00", "available"},
+		"/r/showmethebots/other/runs/" + itoa(s.otherRun): {"launching", "o.png"},
+	}
+	for path, wants := range cases {
+		rec := f.get(path)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status %d: %s", path, rec.Code, rec.Body)
+			continue
+		}
+		checkPageHeaders(t, path, rec)
+		for _, w := range wants {
+			if !strings.Contains(rec.Body.String(), w) {
+				t.Errorf("%s: missing %q", path, w)
+			}
+		}
+	}
+	// Only image evidence gets a thumbnail: the HTML file is a link.
+	run := f.get("/r/showmethebots/demos/runs/" + itoa(s.run)).Body.String()
+	if strings.Contains(run, `<img src="/r/showmethebots/demos/runs/`+itoa(s.run)+`/evidence/`+itoa(s.html)+`"`) {
+		t.Error("HTML evidence was given an <img>")
+	}
+}
+
+func TestSpendShowsTheExhaustedFlag(t *testing.T) {
+	f := newPagesFixture(t)
+	if err := f.store.SetAPIKeyExhaustedUntil(context.Background(), f.clock().Add(24*time.Hour), f.clock()); err != nil {
+		t.Fatal(err)
+	}
+	if body := f.get("/spend").Body.String(); !strings.Contains(body, "exhausted until") {
+		t.Errorf("spend page lacks the exhausted flag:\n%s", body)
+	}
+}
+
+func TestPagesRefuseWhatIsNotThere(t *testing.T) {
+	f := newPagesFixture(t)
+	s := f.seed()
+	for _, path := range []string{
+		"/r/showmethebots/nope",
+		"/r/showmethebots/demos/i/99",
+		"/r/showmethebots/demos/i/abc",
+		"/r/showmethebots/demos/i/-1",
+		"/r/showmethebots/demos/runs/999",
+		"/r/showmethebots/demos/runs/x",
+		// Another repo's run, and another run's evidence, under this repo.
+		"/r/showmethebots/demos/runs/" + itoa(s.otherRun),
+		"/r/showmethebots/demos/runs/" + itoa(s.run) + "/evidence/" + itoa(s.otherEvid),
+		"/r/showmethebots/other/runs/" + itoa(s.run) + "/evidence/" + itoa(s.png),
+		"/r/showmethebots/demos/runs/" + itoa(s.run) + "/evidence/zz",
+	} {
+		if rec := f.get(path); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+func TestEvidenceRouteServesBySniffedType(t *testing.T) {
+	f := newPagesFixture(t)
+	s := f.seed()
+	base := "/r/showmethebots/demos/runs/" + itoa(s.run) + "/evidence/"
+	png := f.get(base + itoa(s.png))
+	if png.Code != http.StatusOK || png.Header().Get("Content-Type") != "image/png" ||
+		!strings.HasPrefix(png.Header().Get("Content-Disposition"), "inline") {
+		t.Errorf("png: %d %v", png.Code, png.Header())
+	}
+	html := f.get(base + itoa(s.html))
+	if html.Code != http.StatusOK || html.Header().Get("Content-Type") != "application/octet-stream" ||
+		!strings.HasPrefix(html.Header().Get("Content-Disposition"), "attachment") ||
+		html.Header().Get("Content-Security-Policy") != evidenceCSP {
+		t.Errorf("html claimed png: %d %v", html.Code, html.Header())
+	}
+}
+
+func TestPagesNeedALogin(t *testing.T) {
+	f := newPagesFixture(t)
+	s := f.seed()
+	for _, path := range append(pagePaths,
+		"/r/showmethebots/demos/i/5",
+		"/r/showmethebots/demos/runs/"+itoa(s.run),
+		"/r/showmethebots/demos/runs/"+itoa(s.run)+"/evidence/"+itoa(s.png)) {
+		rec := f.do(httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
+			t.Errorf("%s without a session: %d %q", path, rec.Code, rec.Header().Get("Location"))
+		}
+		if strings.Contains(rec.Body.String(), "showmethebots/demos") {
+			t.Errorf("%s leaked content without a session", path)
+		}
+	}
+	// A page is GET only; POST is not a way around the session either.
+	if rec := f.do(httptest.NewRequest(http.MethodPost, "/spend", nil)); rec.Code == http.StatusOK {
+		t.Errorf("POST /spend: %d", rec.Code)
+	}
+}
+
+func TestStaticAssetsAreServedWithThePageHeaders(t *testing.T) {
+	f := newPagesFixture(t)
+	for path, ctype := range map[string]string{"/static/chuck.css": "text/css", "/static/chuck.js": "text/javascript"} {
+		rec := f.do(httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), ctype) {
+			t.Errorf("%s: %d %q", path, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		checkPageHeaders(t, path, rec)
+	}
+	if rec := f.do(httptest.NewRequest(http.MethodGet, "/static/", nil)); rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), "<a href") {
+		t.Error("/static/ lists its directory")
+	}
+}
+
+func TestLayoutLinksTheScriptAndLogout(t *testing.T) {
+	f := newPagesFixture(t)
+	body := f.get("/").Body.String()
+	for _, want := range []string{`<script src="/static/chuck.js" defer></script>`, `action="/logout"`, `name="csrf" value="` + f.csrf(f.cookie) + `"`, `data-refresh="30"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("home page lacks %s", want)
+		}
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }

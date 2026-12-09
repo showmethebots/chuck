@@ -107,3 +107,32 @@ func (s *Store) WebhookByID(ctx context.Context, id int64) (Webhook, error) {
 	w.HandledAt, err = scanTS(handled)
 	return w, err
 }
+
+// RecentWebhooks returns the newest deliveries, newest first, with how
+// each was handled, for the dashboard. The payload is left out.
+func (s *Store) RecentWebhooks(ctx context.Context, limit int) ([]Webhook, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, delivery_id, event, action, repo, sender_id,
+		sender_login, received_at, handled_at, result FROM webhooks ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Webhook
+	for rows.Next() {
+		var w Webhook
+		var received string
+		var handled sql.NullString
+		if err := rows.Scan(&w.ID, &w.DeliveryID, &w.Event, &w.Action, &w.Repo, &w.SenderID,
+			&w.SenderLogin, &received, &handled, &w.Result); err != nil {
+			return nil, err
+		}
+		if w.ReceivedAt, err = parseTS(received); err != nil {
+			return nil, err
+		}
+		if w.HandledAt, err = scanTS(handled); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}

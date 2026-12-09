@@ -103,7 +103,7 @@ internal/loop/      the pure Transition function, stage prompts and verdict sche
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist
 internal/memory/    SQLite state (WAL, embedded migrations)
-internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), heartbeat
+internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF) and read-only pages, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, trusted text
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)
 config/             chuck.yaml (chuck-wide, changed by PR) and loop.schema.json (for consumers)
