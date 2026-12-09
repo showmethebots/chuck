@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -174,8 +176,7 @@ func (w *runner) work(ctx context.Context, spec worker.Spec) outcome {
 		}
 	}
 	if stage == config.StageValidate {
-		w.writeEgressEvidence(dir)
-		ev, err := evidenceTar(filepath.Join(dir, "evidence"))
+		ev, err := evidenceTar(filepath.Join(dir, "evidence"), map[string][]byte{"egress.log": w.egressEvidence()})
 		if err != nil {
 			w.logf("evidence: %v", err)
 		}
@@ -544,12 +545,34 @@ func (w *runner) pushTree(ctx context.Context, dir string, spec worker.Spec) err
 // evidenceTar tars the regular files under dir. Links, anything under a
 // .git directory and the token files are left out. The tar stops a byte
 // past worker.MaxEvidence, so chuck sees it is over and drops it whole.
-func evidenceTar(dir string) ([]byte, error) {
-	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+//
+// own holds the files chuck-worker writes itself, by name at the top of
+// the evidence. They go first, and a file of the same name under dir is
+// left out whether or not own has content for it, so neither claude nor
+// the repo can stand in for one. A nil value adds nothing.
+func evidenceTar(dir string, own map[string][]byte) ([]byte, error) {
 	buf := &capBuffer{max: worker.MaxEvidence + 1}
 	tw := tar.NewWriter(buf)
+	names := slices.Sorted(maps.Keys(own))
+	for _, name := range names {
+		b := own[name]
+		if b == nil {
+			continue
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(b)),
+			Typeflag: tar.TypeReg, ModTime: time.Now()}); err != nil {
+			return evidenceDone(buf, tw, err)
+		}
+		if _, err := tw.Write(b); err != nil {
+			return evidenceDone(buf, tw, err)
+		}
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		if buf.Len() == 0 {
+			return nil, nil
+		}
+		return evidenceDone(buf, tw, nil)
+	}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -568,6 +591,9 @@ func evidenceTar(dir string) ([]byte, error) {
 		if err != nil {
 			return err
 		}
+		if _, ok := own[filepath.ToSlash(rel)]; ok {
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil {
 			return err
@@ -584,6 +610,12 @@ func evidenceTar(dir string) ([]byte, error) {
 		_, err = io.Copy(tw, f)
 		return err
 	})
+	return evidenceDone(buf, tw, err)
+}
+
+// evidenceDone ends evidenceTar. A tar that filled up is returned as it
+// is, a byte over the cap.
+func evidenceDone(buf *capBuffer, tw *tar.Writer, err error) ([]byte, error) {
 	if errors.Is(err, errFull) {
 		return buf.Bytes(), nil
 	}

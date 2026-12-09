@@ -1,9 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os/exec"
-	"path/filepath"
 
 	"github.com/showmethebots/chuck/internal/egress"
 )
@@ -65,23 +65,20 @@ func (w *runner) egressEvent(e egress.Event) {
 // maxRefused bounds the refusals kept for evidence/egress.log.
 const maxRefused = 1000
 
-// writeEgressEvidence writes the refusals, one JSON object per line, to
-// evidence/egress.log under dir. It writes nothing when there were none.
-func (w *runner) writeEgressEvidence(dir string) {
+// egressEvidence is evidence/egress.log: the refusals, one JSON object
+// per line, built in memory so nothing claude or the repo put under
+// evidence/ can stand in for it. It is nil when there were none.
+func (w *runner) egressEvidence() []byte {
 	w.egressMu.Lock()
 	refused := append([]egress.Event(nil), w.refused...)
 	w.egressMu.Unlock()
 	if len(refused) == 0 {
-		return
+		return nil
 	}
-	f := openEvidence(dir, "egress.log")
-	if f == nil {
-		w.logf("egress: could not create %s", filepath.Join("evidence", "egress.log"))
-		return
-	}
-	defer func() { _ = f.Close() }()
-	enc := json.NewEncoder(f)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	for _, e := range refused {
 		_ = enc.Encode(e)
 	}
+	return buf.Bytes()
 }

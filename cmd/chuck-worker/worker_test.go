@@ -363,7 +363,7 @@ func TestEvidenceOverCapIsCut(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "big.bin"), big, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ev, err := evidenceTar(dir)
+	ev, err := evidenceTar(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

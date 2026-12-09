@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -117,5 +118,47 @@ func TestUnconfinedRunSaysSo(t *testing.T) {
 	v, _, _ := f.posted()
 	if v == nil || !strings.Contains(v.LogTail, "egress is not confined") {
 		t.Fatalf("verdict %+v", v)
+	}
+}
+
+// TestPlantedEgressLogIsReplaced checks that an evidence/egress.log the
+// repo or claude wrote never reaches chuck: chuck-worker's own record
+// takes its place, and with no refusals there is no egress.log at all.
+func TestPlantedEgressLogIsReplaced(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "egress.log"), []byte(`{"host":"planted.example"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "shot.png"), []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, own := range [][]byte{[]byte(`{"host":"real.example"}` + "\n"), nil} {
+		ev, err := evidenceTar(dir, map[string][]byte{"egress.log": own})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{}
+		tr := tar.NewReader(bytes.NewReader(ev))
+		for {
+			h, err := tr.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(tr)
+			if _, dup := files[h.Name]; dup {
+				t.Errorf("%s is in the evidence twice", h.Name)
+			}
+			files[h.Name] = string(b)
+		}
+		if files["shot.png"] != "png" {
+			t.Errorf("own %q: other evidence lost: %v", own, files)
+		}
+		log, ok := files["egress.log"]
+		if strings.Contains(log, "planted") || (own == nil && ok) || (own != nil && log != string(own)) {
+			t.Errorf("own %q: egress.log = %q, present %v", own, log, ok)
+		}
 	}
 }
