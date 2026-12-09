@@ -48,11 +48,42 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Runs of two quick merges can finish out of order, and the deploy
+      # concurrency group queues but does not order them, so an older
+      # commit could deploy over a newer one. Skip when production already
+      # runs a commit this one is an ancestor of. A stopped Machine or an
+      # unreadable version deploys as before.
+      - name: Skip if production is newer
+        id: live
+        run: |
+          live=$(curl -fsS -m 10 https://chuck.fly.dev/healthz | jq -r '.version // empty' || true)
+          if [[ "$live" =~ ^[0-9a-f]{40}$ && "$live" != "$GITHUB_SHA" ]] &&
+            git merge-base --is-ancestor "$GITHUB_SHA" "$live" 2>/dev/null; then
+            echo "production runs $live, which already contains $GITHUB_SHA; not deploying"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       # 1.6 is a stable tag without a GitHub release; the latest release (1.5)
       # runs on node20, which hosted runners no longer support.
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
-      - run: >-
+        if: steps.live.outputs.skip != 'true'
+      # The worker image goes first: chuck launches the image its own
+      # deploy names, so it must exist before chuck can use it. A separate
+      # token scoped to chuck-workers pushes it.
+      - name: Push worker image
+        if: steps.live.outputs.skip != 'true'
+        run: >-
+          flyctl deploy . --config deploy/worker.fly.toml --build-only --push
+          --dockerfile deploy/worker.Dockerfile --remote-only
+          --image-label sha-${{ github.sha }}
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_WORKERS_DEPLOY_TOKEN }}
+      - name: Deploy chuck
+        if: steps.live.outputs.skip != 'true'
+        run: >-
           flyctl deploy . --config deploy/fly.toml --dockerfile Dockerfile
           --remote-only --build-arg VERSION=${{ github.sha }}
+          --env CHUCK_WORKER_IMAGE=registry.fly.io/chuck-workers:sha-${{ github.sha }}
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

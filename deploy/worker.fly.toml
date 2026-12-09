@@ -1,0 +1,9 @@
+# Worker image only. chuck-workers runs no long-lived Machines: chuck
+# launches one per run through the Machines API (internal/worker/fly.go)
+# and it destroys itself. CI uses this file to build and push the image:
+#   fly deploy . -c deploy/worker.fly.toml --build-only --push \
+#     --dockerfile deploy/worker.Dockerfile --image-label sha-<commit>
+# Never `fly deploy` it without --build-only, and never set secrets on
+# this app: a worker Machine running as root can read them.
+
+app = "chuck-workers"
