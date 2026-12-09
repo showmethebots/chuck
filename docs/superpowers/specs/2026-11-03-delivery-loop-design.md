@@ -396,6 +396,22 @@ its usage could not be priced.
    for validate `DEV_URL` plus the repo's test credentials from the Fly
    secret `LOOP_ENV_<owner>_<repo>`. The prompt never passes through the
    Machines API.
+
+   Then, still as root, it confines egress (#62) to the spec's `egress`
+   allowlist (base GitHub hosts, chuck's host, validate's dev URL host,
+   and the repo's `loop.json` `egress`). It creates a network namespace
+   with only a loopback, sets `no_new_privs` on the thread that starts
+   commands in it, and serves the allowlist proxy on the namespace's
+   `127.0.0.1` while the proxy dials out from the root namespace and
+   resolves names itself. It then drops the whole process to the image's
+   `worker` user. Every command after this (git, `validate.setup`,
+   claude and anything they start) runs in the namespace with
+   `HTTPS_PROXY` set, so it can reach only the proxy and has no resolver.
+   The proxy is report-only at first (Clark's decision 3 on #62): a host
+   off the list is let through and logged to the verdict's log tail and,
+   for validate, `evidence/egress.log`, so it can be assessed and added
+   to the repo's `egress` if it belongs there. If confinement fails the
+   run posts an error verdict and starts nothing.
 2. `GET /api/runs/{id}/token` for a GitHub token, written to a file that
    git's credential helper and `gh`'s hosts file read. `chuck-worker`
    refreshes it every 45 minutes, so a push in minute 80 of a build uses
@@ -404,9 +420,10 @@ its usage could not be priced.
    from git. For validate, run `validate.setup` (if any) under `bash -c`
    as the image's non-root user, with the repo's test credentials,
    `DEV_URL` and `BASE_URL`, for at most half the time left. The run
-   token is left out of its environment, but setup runs as the same user
-   as `chuck-worker`, so it could read it from `/proc`, just as anything
-   claude runs can; this is a tidiness measure, not a boundary. Its output goes to `evidence/setup.log`, and a line on how
+   token is left out of its environment. `chuck-worker` cannot be read
+   through `/proc`, since it dropped from root to `worker`, but anything
+   setup leaves running (a dev server, say) is the same user as claude
+   and can read the token from claude's environment once it starts, so this is a tidiness measure, not a boundary. Its output goes to `evidence/setup.log`, and a line on how
    it ended is added to the prompt. A failed setup does not fail the run;
    claude reports what it cannot run as `undetermined`. Validate's tools
    below cannot run a setup command, and setup has no root, so it cannot

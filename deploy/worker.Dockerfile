@@ -3,10 +3,12 @@
 # 2026-11-03-delivery-loop-design.md, "In the Machine"). Playwright and
 # Chromium are here for validate runs.
 #
-# Known gap: this image does not limit egress. A worker can connect to any
-# host, so a prompt-injected validate run could send its test credentials
-# or GitHub token anywhere with curl. A network-level limit is planned as a
-# follow-up; until it lands, give validate throwaway test credentials only.
+# chuck-worker starts as root only to confine egress (#62): it creates a
+# network namespace whose one way out is an allowlist proxy, then drops
+# the whole process to worker before running git, validate.setup or
+# claude inside it. The proxy is report-only for now (it logs hosts off
+# the run's allowlist and lets them through), so until it enforces, give
+# validate throwaway test credentials only.
 
 FROM golang:1.27-trixie AS go
 
@@ -34,11 +36,13 @@ RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "playwrigh
     && rm -rf /var/lib/apt/lists/* \
     && npm cache clean --force
 COPY --from=build /out/chuck-worker /usr/local/bin/chuck-worker
-# Claude Code will not skip permission prompts as root. worker owns the
-# browser directory so a repo's validate.setup can install the Chromium its
-# own Playwright version wants (without --with-deps: no root).
+# Claude Code will not skip permission prompts as root, and nothing but
+# chuck-worker's own namespace setup runs as root (no USER line: it drops
+# to worker itself). worker owns the browser directory so a repo's
+# validate.setup can install the Chromium its own Playwright version
+# wants (without --with-deps: no root).
 RUN useradd --create-home --shell /bin/bash worker \
     && chown -R worker:worker /ms-playwright
-USER worker
+ENV HOME=/home/worker
 WORKDIR /home/worker
 ENTRYPOINT ["/usr/local/bin/chuck-worker"]

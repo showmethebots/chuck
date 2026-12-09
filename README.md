@@ -105,7 +105,7 @@ internal/github/    GitHub App client, worker tokens, webhook receiver and IP al
 internal/memory/    SQLite state (WAL, embedded migrations)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, trusted text
-internal/egress/    the worker's allowlist proxy and network namespace (#62; not wired in yet)
+internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)
 config/             chuck.yaml (chuck-wide, changed by PR) and loop.schema.json (for consumers)
 deploy/             fly.toml, Litestream config, entrypoint, worker image, restore check
 docs/               human steps, specs and plans

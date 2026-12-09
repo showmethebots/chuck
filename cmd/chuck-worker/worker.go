@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/egress"
 	"github.com/showmethebots/chuck/internal/worker"
 )
 
@@ -79,6 +82,19 @@ type runner struct {
 	now        func() time.Time
 
 	log *tailLog
+
+	// confine, when set, confines the run's egress before any command
+	// starts and returns what undoes it (confineRoot when chuck-worker
+	// starts as root). Nil leaves egress unconfined.
+	confine func(worker.Spec) (func(), error)
+	// start starts a command; nil means cmd.Start. Confined, it starts
+	// it inside the egress namespace.
+	start func(*exec.Cmd) error
+	// proxyEnv is added to every command's environment when confined.
+	proxyEnv []string
+
+	egressMu sync.Mutex
+	refused  []egress.Event
 }
 
 func newWorker(url string, id int64, token, home, path string, stderr io.Writer) *runner {
@@ -124,7 +140,16 @@ func (w *runner) Run(ctx context.Context) error {
 		return fmt.Errorf("fetch spec: %w", err)
 	}
 	w.logf("run %d: %s %s attempt %d, ref %s", spec.RunID, spec.Repo, spec.Stage, spec.Attempt, spec.Ref)
-	out := w.work(ctx, spec)
+	var out outcome
+	if w.confine == nil {
+		w.logf("egress is not confined: chuck-worker did not start as root")
+		out = w.work(ctx, spec)
+	} else if stop, err := w.confine(spec); err != nil {
+		out = outcome{err: "egress: " + err.Error()}
+	} else {
+		defer stop()
+		out = w.work(ctx, spec)
+	}
 	return w.postVerdict(context.WithoutCancel(ctx), spec, out, w.now().Sub(start))
 }
 
@@ -151,7 +176,7 @@ func (w *runner) work(ctx context.Context, spec worker.Spec) outcome {
 		}
 	}
 	if stage == config.StageValidate {
-		ev, err := evidenceTar(filepath.Join(dir, "evidence"))
+		ev, err := evidenceTar(filepath.Join(dir, "evidence"), map[string][]byte{"egress.log": w.egressEvidence()})
 		if err != nil {
 			w.logf("evidence: %v", err)
 		}
@@ -294,14 +319,14 @@ func (w *runner) git(ctx context.Context, dir string, args ...string) error {
 	cmd.Dir = dir
 	cmd.Env = w.gitEnv()
 	cmd.Stdout, cmd.Stderr = w.log, w.log
-	if err := cmd.Run(); err != nil {
+	if err := w.runCmd(cmd); err != nil {
 		return fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return nil
 }
 
 func (w *runner) gitEnv() []string {
-	return []string{"PATH=" + w.path, "HOME=" + w.home, "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1"}
+	return append([]string{"PATH=" + w.path, "HOME=" + w.home, "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1"}, w.proxyEnv...)
 }
 
 // checkout clones the repo and checks out the spec's ref. Build and sweep
@@ -385,8 +410,9 @@ func claudeArgs(spec worker.Spec) []string {
 	if config.Stage(spec.Stage) == config.StageValidate {
 		return append(args, "--allowedTools", strings.Join(validateTools, ","))
 	}
-	// The image runs as a non-root user so this is allowed. The worker's
-	// GitHub token, not a permission prompt, bounds what it can do.
+	// claude never runs as root (confineRoot drops to the worker user
+	// first), so this is allowed. The worker's GitHub token and the egress
+	// namespace, not a permission prompt, bound what it can do.
 	return append(args, "--dangerously-skip-permissions")
 }
 
@@ -444,7 +470,7 @@ func (w *runner) runClaude(ctx context.Context, spec worker.Spec, dir string) (o
 	cmd.Stderr = w.log
 	// Its own process group, so a stop reaches whatever claude started.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	if err := w.startCmd(cmd); err != nil {
 		return outcome{err: "start claude: " + err.Error()}, false
 	}
 	done := make(chan error, 1)
@@ -519,12 +545,34 @@ func (w *runner) pushTree(ctx context.Context, dir string, spec worker.Spec) err
 // evidenceTar tars the regular files under dir. Links, anything under a
 // .git directory and the token files are left out. The tar stops a byte
 // past worker.MaxEvidence, so chuck sees it is over and drops it whole.
-func evidenceTar(dir string) ([]byte, error) {
-	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+//
+// own holds the files chuck-worker writes itself, by name at the top of
+// the evidence. They go first, and a file of the same name under dir is
+// left out whether or not own has content for it, so neither claude nor
+// the repo can stand in for one. A nil value adds nothing.
+func evidenceTar(dir string, own map[string][]byte) ([]byte, error) {
 	buf := &capBuffer{max: worker.MaxEvidence + 1}
 	tw := tar.NewWriter(buf)
+	names := slices.Sorted(maps.Keys(own))
+	for _, name := range names {
+		b := own[name]
+		if b == nil {
+			continue
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(b)),
+			Typeflag: tar.TypeReg, ModTime: time.Now()}); err != nil {
+			return evidenceDone(buf, tw, err)
+		}
+		if _, err := tw.Write(b); err != nil {
+			return evidenceDone(buf, tw, err)
+		}
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		if buf.Len() == 0 {
+			return nil, nil
+		}
+		return evidenceDone(buf, tw, nil)
+	}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -543,6 +591,9 @@ func evidenceTar(dir string) ([]byte, error) {
 		if err != nil {
 			return err
 		}
+		if _, ok := own[filepath.ToSlash(rel)]; ok {
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil {
 			return err
@@ -559,6 +610,12 @@ func evidenceTar(dir string) ([]byte, error) {
 		_, err = io.Copy(tw, f)
 		return err
 	})
+	return evidenceDone(buf, tw, err)
+}
+
+// evidenceDone ends evidenceTar. A tar that filled up is returned as it
+// is, a byte over the cap.
+func evidenceDone(buf *capBuffer, tw *tar.Writer, err error) ([]byte, error) {
 	if errors.Is(err, errFull) {
 		return buf.Bytes(), nil
 	}
@@ -685,7 +742,7 @@ func (l *tailLog) String() string {
 // happened.
 func (w *runner) runSetup(ctx context.Context, spec worker.Spec, dir string) string {
 	var out io.Writer = w.log
-	if f := openSetupLog(dir); f != nil {
+	if f := openEvidence(dir, "setup.log"); f != nil {
 		defer func() { _ = f.Close() }()
 		out = io.MultiWriter(f, w.log)
 	}
@@ -696,7 +753,7 @@ func (w *runner) runSetup(ctx context.Context, spec worker.Spec, dir string) str
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	w.logf("running validate setup")
 	result := ""
-	if err := cmd.Start(); err != nil {
+	if err := w.startCmd(cmd); err != nil {
 		result = "could not start: " + err.Error()
 	} else {
 		done := make(chan error, 1)
@@ -726,10 +783,10 @@ func (w *runner) runSetup(ctx context.Context, spec worker.Spec, dir string) str
 		"The regression checks may not run without it: report any you cannot run as `undetermined` and say why in `notes`.\n"
 }
 
-// openSetupLog creates evidence/setup.log, or returns nil when evidence/
-// is not a plain directory or the file already exists (the repo could
-// ship either as a link).
-func openSetupLog(dir string) *os.File {
+// openEvidence creates evidence/<name>, or returns nil when evidence/ is
+// not a plain directory or the file already exists (the repo, or claude,
+// could make either a link).
+func openEvidence(dir, name string) *os.File {
 	ev := filepath.Join(dir, "evidence")
 	if err := os.Mkdir(ev, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil
@@ -737,7 +794,7 @@ func openSetupLog(dir string) *os.File {
 	if fi, err := os.Lstat(ev); err != nil || !fi.IsDir() {
 		return nil
 	}
-	f, err := os.OpenFile(filepath.Join(ev, "setup.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(filepath.Join(ev, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return nil
 	}

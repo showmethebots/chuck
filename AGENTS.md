@@ -55,6 +55,16 @@ true, not before.
   row, abandons an effect after three failing ticks and escalates the
   item. So every effect must be safe to run twice: a merge re-reads the
   PR and is never retried once the head has moved from the swept sha.
+- **A worker's commands run confined, never as root.** `chuck-worker`
+  starts as root only to build the egress namespace and proxy
+  (`confineRoot`), then drops every thread to `worker` before it starts
+  anything. Every command it starts goes through `runner.startCmd`, so
+  git, `validate.setup` and claude run in the namespace, where the proxy
+  is the only reachable address (`TestConfineRootEndToEnd`, root-only).
+  A run that cannot be confined posts an error and starts nothing. Only
+  a `chuck-worker` started as anything but root (tests, a laptop) runs
+  unconfined, and its log says so; the image has no `USER` line. The
+  proxy is report-only until Clark switches it to enforcing (#62).
 - **A worker holds its run token and nothing else of chuck's.** Its
   Machine's environment is exactly `CHUCK_URL`, `CHUCK_RUN_ID` and
   `CHUCK_RUN_TOKEN` (`TestMachineEnvIsOnlyTheRunVariables`): the Machine

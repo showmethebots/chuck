@@ -363,7 +363,7 @@ func TestEvidenceOverCapIsCut(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "big.bin"), big, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ev, err := evidenceTar(dir)
+	ev, err := evidenceTar(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +546,7 @@ func TestSetupLogIsNotFollowedThroughALink(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(dir, "evidence")); err != nil {
 		t.Fatal(err)
 	}
-	if f := openSetupLog(dir); f != nil {
+	if f := openEvidence(dir, "setup.log"); f != nil {
 		_ = f.Close()
 		t.Error("opened setup.log through a linked evidence/")
 	}
@@ -557,7 +557,7 @@ func TestSetupLogIsNotFollowedThroughALink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(target, "x"), filepath.Join(dir, "evidence", "setup.log")); err != nil {
 		t.Fatal(err)
 	}
-	if f := openSetupLog(dir); f != nil {
+	if f := openEvidence(dir, "setup.log"); f != nil {
 		_ = f.Close()
 		t.Error("opened setup.log through a link")
 	}
