@@ -46,8 +46,15 @@ chuck (section 3), any other is deleted.
 
 Only needed to run chuck on a laptop against real GitHub traffic.
 
-1. `brew install ngrok`, sign up at https://ngrok.com, and run
-   `ngrok config add-authtoken <token>` with the token from the dashboard.
+1. `brew install ngrok`, sign up at https://ngrok.com, and save the
+   authtoken from the dashboard:
+
+   ```sh
+   read -rs 'S?ngrok authtoken: '; echo   # zsh; in bash: read -rsp 'ngrok authtoken: ' S
+   ngrok config add-authtoken "$S"
+   unset S
+   ```
+
 2. In the ngrok dashboard → **Domains**, claim the free static domain
    (`….ngrok-free.app`). It stays the same across sessions.
 3. Start the tunnel: `ngrok http --url=<your-domain> 8080`.
