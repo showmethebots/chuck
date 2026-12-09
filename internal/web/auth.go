@@ -304,7 +304,7 @@ func (a *Auth) exchange(ctx context.Context, code, verifier string) (string, err
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var body struct {
 		AccessToken string `json:"access_token"`
 		Error       string `json:"error"`
@@ -334,7 +334,7 @@ func (a *Auth) user(ctx context.Context, token string) (int64, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return 0, "", fmt.Errorf("GET /user: status %d", resp.StatusCode)
 	}
