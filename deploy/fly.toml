@@ -10,6 +10,9 @@ kill_timeout = "30s" # give Litestream time to flush on shutdown
 
 [env]
   CHUCK_HEARTBEAT = "1m"
+  # Where workers reach chuck (run API, Claude proxy). Read only when the
+  # loop is on. CHUCK_WORKER_IMAGE is set per deploy by CI, not here.
+  CHUCK_PUBLIC_URL = "https://chuck.fly.dev"
 
 [mounts]
   source = "chuck_data"

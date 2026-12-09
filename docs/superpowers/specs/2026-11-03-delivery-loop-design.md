@@ -770,8 +770,8 @@ GitHub drives one issue from intake to done.
   image, the `chuck-workers` Fly app. Private key and OAuth client on the
   `showmethebots` App; permissions raised. New Fly secrets:
   `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OAUTH_CLIENT_ID`,
-  `GITHUB_OAUTH_CLIENT_SECRET`, `FLY_WORKERS_TOKEN`, `ANTHROPIC_API_KEY`,
-  `CLAUDE_CODE_OAUTH_TOKEN`, `CHUCK_SESSION_KEY`, and `CHUCK_WORKER_IMAGE`
+  `GITHUB_OAUTH_CLIENT_SECRET`, `FLY_WORKERS_API_TOKEN`, `ANTHROPIC_API_KEY`,
+  `CLAUDE_CODE_OAUTH_TOKEN`, and `CHUCK_WORKER_IMAGE`
   (not a secret; the deploy job sets it to the worker image built from the
   same commit).
 - Each consumer repo: a ruleset on the default branch that requires a
