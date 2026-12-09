@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -87,6 +88,8 @@ type authFixture struct {
 	log   *syncBuffer
 	now   time.Time
 	mu    sync.Mutex
+	// removed takes humanID out of humans.
+	removed bool
 }
 
 func newAuthFixture(t *testing.T) *authFixture {
@@ -104,7 +107,11 @@ func newAuthFixture(t *testing.T) *authFixture {
 		now: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)}
 	f.auth = &Auth{
 		ClientID: "cid", ClientSecret: "csecret",
-		IsHuman:   func(id int64) bool { return id == humanID },
+		IsHuman: func(id int64) bool {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return id == humanID && !f.removed
+		},
 		Sessions:  f.sess,
 		Log:       slog.New(slog.NewTextHandler(f.log, nil)),
 		GitHubURL: srv.URL, APIURL: srv.URL, HTTP: srv.Client(),
@@ -328,20 +335,68 @@ func TestCallbackRefusals(t *testing.T) {
 
 func TestCallbackIsRateLimited(t *testing.T) {
 	f := newAuthFixture(t)
-	for i := range callbackLimit {
+	// A callback with a good state from ip, refused for its unknown code
+	// once it is past the limiter.
+	try := func(ip string) int {
+		sc, state, _ := f.startLogin()
+		req := httptest.NewRequest(http.MethodGet, "/oauth/callback?state="+url.QueryEscape(state)+"&code=unknown", nil)
+		req.Header.Set("Fly-Client-IP", ip)
+		return f.do(req, sc).Code
+	}
+	// Requests without a good state are never counted.
+	for range 3 * callbackCeiling {
 		if rec := f.callback("x", "y"); rec.Code != http.StatusBadRequest {
-			t.Fatalf("callback %d: status %d", i, rec.Code)
+			t.Fatalf("bare callback: status %d", rec.Code)
 		}
 	}
-	if rec := f.callback("x", "y"); rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("callback past the limit: status %d", rec.Code)
+	for i := range callbackLimit {
+		if code := try("198.51.100.1"); code != http.StatusForbidden {
+			t.Fatalf("callback %d: status %d", i, code)
+		}
+	}
+	if code := try("198.51.100.1"); code != http.StatusTooManyRequests {
+		t.Fatalf("callback past the per-IP limit: status %d", code)
+	}
+	// Another client still gets in, up to the overall ceiling.
+	n := callbackLimit
+	for ip := 2; n < callbackCeiling; ip++ {
+		for range callbackLimit {
+			if code := try(fmt.Sprintf("198.51.100.%d", ip)); code != http.StatusForbidden {
+				t.Fatalf("callback %d from another IP: status %d", n, code)
+			}
+			n++
+		}
+	}
+	if code := try("192.0.2.1"); code != http.StatusTooManyRequests {
+		t.Fatalf("callback past the ceiling: status %d", code)
+	}
+	if f.gh.exchanges != callbackCeiling {
+		t.Fatalf("%d code exchanges, want %d", f.gh.exchanges, callbackCeiling)
 	}
 	f.advance(time.Minute)
-	if rec := f.callback("x", "y"); rec.Code != http.StatusBadRequest {
-		t.Fatalf("callback in the next minute: status %d", rec.Code)
+	if code := try("198.51.100.1"); code != http.StatusForbidden {
+		t.Fatalf("callback in the next minute: status %d", code)
 	}
-	if f.gh.exchanges != 0 {
-		t.Fatalf("%d code exchanges for refused callbacks", f.gh.exchanges)
+}
+
+func TestRemovedHumanLosesTheSession(t *testing.T) {
+	f := newAuthFixture(t)
+	c := f.login("good")
+	f.mu.Lock()
+	f.removed = true
+	f.mu.Unlock()
+	if rec := f.do(httptest.NewRequest(http.MethodGet, "/page", nil), c); rec.Code != http.StatusFound {
+		t.Fatalf("page after removal: status %d", rec.Code)
+	}
+	// Revoked, not just refused: putting them back does not revive it.
+	f.mu.Lock()
+	f.removed = false
+	f.mu.Unlock()
+	if rec := f.do(httptest.NewRequest(http.MethodGet, "/page", nil), c); rec.Code != http.StatusFound {
+		t.Fatalf("page after re-adding: status %d", rec.Code)
+	}
+	if !strings.Contains(f.log.String(), "no longer in humans") {
+		t.Fatalf("revocation not logged:\n%s", f.log)
 	}
 }
 

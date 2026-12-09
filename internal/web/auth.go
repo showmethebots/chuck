@@ -35,9 +35,11 @@ const (
 	SessionTTL = 7 * 24 * time.Hour
 	// stateTTL bounds a login between /login and /oauth/callback.
 	stateTTL = 10 * time.Minute
-	// callbackLimit is how many /oauth/callback requests are served a
-	// minute, across all clients.
-	callbackLimit = 10
+	// callbackLimit is how many /oauth/callback requests with a good
+	// state are served a minute to one client IP, and callbackCeiling to
+	// all clients together.
+	callbackLimit   = 10
+	callbackCeiling = 60
 	// csrfField is the hidden form field every mutating route checks.
 	csrfField = "csrf"
 )
@@ -55,7 +57,9 @@ type Sessions interface {
 type Auth struct {
 	ClientID     string
 	ClientSecret string
-	// IsHuman reports whether a GitHub numeric user id may log in.
+	// IsHuman reports whether a GitHub numeric user id may log in. It is
+	// asked again on every request, so removing someone from humans ends
+	// their sessions at the next restart.
 	IsHuman  func(id int64) bool
 	Sessions Sessions
 	Log      *slog.Logger
@@ -72,6 +76,7 @@ type Auth struct {
 	mu          sync.Mutex
 	windowStart time.Time
 	windowCount int
+	windowByIP  map[string]int
 }
 
 type ctxKey struct{}
@@ -149,20 +154,23 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, a.githubURL()+"/login/oauth/authorize?"+q.Encode(), http.StatusFound)
 }
 
-// allowCallback is a fixed one-minute window over every client: the
-// callback is the only route that spends a GitHub call per request
-// without a session.
-func (a *Auth) allowCallback() bool {
+// allowCallback is a fixed one-minute window, per client IP and over all
+// clients: the callback is the only route that spends GitHub calls per
+// request without a session. Only callbacks whose state matched their
+// cookie are counted, so bare requests cannot use up the window, and one
+// client using up its own share leaves the rest theirs.
+func (a *Auth) allowCallback(ip string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
-	if now.Sub(a.windowStart) >= time.Minute || now.Before(a.windowStart) {
-		a.windowStart, a.windowCount = now, 0
+	if now.Sub(a.windowStart) >= time.Minute || now.Before(a.windowStart) || a.windowByIP == nil {
+		a.windowStart, a.windowCount, a.windowByIP = now, 0, map[string]int{}
 	}
-	if a.windowCount >= callbackLimit {
+	if a.windowCount >= callbackCeiling || a.windowByIP[ip] >= callbackLimit {
 		return false
 	}
 	a.windowCount++
+	a.windowByIP[ip]++
 	return true
 }
 
@@ -194,10 +202,6 @@ func clearCookie(w http.ResponseWriter, name string) {
 // happens, so a state is good for one attempt. An id not in humans gets
 // a 403 and nothing is stored.
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
-	if !a.allowCallback() {
-		a.failLogin(w, r, http.StatusTooManyRequests, "rate limited")
-		return
-	}
 	c, err := r.Cookie(stateCookie)
 	clearCookie(w, stateCookie)
 	if err != nil {
@@ -208,6 +212,10 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	got := r.URL.Query().Get("state")
 	if !ok || state == "" || verifier == "" || subtle.ConstantTimeCompare([]byte(state), []byte(got)) != 1 {
 		a.failLogin(w, r, http.StatusBadRequest, "state mismatch")
+		return
+	}
+	if !a.allowCallback(clientIP(r)) {
+		a.failLogin(w, r, http.StatusTooManyRequests, "rate limited")
 		return
 	}
 	if e := r.URL.Query().Get("error"); e != "" {
@@ -336,6 +344,15 @@ func (a *Auth) Require(next http.Handler) http.Handler {
 		var sess memory.Session
 		if err == nil && c.Value != "" {
 			sess, err = a.Sessions.TouchSession(r.Context(), c.Value, a.now(), SessionTTL)
+			if err == nil && (a.IsHuman == nil || !a.IsHuman(sess.UserID)) {
+				// Removed from humans since logging in: end the session.
+				a.Log.Warn("dashboard session revoked: user no longer in humans",
+					"ip", clientIP(r), "user_id", sess.UserID, "login", sess.Login)
+				if rerr := a.Sessions.RevokeSession(r.Context(), c.Value, a.now()); rerr != nil {
+					a.Log.Error("revoking a dashboard session failed", "err", rerr)
+				}
+				err = memory.ErrNotFound
+			}
 		} else if err == nil {
 			err = memory.ErrNotFound
 		}
