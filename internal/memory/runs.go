@@ -320,6 +320,11 @@ func (s *Store) RunsForItem(ctx context.Context, itemID int64, stage string) ([]
 		itemID, stage)
 }
 
+// AllRunsForItem returns an item's runs at every stage, oldest first.
+func (s *Store) AllRunsForItem(ctx context.Context, itemID int64) ([]Run, error) {
+	return s.queryRuns(ctx, `SELECT `+runCols+` FROM runs WHERE item_id = ? ORDER BY id`, itemID)
+}
+
 // UndestroyedRuns returns every ended run whose Machine is not yet known
 // to be gone, oldest first. A stopped Machine still bills, so the watcher
 // destroys what auto_destroy left behind.

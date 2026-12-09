@@ -1,0 +1,55 @@
+/*
+ * chuck dashboard. The tokens below carry the Show Me The Bots names
+ * (ink, paper, hot, volt). Their values are PLACEHOLDERS until the real
+ * ones are copied from orionsbelt-dev/marketing, which this change could
+ * not read; replace only the :root blocks when they are.
+ */
+:root {
+  --ink: #111111;
+  --paper: #ffffff;
+  --hot: #d6336c;
+  --volt: #c8f000;
+  --muted: #6b6b6b;
+  --line: #dddddd;
+  --font-title: "Inter Display", "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --pop: 4px 4px 0 var(--ink);
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f2f2f2;
+    --paper: #121212;
+    --muted: #9a9a9a;
+    --line: #333333;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--font-body); }
+a { color: inherit; text-decoration-color: var(--hot); text-underline-offset: 2px; }
+h1, h2, h3, .brand, .title { font-family: var(--font-title); }
+h1 { font-size: 1.8rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; }
+h3 { font-size: 1rem; margin: 1.2rem 0 .3rem; }
+.mono, pre, code { font-family: var(--font-mono); font-size: .9em; }
+.bar { display: flex; gap: 1.5rem; align-items: center; padding: .8rem 1.5rem; border-bottom: 2px solid var(--ink); }
+.bar nav { display: flex; gap: 1rem; flex: 1; }
+.brand { font-weight: 800; font-size: 1.2rem; text-decoration: none; }
+.who { display: flex; gap: .5rem; align-items: center; margin: 0; }
+main { padding: 1.5rem; max-width: 72rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--muted); }
+tr.attention td:first-child { box-shadow: inset 4px 0 0 var(--hot); }
+pre { background: color-mix(in srgb, var(--ink) 6%, var(--paper)); padding: .8rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+.card { border: 2px solid var(--ink); padding: .5rem 1rem; margin: 1rem 0; }
+.card.pop { box-shadow: var(--pop); border-color: var(--hot); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+.empty { color: var(--muted); }
+.state-needs-human { color: var(--hot); }
+.evidence { list-style: none; padding: 0; }
+.evidence img { display: block; max-width: 20rem; max-height: 12rem; border: 1px solid var(--line); margin-bottom: .3rem; }
+button { font: inherit; background: var(--volt); color: #111111; border: 2px solid var(--ink); padding: .15rem .7rem; cursor: pointer; }

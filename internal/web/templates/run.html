@@ -1,0 +1,43 @@
+{{define "main"}}
+<h1>Run {{.Run.ID}}</h1>
+<p><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</a></p>
+<section class="card">
+<dl>
+  <dt>Stage</dt><dd class="mono">{{.Run.Stage}}</dd>
+  <dt>Attempt</dt><dd>{{.Run.Attempt}}</dd>
+  <dt>Status</dt><dd class="mono">{{.Run.Status}}{{if .Run.Reason}} ({{.Run.Reason}}){{end}}</dd>
+  <dt>Model</dt><dd class="mono">{{.Run.Model}}</dd>
+  <dt>Credential</dt><dd class="mono">{{.Run.Credential}}</dd>
+  <dt>Ref</dt><dd class="mono">{{.Run.Ref}}</dd>
+  <dt>Cost</dt><dd>{{usd .Run.CostUSD}} ({{.Run.InputTokens}} in, {{.Run.OutputTokens}} out)</dd>
+  <dt>Machine</dt><dd class="mono">{{.Run.MachineID}} {{.Run.MachineRegion}}</dd>
+  <dt>Launched</dt><dd>{{stamp .Run.CreatedAt}}</dd>
+  {{if not .Run.StartedAt.IsZero}}<dt>Started</dt><dd>{{stamp .Run.StartedAt}}</dd>{{end}}
+  <dt>Deadline</dt><dd>{{stamp .Run.DeadlineAt}}</dd>
+  {{if not .Run.CallbackAt.IsZero}}<dt>Verdict posted</dt><dd>{{stamp .Run.CallbackAt}}</dd>{{end}}
+  {{if .Run.DurationMS}}<dt>Duration</dt><dd>{{ms .Run.DurationMS}}</dd>{{end}}
+  {{if .Run.ExitCode}}<dt>Exit code</dt><dd>{{.Run.ExitCode}}</dd>{{end}}
+  {{if not .Run.DestroyedAt.IsZero}}<dt>Destroyed</dt><dd>{{stamp .Run.DestroyedAt}}</dd>{{end}}
+</dl>
+</section>
+
+<h2>Verdict</h2>
+{{if .Verdict}}<pre>{{.Verdict}}</pre>{{else}}<p class="empty">No verdict.</p>{{end}}
+
+<h2>Evidence</h2>
+{{if .Evidence}}
+<ul class="evidence">
+{{range .Evidence}}
+<li>
+  {{if .Inline}}<a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/runs/{{$.Run.ID}}/evidence/{{.ID}}"><img src="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/runs/{{$.Run.ID}}/evidence/{{.ID}}" alt="{{.Path}}" loading="lazy"></a>{{end}}
+  <a class="mono" href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/runs/{{$.Run.ID}}/evidence/{{.ID}}">{{.Path}}</a> ({{.Bytes}} bytes)
+</li>
+{{end}}
+</ul>
+{{else}}
+<p class="empty">No evidence.</p>
+{{end}}
+
+<h2>Log tail</h2>
+{{if .Run.LogTail}}<pre>{{.Run.LogTail}}</pre>{{else}}<p class="empty">No log.</p>{{end}}
+{{end}}

@@ -1,0 +1,57 @@
+{{define "main"}}
+<h1>{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</h1>
+<section class="card{{if eq .Item.State "needs-human"}} pop{{end}}">
+<p class="title">{{.Item.Title}}</p>
+<dl>
+  <dt>State</dt><dd class="mono">{{.Item.State}}</dd>
+  <dt>Since</dt><dd>{{stamp .Item.StateSince}} ({{ago .Item.StateSince}})</dd>
+  {{if .Item.EscalatedFrom}}<dt>Escalated from</dt><dd class="mono">{{.Item.EscalatedFrom}}</dd>{{end}}
+  {{if .Item.PendingStage}}<dt>Pending stage</dt><dd class="mono">{{.Item.PendingStage}}</dd>{{end}}
+  <dt>On GitHub</dt><dd>{{if eq .Item.Kind "pr"}}<a href="{{ghPR .Repo.Owner .Repo.Name .Item.Number}}">pull request</a>{{else}}<a href="{{ghIssue .Repo.Owner .Repo.Name .Item.Number}}">issue</a>{{end}}</dd>
+  {{if .Item.IssueNumber}}<dt>Serves</dt><dd><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.IssueNumber}}">#{{.Item.IssueNumber}}</a></dd>{{end}}
+  {{if .Item.RatchetOf}}<dt>Ratchet of</dt><dd><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.RatchetOf}}">#{{.Item.RatchetOf}}</a></dd>{{end}}
+</dl>
+</section>
+
+{{if .Linked}}
+<h2>Linked</h2>
+<ul>{{range .Linked}}<li><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a> {{.Kind}} <span class="mono">{{.State}}</span> {{.Title}}</li>{{end}}</ul>
+{{end}}
+
+<h2>Runs</h2>
+{{if .Runs}}
+<table>
+<thead><tr><th>Run</th><th>Stage</th><th>Attempt</th><th>Status</th><th>Reason</th><th>Model</th><th>Cost</th><th>Started</th></tr></thead>
+<tbody>
+{{range .Runs}}
+<tr>
+  <td><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/runs/{{.ID}}">{{.ID}}</a></td>
+  <td class="mono">{{.Stage}}</td><td>{{.Attempt}}</td><td class="mono">{{.Status}}</td><td>{{.Reason}}</td>
+  <td class="mono">{{.Model}}</td><td>{{usd .CostUSD}}</td><td>{{stamp .CreatedAt}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">No runs yet.</p>
+{{end}}
+
+<h2>Transitions</h2>
+{{if .Transitions}}
+<table>
+<thead><tr><th>When</th><th>From</th><th>To</th><th>Input</th><th>Reason</th><th>Actor</th><th>Effects</th></tr></thead>
+<tbody>
+{{range .Transitions}}
+<tr>
+  <td>{{stamp .CreatedAt}}</td><td class="mono">{{.From}}</td><td class="mono">{{.To}}</td>
+  <td>{{.InputKind}}{{if .InputRef}} <span class="mono">{{.InputRef}}</span>{{end}}</td>
+  <td>{{.Reason}}</td><td class="mono">{{.Actor}}</td>
+  <td>{{if .Effects}}<details><summary>effects</summary><pre>{{pretty .Effects}}</pre></details>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">No transitions.</p>
+{{end}}
+{{end}}

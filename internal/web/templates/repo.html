@@ -1,0 +1,31 @@
+{{define "main"}}
+<h1>{{.Repo.Owner}}/{{.Repo.Name}}</h1>
+<p>{{if .Repo.Enabled}}enabled{{else}}read-only{{end}} · default branch <span class="mono">{{.Repo.DefaultBranch}}</span> · <a href="https://github.com/{{.Repo.Owner}}/{{.Repo.Name}}">GitHub</a></p>
+
+<h2>Items</h2>
+{{range .Groups}}
+<h3 class="mono state state-{{.State}}">{{.State}}</h3>
+<table>
+<thead><tr><th>#</th><th>Kind</th><th>Title</th><th>In state</th><th>Link</th></tr></thead>
+<tbody>
+{{range .Items}}
+<tr>
+  <td><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a></td>
+  <td>{{.Kind}}</td><td>{{.Title}}</td><td>{{ago .StateSince}}</td>
+  <td>{{if eq .Kind "pr"}}<a href="{{ghPR $.Repo.Owner $.Repo.Name .Number}}">PR</a>{{else}}<a href="{{ghIssue $.Repo.Owner $.Repo.Name .Number}}">issue</a>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">No items in the loop yet.</p>
+{{end}}
+
+<h2>loop.json</h2>
+{{if .Repo.ConfigSHA}}
+<p>As read at <span class="mono">{{short .Repo.ConfigSHA}}</span>, {{stamp .Repo.ConfigReadAt}}.</p>
+<pre>{{.Config}}</pre>
+{{else}}
+<p class="empty">Not read yet.</p>
+{{end}}
+{{end}}

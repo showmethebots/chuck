@@ -1,0 +1,497 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/showmethebots/chuck/internal/memory"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+// webhookPageSize is how many deliveries /webhooks shows.
+const webhookPageSize = 200
+
+// activeStates count against a repo's wip_limit (spec: "States").
+var activeStates = map[string]bool{
+	"building": true, "review": true, "sweep": true, "merging": true,
+	"merged": true, "validating": true, "promoting": true,
+}
+
+// PageStore is the part of the store the dashboard pages read.
+type PageStore interface {
+	Repos(ctx context.Context) ([]memory.Repo, error)
+	RepoByName(ctx context.Context, owner, name string) (memory.Repo, error)
+	Items(ctx context.Context, repoID int64) ([]memory.Item, error)
+	ItemByID(ctx context.Context, id int64) (memory.Item, error)
+	ItemByNumber(ctx context.Context, repoID int64, kind string, number int) (memory.Item, error)
+	Transitions(ctx context.Context, itemID int64) ([]memory.Transition, error)
+	AllRunsForItem(ctx context.Context, itemID int64) ([]memory.Run, error)
+	OpenRuns(ctx context.Context) ([]memory.Run, error)
+	RunByID(ctx context.Context, id int64) (memory.Run, error)
+	EvidenceForRun(ctx context.Context, runID int64) ([]memory.Evidence, error)
+	EvidenceContent(ctx context.Context, id int64) ([]byte, error)
+	RecentWebhooks(ctx context.Context, limit int) ([]memory.Webhook, error)
+	SpendForMonth(ctx context.Context, t time.Time) ([]memory.Spend, error)
+	APIKeyExhaustedUntil(ctx context.Context) (time.Time, error)
+}
+
+// Pages is the dashboard's read side: every page the spec lists, each
+// behind a session and served through Page. Actions mount separately.
+type Pages struct {
+	Store PageStore
+	Log   *slog.Logger
+	// MonthlyCapUSD and PerRepoCapUSD are spend.monthly_usd and
+	// spend.per_repo_monthly_usd, shown on /spend.
+	MonthlyCapUSD float64
+	PerRepoCapUSD float64
+	// Now defaults to time.Now.
+	Now func() time.Time
+
+	tmpl map[string]*template.Template
+}
+
+func (p *Pages) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
+var pageNames = []string{"home", "repo", "item", "run", "webhooks", "spend"}
+
+// refresh is how often, in seconds, chuck.js reloads a page that shows
+// work in progress.
+var refresh = map[string]int{"home": 30, "item": 30, "run": 30}
+
+func (p *Pages) parse() error {
+	funcs := template.FuncMap{
+		"ago":     func(t time.Time) string { return since(p.now(), t) },
+		"stamp":   stamp,
+		"usd":     func(v float64) string { return fmt.Sprintf("$%.2f", v) },
+		"short":   shortSHA,
+		"pretty":  prettyJSON,
+		"ms":      func(n int64) string { return (time.Duration(n) * time.Millisecond).String() },
+		"ghIssue": func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/issues/%d", o, r, n) },
+		"ghPR":    func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/pull/%d", o, r, n) },
+	}
+	p.tmpl = map[string]*template.Template{}
+	for _, name := range pageNames {
+		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/"+name+".html")
+		if err != nil {
+			return err
+		}
+		p.tmpl[name] = t
+	}
+	return nil
+}
+
+// Mount adds the pages to mux, each behind a's session check. It fails
+// only if a template does not parse.
+func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
+	if err := p.parse(); err != nil {
+		return err
+	}
+	page := func(pattern string, h http.HandlerFunc) {
+		mux.Handle(pattern, Page(a.Require(h)))
+	}
+	page("GET /{$}", p.home)
+	page("GET /r/{owner}/{repo}", p.repo)
+	page("GET /r/{owner}/{repo}/i/{n}", p.item)
+	page("GET /r/{owner}/{repo}/runs/{id}", p.run)
+	page("GET /r/{owner}/{repo}/runs/{id}/evidence/{eid}", p.evidence)
+	page("GET /webhooks", p.webhooks)
+	page("GET /spend", p.spend)
+	static, _ := fs.Sub(staticFS, "static")
+	files := http.StripPrefix("/static/", http.FileServerFS(static))
+	mux.Handle("GET /static/", Page(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Files only: no directory listings.
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		files.ServeHTTP(w, r)
+	})))
+	return nil
+}
+
+// render executes the page into a buffer first, so a template error is a
+// clean 500 rather than half a page.
+func (p *Pages) render(w http.ResponseWriter, r *http.Request, name, title string, data any) {
+	sess, _ := SessionFrom(r.Context())
+	var buf bytes.Buffer
+	err := p.tmpl[name].Execute(&buf, map[string]any{"Title": title, "Login": sess.Login, "CSRF": sess.CSRF, "Refresh": refresh[name], "D": data})
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, no-store")
+	_, _ = w.Write(buf.Bytes())
+}
+
+// fail answers 404 for anything the store does not have and 500, logged,
+// for anything else. The error's text never reaches the page.
+func (p *Pages) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, memory.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	p.Log.Error("dashboard page failed", "path", r.URL.Path, "err", err)
+	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+}
+
+type repoRow struct {
+	Repo                        memory.Repo
+	Active, Queued, Escalations int
+	SpendUSD                    float64
+}
+
+type openRun struct {
+	Run  memory.Run
+	Repo memory.Repo
+	Item memory.Item
+}
+
+func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	repos, err := p.Store.Repos(ctx)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	spend, err := p.Store.SpendForMonth(ctx, p.now())
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	byRepo := map[int64]memory.Repo{}
+	var rows []repoRow
+	for _, rp := range repos {
+		byRepo[rp.ID] = rp
+		items, err := p.Store.Items(ctx, rp.ID)
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		row := repoRow{Repo: rp}
+		for _, it := range items {
+			switch {
+			case activeStates[it.State]:
+				row.Active++
+			case it.State == "ready":
+				row.Queued++
+			case it.State == "needs-human":
+				row.Escalations++
+			}
+		}
+		for _, s := range spend {
+			if s.RepoID == rp.ID {
+				row.SpendUSD += s.USD
+			}
+		}
+		rows = append(rows, row)
+	}
+	runs, err := p.Store.OpenRuns(ctx)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	var open []openRun
+	for _, run := range runs {
+		it, err := p.Store.ItemByID(ctx, run.ItemID)
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		open = append(open, openRun{Run: run, Item: it, Repo: byRepo[it.RepoID]})
+	}
+	p.render(w, r, "home", "chuck", map[string]any{"Repos": rows, "Running": open})
+}
+
+// repoFrom loads the {owner}/{repo} in the path.
+func (p *Pages) repoFrom(r *http.Request) (memory.Repo, error) {
+	return p.Store.RepoByName(r.Context(), r.PathValue("owner"), r.PathValue("repo"))
+}
+
+type stateGroup struct {
+	State string
+	Items []memory.Item
+}
+
+func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
+	rp, err := p.repoFrom(r)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	items, err := p.Store.Items(r.Context(), rp.ID)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	// Items come ordered by state, oldest first within each.
+	var groups []stateGroup
+	for _, it := range items {
+		if n := len(groups); n == 0 || groups[n-1].State != it.State {
+			groups = append(groups, stateGroup{State: it.State})
+		}
+		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, it)
+	}
+	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
+		"Repo": rp, "Groups": groups, "Config": prettyJSON(rp.ConfigJSON)})
+}
+
+func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	rp, err := p.repoFrom(r)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	// Issues and PRs share GitHub's numbering, so at most one matches.
+	it, err := p.Store.ItemByNumber(ctx, rp.ID, memory.KindIssue, n)
+	if errors.Is(err, memory.ErrNotFound) {
+		it, err = p.Store.ItemByNumber(ctx, rp.ID, memory.KindPR, n)
+	}
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	trs, err := p.Store.Transitions(ctx, it.ID)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	runs, err := p.Store.AllRunsForItem(ctx, it.ID)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	all, err := p.Store.Items(ctx, rp.ID)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	// The other side of the issue/PR link.
+	var linked []memory.Item
+	for _, o := range all {
+		if o.ID == it.ID {
+			continue
+		}
+		if (it.Kind == memory.KindIssue && o.Kind == memory.KindPR && o.IssueNumber == it.Number) ||
+			(it.Kind == memory.KindPR && o.Kind == memory.KindIssue && o.Number == it.IssueNumber) ||
+			(it.Kind == memory.KindIssue && o.RatchetOf == it.Number) {
+			linked = append(linked, o)
+		}
+	}
+	// Newest transition first: the latest is what a reader wants.
+	sort.SliceStable(trs, func(i, j int) bool { return trs[i].ID > trs[j].ID })
+	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
+		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked})
+}
+
+// runFrom loads the run in the path, refusing one that is not the repo's.
+func (p *Pages) runFrom(r *http.Request) (memory.Repo, memory.Item, memory.Run, error) {
+	rp, err := p.repoFrom(r)
+	if err != nil {
+		return rp, memory.Item{}, memory.Run{}, err
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return rp, memory.Item{}, memory.Run{}, memory.ErrNotFound
+	}
+	run, err := p.Store.RunByID(r.Context(), id)
+	if err != nil {
+		return rp, memory.Item{}, run, err
+	}
+	it, err := p.Store.ItemByID(r.Context(), run.ItemID)
+	if err != nil {
+		return rp, it, run, err
+	}
+	if it.RepoID != rp.ID {
+		return rp, it, run, memory.ErrNotFound
+	}
+	return rp, it, run, nil
+}
+
+type evidenceRow struct {
+	memory.Evidence
+	Inline bool
+}
+
+func (p *Pages) run(w http.ResponseWriter, r *http.Request) {
+	rp, it, run, err := p.runFrom(r)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	ev, err := p.Store.EvidenceForRun(r.Context(), run.ID)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	// A thumbnail is shown only for what ServeEvidence would serve inline
+	// as an image; that takes the bytes, so sniff each one.
+	rows := make([]evidenceRow, 0, len(ev))
+	for _, e := range ev {
+		row := evidenceRow{Evidence: e}
+		if b, err := p.Store.EvidenceContent(r.Context(), e.ID); err == nil {
+			ct, inline := EvidenceType(b)
+			row.Inline = inline && strings.HasPrefix(ct, "image/")
+		}
+		rows = append(rows, row)
+	}
+	p.render(w, r, "run", fmt.Sprintf("run %d", run.ID), map[string]any{
+		"Repo": rp, "Item": it, "Run": run, "Verdict": prettyJSON(run.VerdictJSON), "Evidence": rows})
+}
+
+func (p *Pages) evidence(w http.ResponseWriter, r *http.Request) {
+	_, _, run, err := p.runFrom(r)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	eid, err := strconv.ParseInt(r.PathValue("eid"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ev, err := p.Store.EvidenceForRun(r.Context(), run.ID)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	for _, e := range ev {
+		if e.ID != eid {
+			continue
+		}
+		b, err := p.Store.EvidenceContent(r.Context(), e.ID)
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		ServeEvidence(w, e, b)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (p *Pages) webhooks(w http.ResponseWriter, r *http.Request) {
+	hooks, err := p.Store.RecentWebhooks(r.Context(), webhookPageSize)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	p.render(w, r, "webhooks", "webhooks", map[string]any{"Hooks": hooks, "Limit": webhookPageSize})
+}
+
+type spendRow struct {
+	Repo       string
+	Credential string
+	USD        float64
+	Runs       int
+}
+
+func (p *Pages) spend(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	now := p.now()
+	rows, err := p.Store.SpendForMonth(ctx, now)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	repos, err := p.Store.Repos(ctx)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	names := map[int64]string{}
+	for _, rp := range repos {
+		names[rp.ID] = rp.Owner + "/" + rp.Name
+	}
+	var out []spendRow
+	var total float64
+	for _, s := range rows {
+		name, ok := names[s.RepoID]
+		if !ok {
+			name = fmt.Sprintf("repo %d", s.RepoID)
+		}
+		out = append(out, spendRow{Repo: name, Credential: s.Credential, USD: s.USD, Runs: s.Runs})
+		total += s.USD
+	}
+	until, err := p.Store.APIKeyExhaustedUntil(ctx)
+	if err != nil && !errors.Is(err, memory.ErrNotFound) {
+		p.fail(w, r, err)
+		return
+	}
+	var exhausted time.Time
+	if until.After(now) {
+		exhausted = until
+	}
+	p.render(w, r, "spend", "spend", map[string]any{
+		"Month": now.UTC().Format("2006-01"), "Rows": out, "Total": total,
+		"MonthlyCap": p.MonthlyCapUSD, "PerRepoCap": p.PerRepoCapUSD, "ExhaustedUntil": exhausted})
+}
+
+func since(now, t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh %dm", int(d/time.Hour), int(d%time.Hour/time.Minute))
+	default:
+		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
+	}
+}
+
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02 15:04:05Z")
+}
+
+func shortSHA(s string) string {
+	if len(s) > 7 {
+		return s[:7]
+	}
+	return s
+}
+
+// prettyJSON indents s for a <pre>, or returns it as it is when it is not
+// JSON. html/template escapes it either way.
+func prettyJSON(s string) string {
+	var buf bytes.Buffer
+	if json.Indent(&buf, []byte(s), "", "  ") != nil {
+		return s
+	}
+	return buf.String()
+}

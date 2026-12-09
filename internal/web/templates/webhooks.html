@@ -1,0 +1,20 @@
+{{define "main"}}
+<h1>Webhooks</h1>
+<p>The last {{.Limit}} deliveries, newest first.</p>
+{{if .Hooks}}
+<table>
+<thead><tr><th>Received</th><th>Event</th><th>Repo</th><th>Sender</th><th>Delivery</th><th>Handled</th><th>Result</th></tr></thead>
+<tbody>
+{{range .Hooks}}
+<tr{{if .HandledAt.IsZero}} class="attention"{{end}}>
+  <td>{{stamp .ReceivedAt}}</td><td class="mono">{{.Event}}{{if .Action}}.{{.Action}}{{end}}</td>
+  <td>{{.Repo}}</td><td class="mono">{{.SenderLogin}}</td><td class="mono">{{.DeliveryID}}</td>
+  <td>{{if .HandledAt.IsZero}}not yet{{else}}{{stamp .HandledAt}}{{end}}</td><td>{{.Result}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">No deliveries yet.</p>
+{{end}}
+{{end}}

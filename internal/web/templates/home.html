@@ -1,0 +1,38 @@
+{{define "main"}}
+<h1>Repos</h1>
+{{if .Repos}}
+<table>
+<thead><tr><th>Repo</th><th>Mode</th><th>loop.json</th><th>Active</th><th>Queued</th><th>Escalations</th><th>Month spend</th></tr></thead>
+<tbody>
+{{range .Repos}}
+<tr{{if .Escalations}} class="attention"{{end}}>
+  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a></td>
+  <td>{{if .Repo.Enabled}}enabled{{else}}read-only{{end}}</td>
+  <td>{{if .Repo.ConfigSHA}}<span class="mono">{{short .Repo.ConfigSHA}}</span>, read {{ago .Repo.ConfigReadAt}} ago{{else}}never read{{end}}</td>
+  <td>{{.Active}}</td><td>{{.Queued}}</td><td>{{.Escalations}}</td><td>{{usd .SpendUSD}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">No repos yet. chuck adds one when its App is installed.</p>
+{{end}}
+
+<h2>Running</h2>
+{{if .Running}}
+<table>
+<thead><tr><th>Run</th><th>Item</th><th>Stage</th><th>Status</th><th>Elapsed</th></tr></thead>
+<tbody>
+{{range .Running}}
+<tr>
+  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run.ID}}">{{.Run.ID}}</a></td>
+  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</a></td>
+  <td class="mono">{{.Run.Stage}}</td><td class="mono">{{.Run.Status}}</td><td>{{ago .Run.CreatedAt}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">Nothing running.</p>
+{{end}}
+{{end}}
