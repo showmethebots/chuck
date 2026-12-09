@@ -131,7 +131,7 @@ make skills-sync   # re-vendor them after bumping the ref
 `make run` with no `.env` starts chuck without the webhook, which is enough
 to see `/healthz`. To receive real GitHub traffic you need your own GitHub
 App and a tunnel; the one-time setup is in
-[docs/phase-1-human-steps.md](docs/phase-1-human-steps.md) section 1.5.
+[docs/phase-0-human-steps.md](docs/phase-0-human-steps.md), "Dev App".
 Each session after that:
 
 1. `cp .env.example .env` the first time, then fill in what you need. An empty
