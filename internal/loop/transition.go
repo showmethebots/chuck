@@ -746,6 +746,10 @@ func (t *txn) dashboard(item *Item, a DashboardInput) {
 			t.skip("no run is open")
 			return
 		}
+		if a.RunID != 0 && a.RunID != t.f.OpenRun.ID {
+			t.skip("run %d is not the open run %d", a.RunID, t.f.OpenRun.ID)
+			return
+		}
 		run := t.f.OpenRun
 		t.effect(Effect{Kind: EffectDestroyMachine, Item: item.Key(), RunID: run.ID})
 		t.verdict(VerdictInput{RunID: run.ID, Stage: run.Stage, Attempt: run.Attempt, Err: "cancelled by " + a.Actor})

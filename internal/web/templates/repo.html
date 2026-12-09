@@ -2,6 +2,14 @@
 <h1>{{.Repo.Owner}}/{{.Repo.Name}}</h1>
 <p>{{if .Repo.Enabled}}enabled{{else}}read-only{{end}} · default branch <span class="mono">{{.Repo.DefaultBranch}}</span> · <a href="https://github.com/{{.Repo.Owner}}/{{.Repo.Name}}">GitHub</a></p>
 
+{{if .CanAct}}
+<form class="act" method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/intake">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Issue <input type="text" name="number" inputmode="numeric" pattern="#?[0-9]+" required size="6"></label>
+<button type="submit">Start intake</button>
+</form>
+{{end}}
+
 <h2>Items</h2>
 {{range .Groups}}
 <h3 class="mono state state-{{.State}}">{{.State}}</h3>

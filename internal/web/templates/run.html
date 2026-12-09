@@ -1,4 +1,5 @@
 {{define "main"}}
+{{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
 <h1>Run {{.Run.ID}}</h1>
 <p><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</a></p>
 <section class="card">
@@ -20,6 +21,7 @@
   {{if not .Run.DestroyedAt.IsZero}}<dt>Destroyed</dt><dd>{{stamp .Run.DestroyedAt}}</dd>{{end}}
 </dl>
 </section>
+{{if .CanCancel}}<form class="act" method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run.ID}}/cancel" data-confirm="Cancel run {{.Run.ID}} and destroy its Machine?"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Cancel run</button></form>{{end}}
 
 <h2>Verdict</h2>
 {{if .Verdict}}<pre>{{.Verdict}}</pre>{{else}}<p class="empty">No verdict.</p>{{end}}

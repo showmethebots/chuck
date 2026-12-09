@@ -53,3 +53,8 @@ dd { margin: 0; }
 .evidence { list-style: none; padding: 0; }
 .evidence img { display: block; max-width: 20rem; max-height: 12rem; border: 1px solid var(--line); margin-bottom: .3rem; }
 button { font: inherit; background: var(--volt); color: #111111; border: 2px solid var(--ink); padding: .15rem .7rem; cursor: pointer; }
+
+/* Action forms and the refused-press notice. */
+form.act { display: inline-block; margin: 0 .5rem .5rem 0; }
+.actions { margin: 1rem 0; }
+.notice { border: 2px solid var(--hot); padding: .5rem .75rem; }

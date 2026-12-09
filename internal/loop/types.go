@@ -197,6 +197,10 @@ type DashboardInput struct {
 	RatchetOf int
 	Stage     config.Stage // RunStage
 	SHA       string       // ApproveMerge: the head the human saw
+	// CancelRun: the run the human saw. Zero cancels whichever run is
+	// open; otherwise a press for a run that has since ended is refused,
+	// so a stale page cannot cancel the run that replaced it.
+	RunID int64
 }
 
 // Facts are what the caller read from GitHub and the store for this input.
