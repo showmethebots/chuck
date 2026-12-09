@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // Allowlist matches host names and ports. An entry is a host name
@@ -111,7 +113,10 @@ func (a *Allowlist) Allows(host string, port int) bool {
 			continue
 		}
 		if e.wildcard {
-			if strings.HasSuffix(h, e.host) && len(h) > len(e.host) {
+			// A wildcard never reaches past a public suffix: "*.amazonaws.com"
+			// must not cover "anyone.s3.amazonaws.com", whose suffix
+			// "s3.amazonaws.com" is longer than the wildcard's base.
+			if strings.HasSuffix(h, e.host) && len(h) > len(e.host) && belowSuffix(h, e.host) {
 				return true
 			}
 			continue
@@ -383,4 +388,16 @@ func (p *Proxy) dial(ctx context.Context, host string, port int) (net.Conn, erro
 		lastErr = fmt.Errorf("connect failed: %w", err)
 	}
 	return nil, lastErr
+}
+
+// belowSuffix reports whether base (".example.com") sits below host's
+// public suffix, private section included, so that every host the wildcard
+// covers has one owner. An IP address has no suffix and never matches a
+// wildcard.
+func belowSuffix(host, base string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	suffix, _ := publicsuffix.PublicSuffix(host)
+	return len(suffix) < len(base)-1
 }

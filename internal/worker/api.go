@@ -70,6 +70,10 @@ type Spec struct {
 	// Setup is loop.json's validate.setup. chuck-worker runs it before
 	// claude starts, since validate's tools cannot.
 	Setup string `json:"setup,omitempty"`
+	// Egress is the run's outbound allowlist (#62), in the entry syntax of
+	// egress.ParseAllowlist: BaseEgress, chuck's own host, the dev URL's
+	// host for validate, and loop.json's egress.
+	Egress []string `json:"egress"`
 }
 
 // VerdictPost is the "verdict" part of POST /api/runs/{id}/verdict. The
@@ -201,6 +205,7 @@ func (m *Manager) spec(ctx context.Context, run memory.Run) (Spec, error) {
 		Ref: run.Ref, Base: cfg.DefaultBranch, Prompt: run.Prompt, Schema: schema, Model: run.Model,
 		MaxTurns: cfg.MaxTurnsFor(stage), Deadline: run.DeadlineAt,
 		Anthropic: strings.TrimRight(m.URL, "/") + fmt.Sprintf("/api/runs/%d/anthropic/", run.ID),
+		Egress:    runEgress(m.URL, cfg, stage),
 	}
 	if it.Kind == memory.KindIssue {
 		s.Issue = it.Number

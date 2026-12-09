@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -57,7 +58,8 @@ func TestInvalidFixturesFail(t *testing.T) {
 // The shipped JSON Schema is for consumers' editors and CI; chuck's own
 // validator is the one that decides. They must agree on every fixture, or
 // a consumer's CI passes a file chuck then refuses (or the reverse).
-// invalid-go-only holds what a schema cannot express (a repeated key,
+// invalid-go-only holds what a schema cannot express (a wildcard egress
+// entry over a public suffix, which needs the suffix list; a repeated key,
 // since a parsed instance has already dropped it); chuck alone rejects
 // those.
 func TestSchemaAgreesWithValidator(t *testing.T) {
@@ -247,5 +249,51 @@ func TestIsRiskPathFailsClosed(t *testing.T) {
 	l.RiskPaths = []string{"db/[bad]"}
 	if !l.IsRiskPath("src/app.ts") {
 		t.Error("uncompilable pattern: want every path treated as a risk path")
+	}
+}
+
+func TestEgressProblemsReportedTogether(t *testing.T) {
+	b := readFixture(t, filepath.Join("testdata", "loop", "valid", "minimal.json"))
+	b = []byte(strings.Replace(string(b), `"default_branch"`,
+		`"egress": ["ok.example", "https://a.example", "*.com", "b.example:0", "c.example/x"], "default_branch"`, 1))
+	_, err := ParseLoop(b)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range []string{"egress[1]", "egress[2]", "egress[3]", "egress[4]"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %s in %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "egress[0]") {
+		t.Errorf("a good entry was reported: %v", err)
+	}
+	long := make([]string, MaxEgress+1)
+	for i := range long {
+		long[i] = fmt.Sprintf(`"h%d.example"`, i)
+	}
+	b = []byte(strings.Replace(string(readFixture(t, filepath.Join("testdata", "loop", "valid", "minimal.json"))),
+		`"default_branch"`, `"egress": [`+strings.Join(long, ",")+`], "default_branch"`, 1))
+	if _, err := ParseLoop(b); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("an over-long list: %v", err)
+	}
+}
+
+// A wildcard over a public suffix lets a worker reach any tenant's host.
+// The schema cannot tell, so chuck alone refuses it.
+func TestEgressRefusesPublicSuffixWildcards(t *testing.T) {
+	_, err := ParseLoop(readFixture(t, filepath.Join("testdata", "loop", "invalid-go-only", "egress-public-wildcard.json")))
+	if err == nil {
+		t.Fatal("parsed")
+	}
+	for _, want := range []string{"egress[0]", "egress[1]", "egress[2]", "egress[3]", "github.io", "cloudfront.net", "co.uk"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %s in %v", want, err)
+		}
+	}
+	for _, ok := range []string{"*.example.com", "*.myapp.github.io", "*.Example.COM.:8443", "*.corp.internal", "github.io"} {
+		if base, bad := publicWildcard(ok); bad {
+			t.Errorf("%s refused as a wildcard over %s", ok, base)
+		}
 	}
 }

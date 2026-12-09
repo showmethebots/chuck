@@ -39,6 +39,25 @@ validator, whose only test tools are `npx playwright` and `node`, so it
 must start with one of them; `BASE_URL` is already set, so
 `npx playwright test` reaches dev.
 
+`egress` in `loop.json` lists the hosts a repo's workers may reach beyond
+the ones chuck always allows: chuck itself, `github.com`,
+`api.github.com`, `codeload.github.com`, `objects.githubusercontent.com`
+(`worker.BaseEgress`), and for validate the `dev_url` host. Add package
+registries, the CDNs and scripts the dev app loads, and browser download
+hosts. An entry is a host name, `*.domain` (subdomains only, at least two
+labels), or either with `:port`; without a port it allows 80 and 443. At
+most 100 entries. A wildcard over a public suffix is refused, including
+shared hosting such as `*.github.io`, `*.cloudfront.net` or
+`*.vercel.app` (`golang.org/x/net/publicsuffix`): any tenant could get a
+host there and receive a worker's tokens. A wildcard one level up, such as
+`*.amazonaws.com`, is accepted but never matches past a suffix below it
+(`anyone.s3.amazonaws.com` stays refused at the proxy). List those hosts exactly
+(`d111111abcdef8.cloudfront.net`). Every entry, wildcards included, is a
+place a prompt-injected worker can send what it holds, so approve each one
+as such. chuck serves the run's whole list to the worker in its
+spec (#62). Because `loop.json` is a risk path, a repo cannot widen its
+own list without a human approving the change.
+
 Check everything with `make validate`, or a consumer's file with
 `go run ./cmd/chuck validate path/to/loop.json`.
 

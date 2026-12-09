@@ -20,7 +20,7 @@ import (
 
 func TestAllowlistMatching(t *testing.T) {
 	a, err := ParseAllowlist([]string{
-		"api.github.com", "*.githubusercontent.com", "Proxy.Golang.org.", "localhost:3000", "10.0.0.5",
+		"api.github.com", "*.githubusercontent.com", "*.example.com", "Proxy.Golang.org.", "localhost:3000", "10.0.0.5",
 		"[2001:db8::1]", "[2001:db8::2]:8443",
 	})
 	if err != nil {
@@ -38,8 +38,10 @@ func TestAllowlistMatching(t *testing.T) {
 		{"github.com", 443, false},
 		{"evilapi.github.com", 443, false},
 		{"api.github.com.evil.com", 443, false},
-		{"objects.githubusercontent.com", 443, true},
-		{"a.b.githubusercontent.com", 443, true},
+		// githubusercontent.com is a public suffix, so its wildcard covers no one.
+		{"objects.githubusercontent.com", 443, false},
+		{"a.b.example.com", 443, true},
+		{"cdn.example.com", 443, true},
 		{"githubusercontent.com", 443, false},
 		{"xgithubusercontent.com", 443, false},
 		{"proxy.golang.org", 443, true},
@@ -323,5 +325,25 @@ func TestConnectForwardsBytesSentWithTheRequest(t *testing.T) {
 	buf := make([]byte, 4)
 	if _, err := io.ReadFull(br, buf); err != nil || string(buf) != "ping" {
 		t.Fatalf("echo = %q %v", buf, err)
+	}
+}
+
+func TestWildcardStopsAtPublicSuffix(t *testing.T) {
+	a, err := ParseAllowlist([]string{"*.amazonaws.com", "*.core.windows.net", "*.github.io", "*.example.com", "*.corp.internal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]bool{
+		"x.s3.amazonaws.com":           false, // s3.amazonaws.com is a public suffix
+		"anyone.blob.core.windows.net": false,
+		"anyone.github.io":             false,
+		"ec2.amazonaws.com":            true,
+		"cdn.example.com":              true,
+		"a.b.example.com":              true,
+		"git.corp.internal":            true,
+	} {
+		if got := a.Allows(host, 443); got != want {
+			t.Errorf("%s: allowed %v, want %v", host, got, want)
+		}
 	}
 }
