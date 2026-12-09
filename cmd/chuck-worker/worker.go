@@ -409,8 +409,9 @@ func claudeArgs(spec worker.Spec) []string {
 	if config.Stage(spec.Stage) == config.StageValidate {
 		return append(args, "--allowedTools", strings.Join(validateTools, ","))
 	}
-	// The image runs as a non-root user so this is allowed. The worker's
-	// GitHub token, not a permission prompt, bounds what it can do.
+	// claude never runs as root (confineRoot drops to the worker user
+	// first), so this is allowed. The worker's GitHub token and the egress
+	// namespace, not a permission prompt, bound what it can do.
 	return append(args, "--dangerously-skip-permissions")
 }
 
