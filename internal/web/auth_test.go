@@ -493,3 +493,36 @@ func TestEveryResponseIsNosniff(t *testing.T) {
 		}
 	}
 }
+
+func TestRateKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"198.51.100.7":              "198.51.100.7",
+		"::ffff:198.51.100.7":       "198.51.100.7",
+		"2001:db8:1:2:aaaa::1":      "2001:db8:1:2::/64",
+		"2001:db8:1:2:bbbb:cccc::9": "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":           "2001:db8:1:3::/64",
+		"fe80::1%eth0":              "fe80::/64",
+		"not an ip":                 "not an ip",
+	} {
+		if got := rateKey(in); got != want {
+			t.Errorf("rateKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestOneIPv6SubnetSharesALimit(t *testing.T) {
+	f := newAuthFixture(t)
+	for i := range callbackLimit + 1 {
+		sc, state, _ := f.startLogin()
+		req := httptest.NewRequest(http.MethodGet, "/oauth/callback?state="+url.QueryEscape(state)+"&code=unknown", nil)
+		req.Header.Set("Fly-Client-IP", fmt.Sprintf("2001:db8:1:2::%x", i+1))
+		code := f.do(req, sc).Code
+		want := http.StatusForbidden
+		if i == callbackLimit {
+			want = http.StatusTooManyRequests
+		}
+		if code != want {
+			t.Fatalf("callback %d from the same /64: status %d, want %d", i, code, want)
+		}
+	}
+}

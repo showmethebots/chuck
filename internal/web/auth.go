@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -154,7 +155,7 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, a.githubURL()+"/login/oauth/authorize?"+q.Encode(), http.StatusFound)
 }
 
-// allowCallback is a fixed one-minute window, per client IP and over all
+// allowCallback is a fixed one-minute window, per client (see rateKey) and over all
 // clients: the callback is the only route that spends GitHub calls per
 // request without a session. Only callbacks whose state matched their
 // cookie are counted, so bare requests cannot use up the window, and one
@@ -186,6 +187,21 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
+// rateKey is the client a callback is counted against: an IPv4 address,
+// or the /64 an IPv6 address is in, since one host is usually handed a
+// whole /64. Anything that does not parse is counted as itself.
+func rateKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr.WithZone(""), 64).Masked().String()
+}
+
 func (a *Auth) failLogin(w http.ResponseWriter, r *http.Request, status int, why string, attrs ...any) {
 	a.Log.Warn("dashboard login failed", append([]any{"ip", clientIP(r), "reason", why}, attrs...)...)
 	http.Error(w, http.StatusText(status), status)
@@ -214,7 +230,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		a.failLogin(w, r, http.StatusBadRequest, "state mismatch")
 		return
 	}
-	if !a.allowCallback(clientIP(r)) {
+	if !a.allowCallback(rateKey(clientIP(r))) {
 		a.failLogin(w, r, http.StatusTooManyRequests, "rate limited")
 		return
 	}

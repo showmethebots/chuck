@@ -552,7 +552,9 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
   SameSite=Lax` cookie with the session id, 7-day sliding expiry.
 - Every mutating route is `POST`, checks the session's CSRF token from a
   hidden field, records `actor`. `/logout` revokes. Failed logins are
-  logged with IP; the callback is rate-limited to 10 a minute.
+  logged with IP; the callback is rate-limited to 10 a minute per client (an IPv4
+  address or an IPv6 /64) and 60 a minute overall, counted once the state
+  matches its cookie.
 - The transition table refuses an action that does not apply to the
   current state, so a stale page can never double-launch.
 - Evidence is worker-supplied content from a browser that ran the PR's
