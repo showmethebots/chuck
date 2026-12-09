@@ -1,7 +1,7 @@
 // Package web is chuck's HTTP surface and process lifetime: it serves
-// /healthz, the GitHub webhook and the worker run API, logs a heartbeat,
-// and runs background jobs for its lifetime. The dashboard mounts here
-// when it lands.
+// /healthz, the GitHub webhook, the worker run API and the dashboard
+// login, logs a heartbeat, and runs background jobs for its lifetime. The
+// dashboard's pages mount here when they land.
 package web
 
 import (
@@ -28,6 +28,9 @@ type Server struct {
 	// Runs is the worker run API under /api/runs/, authenticated by each
 	// run's own token. Nil leaves it unmounted.
 	Runs http.Handler
+	// Auth is the dashboard login: /login, /oauth/callback and /logout.
+	// Nil leaves them unmounted.
+	Auth *Auth
 	// Integrations names what the environment switched on, for /healthz.
 	Integrations []string
 	// Background jobs run for the daemon's lifetime and must return once
@@ -123,5 +126,17 @@ func (d *Server) Handler() http.Handler {
 	if d.Runs != nil {
 		mux.Handle("/api/runs/", d.Runs)
 	}
-	return mux
+	if d.Auth != nil {
+		d.Auth.Mount(mux)
+	}
+	return nosniff(mux)
+}
+
+// nosniff stops a browser guessing a response's type from its bytes, on
+// every response chuck sends.
+func nosniff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
 }
