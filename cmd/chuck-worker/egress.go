@@ -11,14 +11,20 @@ import (
 // proxyEnv points well-behaved tools (git, gh, curl, npm, Go, Claude
 // Code, and Node's fetch with NODE_USE_ENV_PROXY) at the egress proxy.
 // Inside the namespace a tool that ignores it has no route out at all.
+// Loopback is exempt: the proxy refuses it, a test suite's own local
+// server is reachable only directly, and a direct connection in the
+// namespace reaches nothing but the namespace's own loopback.
 func proxyEnv(proxy string) []string {
 	return []string{
 		"HTTPS_PROXY=" + proxy, "https_proxy=" + proxy,
 		"HTTP_PROXY=" + proxy, "http_proxy=" + proxy,
-		"NO_PROXY=", "no_proxy=",
+		"NO_PROXY=" + noProxy, "no_proxy=" + noProxy,
 		"NODE_USE_ENV_PROXY=1",
 	}
 }
+
+// noProxy is the namespace's loopback.
+const noProxy = "localhost,127.0.0.1,::1"
 
 // startCmd starts cmd where the run's commands run: inside the egress
 // namespace when confined.

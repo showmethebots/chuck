@@ -55,7 +55,8 @@ func TestConfinedRunStartsEveryCommandThroughStart(t *testing.T) {
 		t.Errorf("commands started through start: %s", got)
 	}
 	env := readFile(t, filepath.Join(home, "claude.env"))
-	for _, want := range []string{"HTTPS_PROXY=http://127.0.0.1:1\n", "https_proxy=http://127.0.0.1:1\n", "NODE_USE_ENV_PROXY=1\n"} {
+	for _, want := range []string{"HTTPS_PROXY=http://127.0.0.1:1\n", "https_proxy=http://127.0.0.1:1\n", "NODE_USE_ENV_PROXY=1\n",
+		"NO_PROXY=localhost,127.0.0.1,::1\n", "no_proxy=localhost,127.0.0.1,::1\n"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("claude env lacks %q", want)
 		}
