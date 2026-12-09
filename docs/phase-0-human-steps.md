@@ -24,9 +24,15 @@ sending to `https://chuck.fly.dev/webhooks/github` with one webhook secret:
   `agent-skills`. It only delivers webhooks.
 
 The webhook secret is the Fly secret `GITHUB_APP_WEBHOOK_SECRET`. To rotate
-it, make a new one with `openssl rand -hex 32`, set it on both Apps
-(**General** → **Webhook secret**) and on chuck with
-`fly secrets set GITHUB_APP_WEBHOOK_SECRET=... -c deploy/fly.toml`.
+it, make a new one, set it on both Apps (**General** → **Webhook secret**)
+and on chuck. Secrets in these steps go through a variable, never on the
+command line, so they stay out of shell history:
+
+```sh
+S=$(openssl rand -hex 32); printf '%s' "$S" | pbcopy   # paste into both Apps
+fly secrets set -c deploy/fly.toml GITHUB_APP_WEBHOOK_SECRET="$S"
+unset S
+```
 
 To recreate an App: **New GitHub App** under the owner's settings, Webhook
 URL and secret as above, Repository permissions as in section 3, events
@@ -169,13 +175,17 @@ Open https://github.com/organizations/showmethebots/settings/apps/chuck-showme-b
    only copy chuck needs; a new key can always be generated):
 
    ```sh
+   read -rs 'S?client secret: '; echo   # zsh; in bash: read -rsp 'client secret: ' S
    fly secrets set -c deploy/fly.toml --stage \
      GITHUB_APP_ID=<App ID> \
      GITHUB_OAUTH_CLIENT_ID=<Client ID> \
-     GITHUB_OAUTH_CLIENT_SECRET=<client secret> \
+     GITHUB_OAUTH_CLIENT_SECRET="$S" \
      GITHUB_APP_PRIVATE_KEY="$(cat ~/Downloads/chuck-showme-bot.*.private-key.pem)"
+   unset S
    rm ~/Downloads/chuck-showme-bot.*.private-key.pem
    ```
+
+   The App ID and Client ID are not secrets.
 
    Delete any older private key on the App page.
 
@@ -186,8 +196,14 @@ The Claude proxy holds chuck's Claude credential; workers never see it.
 - `ANTHROPIC_API_KEY` is set (kept from the retired shadow phase). It is
   tried first.
 - Optional fallback for when the key is out of credit or at a spend limit:
-  run `claude setup-token` on a machine signed in to the subscription, then
-  `fly secrets set -c deploy/fly.toml --stage CLAUDE_CODE_OAUTH_TOKEN=...`.
+  run `claude setup-token` on a machine signed in to the subscription,
+  then paste the token at the prompt:
+
+  ```sh
+  read -rs 'S?token: '; echo   # zsh; in bash: read -rsp 'token: ' S
+  fly secrets set -c deploy/fly.toml --stage CLAUDE_CODE_OAUTH_TOKEN="$S"
+  unset S
+  ```
 
 ## 5. Retire the shadow's Slack secrets
 

@@ -198,8 +198,8 @@ mentions, is left out because every worker posts as the App. Everything left out
 in `ignored_feedback`. The filter governs only the prompt chuck builds: a
 worker can still read any comment itself with its token or the public
 API, so the controls behind it are the fresh review of the head, the
-risk-path hold and, once it exists, a limit on where a worker can connect
-(workers have no egress limit yet; see `## Known gaps`).
+risk-path hold and, once its proxy enforces, the limit on where a worker
+can connect (report-only today; see `## Known gaps`).
 
 Workers are the second inbound path. `/api/runs/{id}/spec`, `/token`,
 `/verdict` and the Claude proxy under `/anthropic/` are public routes authenticated only by the run's own token (32
@@ -310,13 +310,14 @@ which `make deploy` sends to Fly's remote builder.
 
 ## Known gaps
 
-- **open:** workers have no egress limit. A worker can connect to any
-  host, so a prompt-injected run can send what it holds anywhere with
-  `curl`: its GitHub token and, for validate, the repo's
-  `LOOP_ENV_<OWNER>_<REPO>` test credentials. #29 shipped without a limit
-  (the gap is also in the `deploy/worker.Dockerfile` header); #62 tracks
-  the limit. Until it lands, give validate throwaway test credentials
-  only.
+- **open:** worker egress is not enforced yet. `chuck-worker`'s allowlist
+  proxy (#62) is report-only: it logs hosts off the run's allowlist and
+  lets them through, so a prompt-injected run can still send what it
+  holds to any host over HTTPS: its GitHub token and, for validate, the
+  repo's `LOOP_ENV_<OWNER>_<REPO>` test credentials. The Fly policy on
+  `chuck-workers` closes every port but tcp 443 and DNS, with no
+  destination limit. #68 hardens the proxy's private-range check before
+  it enforces. Until then, give validate throwaway test credentials only.
 - **open:** Docker base images (`Dockerfile`, `deploy/worker.Dockerfile`) use
   mutable tags, not digests. This was recorded when the Phase 0 scaffold was
   committed.
