@@ -1,4 +1,5 @@
 {{define "main"}}
+{{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
 <h1>{{.Repo.Owner}}/{{.Repo.Name}}</h1>
 <p>{{if .Repo.Enabled}}enabled{{else}}read-only{{end}} · default branch <span class="mono">{{.Repo.DefaultBranch}}</span> · <a href="https://github.com/{{.Repo.Owner}}/{{.Repo.Name}}">GitHub</a></p>
 
@@ -14,13 +15,14 @@
 {{range .Groups}}
 <h3 class="mono state state-{{.State}}">{{.State}}</h3>
 <table>
-<thead><tr><th>#</th><th>Kind</th><th>Title</th><th>In state</th><th>Link</th></tr></thead>
+<thead><tr><th>#</th><th>Kind</th><th>Title</th><th>In state</th><th>Link</th>{{if $.CanAct}}<th>Actions</th>{{end}}</tr></thead>
 <tbody>
 {{range .Items}}
 <tr>
   <td><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a></td>
   <td>{{.Kind}}</td><td>{{.Title}}</td><td>{{ago .StateSince}}</td>
   <td>{{if eq .Kind "pr"}}<a href="{{ghPR $.Repo.Owner $.Repo.Name .Number}}">PR</a>{{else}}<a href="{{ghIssue $.Repo.Owner $.Repo.Name .Number}}">issue</a>{{end}}</td>
+  {{if $.CanAct}}<td>{{$n := .Number}}{{range .Buttons}}<form class="act" method="post" action="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{$n}}/act"{{if .Confirm}} data-confirm="{{.Confirm}}"{{end}}><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="back" value="repo">{{if .Stage}}<input type="hidden" name="stage" value="{{.Stage}}">{{end}}<button type="submit">{{.Label}}</button></form>{{end}}</td>{{end}}
 </tr>
 {{end}}
 </tbody>

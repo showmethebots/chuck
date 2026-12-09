@@ -327,3 +327,62 @@ func TestActionPagesCarryTheCSP(t *testing.T) {
 		t.Fatalf("action headers: %v", rec.Header())
 	}
 }
+
+func TestRepoPageRowsCarryTheirButtons(t *testing.T) {
+	f, act := newActionsFixture(t)
+	f.seed()
+	ctx := context.Background()
+	at := f.clock()
+	repo := f.repoID("demos")
+	// Two items escalated from sweep, one with a run still open: only the
+	// other may be re-queued.
+	c, err := f.store.Commit(ctx, at,
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 20, Title: "Escalated"}, EscalatedFrom: "sweep", To: "needs-human", InputKind: "tick", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 21, Title: "Escalated, running"}, EscalatedFrom: "sweep", To: "needs-human", InputKind: "tick", Actor: "chuck"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.InsertRun(ctx, memory.Run{ItemID: c[1].ItemID, Stage: "sweep", Image: "img", Model: "claude-x", Credential: memory.CredentialAPIKey,
+		Prompt: "p", SchemaName: "sweep", Ref: "abc", TokenHash: memory.HashToken("t21"), DeadlineAt: at.Add(time.Hour)}, at); err != nil {
+		t.Fatal(err)
+	}
+	body := f.get("/r/showmethebots/demos").Body.String()
+	form := func(n int) string { return `action="/r/showmethebots/demos/i/` + itoa(int64(n)) + `/act"` }
+	for _, want := range []string{form(7), form(20), form(21), `name="back" value="repo"`, `value="requeue"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("repo page lacks %s", want)
+		}
+	}
+	if strings.Count(body, `value="requeue"`) != 1 {
+		t.Error("re-queue drawn for an item with an open run")
+	}
+	// A ready item has no button.
+	if strings.Contains(body, form(8)) {
+		t.Error("ready item #8 has a button on the repo page")
+	}
+	if rec := f.postForm("/r/showmethebots/demos/i/7/act", f.form("action", "close_out", "back", "repo")); rec.Code != http.StatusSeeOther ||
+		rec.Header().Get("Location") != "/r/showmethebots/demos" {
+		t.Fatalf("press from the repo page: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	// back is an allowlist, not a URL.
+	if rec := f.postForm("/r/showmethebots/demos/i/7/act", f.form("action", "close_out", "back", "https://evil.example")); rec.Header().Get("Location") != "/r/showmethebots/demos/i/7" {
+		t.Fatalf("back is not an allowlist: %q", rec.Header().Get("Location"))
+	}
+	act.refuse = true
+	rec := f.postForm("/r/showmethebots/demos/i/7/act", f.form("action", "close_out", "back", "repo"))
+	loc := rec.Header().Get("Location")
+	if loc != "/r/showmethebots/demos?refused=1" {
+		t.Fatalf("refused press from the repo page: %q", loc)
+	}
+	if b := f.get(loc).Body.String(); !strings.Contains(b, `class="notice"`) {
+		t.Fatal("no notice on the reloaded repo page")
+	}
+	if strings.Contains(body, `class="notice"`) {
+		t.Fatal("notice on the repo page without a refused press")
+	}
+	// The read-only repo's rows carry nothing.
+	if b := f.get("/r/showmethebots/other").Body.String(); strings.Contains(b, `class="act"`) {
+		t.Error("read-only repo page draws an action")
+	}
+}

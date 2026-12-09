@@ -245,7 +245,14 @@ func (p *Pages) repoFrom(r *http.Request) (memory.Repo, error) {
 
 type stateGroup struct {
 	State string
-	Items []memory.Item
+	Items []repoItem
+}
+
+// repoItem is one row of the repo page: the item and the buttons its
+// state takes.
+type repoItem struct {
+	memory.Item
+	Buttons []button
 }
 
 func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
@@ -259,17 +266,38 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, r, err)
 		return
 	}
+	canAct := p.Actions != nil && rp.Enabled
+	// The open run of each item, so Re-queue is drawn only where the
+	// table would take it. One query for every repo's open runs.
+	openByItem := map[int64]*memory.Run{}
+	if canAct {
+		runs, err := p.Store.OpenRuns(r.Context())
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		for i := range runs {
+			openByItem[runs[i].ItemID] = &runs[i]
+		}
+	}
 	// Items come ordered by state, oldest first within each.
 	var groups []stateGroup
 	for _, it := range items {
 		if n := len(groups); n == 0 || groups[n-1].State != it.State {
 			groups = append(groups, stateGroup{State: it.State})
 		}
-		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, it)
+		row := repoItem{Item: it}
+		if canAct {
+			// No reviewed sha, so no Approve merge here: the spec's repo
+			// page does not list it, and it belongs beside the review it
+			// approves, on the item page.
+			row.Buttons = itemButtons(rp, it, openByItem[it.ID], "")
+		}
+		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, row)
 	}
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
 		"Repo": rp, "Groups": groups, "Config": prettyJSON(rp.ConfigJSON),
-		"CanAct": p.Actions != nil && rp.Enabled})
+		"CanAct": canAct, "Refused": r.URL.Query().Has("refused")})
 }
 
 func (p *Pages) item(w http.ResponseWriter, r *http.Request) {

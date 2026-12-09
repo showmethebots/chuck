@@ -96,8 +96,9 @@ func reviewedSHAOf(runs []memory.Run) string {
 	return v.Review.ReviewedSHA
 }
 
-// itemActions is the item's form posts. The item is found by path; only
-// the action, and its stage or sha, come from the form.
+// act is an item's form posts, from its page or its row on the repo
+// page. The item is found by path; only the action, its stage, sha or
+// run, and back=repo (an allowlist, not a URL) come from the form.
 func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	rp, err := p.repoFrom(r)
 	if err != nil {
@@ -140,7 +141,11 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	p.press(w, r, rp, it.Kind, it.Number, in, itemPath(rp, it.Number))
+	back := itemPath(rp, it.Number)
+	if r.PostFormValue("back") == "repo" {
+		back = repoPath(rp)
+	}
+	p.press(w, r, rp, it.Kind, it.Number, in, back)
 }
 
 // cancel is Cancel on a run page or in the home page's running list. The
@@ -212,6 +217,10 @@ func (p *Pages) press(w http.ResponseWriter, r *http.Request, rp memory.Repo, ki
 		back += "?refused=1"
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+func repoPath(rp memory.Repo) string {
+	return fmt.Sprintf("/r/%s/%s", url.PathEscape(rp.Owner), url.PathEscape(rp.Name))
 }
 
 func itemPath(rp memory.Repo, n int) string {
