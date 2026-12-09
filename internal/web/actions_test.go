@@ -253,6 +253,10 @@ func TestStartIntakeAndCancel(t *testing.T) {
 		rec.Header().Get("Location") != "/r/showmethebots/demos/i/12" {
 		t.Fatalf("start intake: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
+	// PR 6 is in the loop: intake on its number is refused before the table.
+	if rec := f.postForm("/r/showmethebots/demos/intake", f.form("number", "6")); rec.Header().Get("Location") != "/r/showmethebots/demos/i/6?refused=1" {
+		t.Fatalf("intake on a PR number: %q", rec.Header().Get("Location"))
+	}
 	// An open run in the enabled repo, on the review PR.
 	ctx := context.Background()
 	pr, err := f.store.ItemByNumber(ctx, f.repoID("demos"), memory.KindPR, 6)

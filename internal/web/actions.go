@@ -171,6 +171,16 @@ func (p *Pages) intake(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "start intake needs an issue number", http.StatusBadRequest)
 		return
 	}
+	// A PR in the loop shares the issue numbering: intake on its number
+	// would add an issue item that hides the PR's page.
+	switch _, err := p.Store.ItemByNumber(r.Context(), rp.ID, memory.KindPR, n); {
+	case err == nil:
+		http.Redirect(w, r, itemPath(rp, n)+"?refused=1", http.StatusSeeOther)
+		return
+	case !errors.Is(err, memory.ErrNotFound):
+		p.fail(w, r, err)
+		return
+	}
 	p.press(w, r, rp, memory.KindIssue, n,
 		loop.DashboardInput{Action: loop.ActionStartIntake, Number: n}, itemPath(rp, n))
 }
