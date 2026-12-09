@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/egress"
 	"github.com/showmethebots/chuck/internal/worker"
 )
 
@@ -79,6 +80,19 @@ type runner struct {
 	now        func() time.Time
 
 	log *tailLog
+
+	// confine, when set, confines the run's egress before any command
+	// starts and returns what undoes it (confineRoot when chuck-worker
+	// starts as root). Nil leaves egress unconfined.
+	confine func(worker.Spec) (func(), error)
+	// start starts a command; nil means cmd.Start. Confined, it starts
+	// it inside the egress namespace.
+	start func(*exec.Cmd) error
+	// proxyEnv is added to every command's environment when confined.
+	proxyEnv []string
+
+	egressMu sync.Mutex
+	refused  []egress.Event
 }
 
 func newWorker(url string, id int64, token, home, path string, stderr io.Writer) *runner {
@@ -124,7 +138,16 @@ func (w *runner) Run(ctx context.Context) error {
 		return fmt.Errorf("fetch spec: %w", err)
 	}
 	w.logf("run %d: %s %s attempt %d, ref %s", spec.RunID, spec.Repo, spec.Stage, spec.Attempt, spec.Ref)
-	out := w.work(ctx, spec)
+	var out outcome
+	if w.confine == nil {
+		w.logf("egress is not confined: chuck-worker did not start as root")
+		out = w.work(ctx, spec)
+	} else if stop, err := w.confine(spec); err != nil {
+		out = outcome{err: "egress: " + err.Error()}
+	} else {
+		defer stop()
+		out = w.work(ctx, spec)
+	}
 	return w.postVerdict(context.WithoutCancel(ctx), spec, out, w.now().Sub(start))
 }
 
@@ -151,6 +174,7 @@ func (w *runner) work(ctx context.Context, spec worker.Spec) outcome {
 		}
 	}
 	if stage == config.StageValidate {
+		w.writeEgressEvidence(dir)
 		ev, err := evidenceTar(filepath.Join(dir, "evidence"))
 		if err != nil {
 			w.logf("evidence: %v", err)
@@ -294,14 +318,14 @@ func (w *runner) git(ctx context.Context, dir string, args ...string) error {
 	cmd.Dir = dir
 	cmd.Env = w.gitEnv()
 	cmd.Stdout, cmd.Stderr = w.log, w.log
-	if err := cmd.Run(); err != nil {
+	if err := w.runCmd(cmd); err != nil {
 		return fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return nil
 }
 
 func (w *runner) gitEnv() []string {
-	return []string{"PATH=" + w.path, "HOME=" + w.home, "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1"}
+	return append([]string{"PATH=" + w.path, "HOME=" + w.home, "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1"}, w.proxyEnv...)
 }
 
 // checkout clones the repo and checks out the spec's ref. Build and sweep
@@ -444,7 +468,7 @@ func (w *runner) runClaude(ctx context.Context, spec worker.Spec, dir string) (o
 	cmd.Stderr = w.log
 	// Its own process group, so a stop reaches whatever claude started.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	if err := w.startCmd(cmd); err != nil {
 		return outcome{err: "start claude: " + err.Error()}, false
 	}
 	done := make(chan error, 1)
@@ -685,7 +709,7 @@ func (l *tailLog) String() string {
 // happened.
 func (w *runner) runSetup(ctx context.Context, spec worker.Spec, dir string) string {
 	var out io.Writer = w.log
-	if f := openSetupLog(dir); f != nil {
+	if f := openEvidence(dir, "setup.log"); f != nil {
 		defer func() { _ = f.Close() }()
 		out = io.MultiWriter(f, w.log)
 	}
@@ -696,7 +720,7 @@ func (w *runner) runSetup(ctx context.Context, spec worker.Spec, dir string) str
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	w.logf("running validate setup")
 	result := ""
-	if err := cmd.Start(); err != nil {
+	if err := w.startCmd(cmd); err != nil {
 		result = "could not start: " + err.Error()
 	} else {
 		done := make(chan error, 1)
@@ -726,10 +750,10 @@ func (w *runner) runSetup(ctx context.Context, spec worker.Spec, dir string) str
 		"The regression checks may not run without it: report any you cannot run as `undetermined` and say why in `notes`.\n"
 }
 
-// openSetupLog creates evidence/setup.log, or returns nil when evidence/
-// is not a plain directory or the file already exists (the repo could
-// ship either as a link).
-func openSetupLog(dir string) *os.File {
+// openEvidence creates evidence/<name>, or returns nil when evidence/ is
+// not a plain directory or the file already exists (the repo, or claude,
+// could make either a link).
+func openEvidence(dir, name string) *os.File {
 	ev := filepath.Join(dir, "evidence")
 	if err := os.Mkdir(ev, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil
@@ -737,7 +761,7 @@ func openSetupLog(dir string) *os.File {
 	if fi, err := os.Lstat(ev); err != nil || !fi.IsDir() {
 		return nil
 	}
-	f, err := os.OpenFile(filepath.Join(ev, "setup.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(filepath.Join(ev, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return nil
 	}

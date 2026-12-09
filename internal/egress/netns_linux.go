@@ -40,6 +40,13 @@ func NewNamespace() (*Namespace, error) {
 			ready <- fmt.Errorf("unshare network namespace: %w", err)
 			return
 		}
+		// no_new_privs is per thread and inherited by every child forked
+		// from it, so nothing Start runs can gain privileges through a
+		// setuid binary or file capabilities.
+		if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); e != 0 {
+			ready <- fmt.Errorf("set no_new_privs: %w", e)
+			return
+		}
 		if err := loopbackUp(); err != nil {
 			ready <- err
 			return
@@ -59,6 +66,10 @@ func NewNamespace() (*Namespace, error) {
 	}
 	return n, nil
 }
+
+// prSetNoNewPrivs is PR_SET_NO_NEW_PRIVS from linux/prctl.h; package
+// syscall does not define it on every architecture.
+const prSetNoNewPrivs = 38
 
 var errClosed = errors.New("egress: namespace closed")
 

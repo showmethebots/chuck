@@ -546,7 +546,7 @@ func TestSetupLogIsNotFollowedThroughALink(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(dir, "evidence")); err != nil {
 		t.Fatal(err)
 	}
-	if f := openSetupLog(dir); f != nil {
+	if f := openEvidence(dir, "setup.log"); f != nil {
 		_ = f.Close()
 		t.Error("opened setup.log through a linked evidence/")
 	}
@@ -557,7 +557,7 @@ func TestSetupLogIsNotFollowedThroughALink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(target, "x"), filepath.Join(dir, "evidence", "setup.log")); err != nil {
 		t.Fatal(err)
 	}
-	if f := openSetupLog(dir); f != nil {
+	if f := openEvidence(dir, "setup.log"); f != nil {
 		_ = f.Close()
 		t.Error("opened setup.log through a link")
 	}

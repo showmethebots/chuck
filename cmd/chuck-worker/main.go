@@ -14,7 +14,9 @@
 //
 // The steps:
 //
-//  1. GET /api/runs/{id}/spec.
+//  1. GET /api/runs/{id}/spec. Started as root (the image), it then
+//     confines egress to the spec's allowlist and drops to worker; see
+//     confineRoot. Every later command runs inside that confinement.
 //  2. GET /api/runs/{id}/token, written to the files git's credential
 //     helper and gh's hosts file read, refreshed every 45 minutes.
 //  3. Clone the repo at the spec's ref; evidence/ and the token files are
@@ -65,6 +67,9 @@ func run(ctx context.Context, getenv func(string) string, stderr io.Writer) int 
 	}
 	w := newWorker(url, id, token, home, getenv("PATH"), stderr)
 	w.browsers = getenv("PLAYWRIGHT_BROWSERS_PATH")
+	if os.Geteuid() == 0 {
+		w.confine = w.confineRoot
+	}
 	if err := w.Run(ctx); err != nil {
 		_, _ = fmt.Fprintf(stderr, "chuck-worker: %v\n", err)
 		return 1
