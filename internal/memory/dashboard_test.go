@@ -60,3 +60,30 @@ func TestAllRunsForItemSpansStages(t *testing.T) {
 		t.Fatalf("runs = %+v, %v", got, err)
 	}
 }
+
+func TestEvidenceHeadReadsOnlyTheStart(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	item := seedIssue(t, s, seedRepo(t, s), 1, "building")
+	r, err := s.InsertRun(ctx, newRun(item, "build", "t"), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, 2000)
+	copy(body, "\x89PNG\r\n\x1a\n")
+	body[1999] = 'z'
+	if err := s.InsertEvidence(ctx, r.ID, []Evidence{{Path: "a.png", Content: body}, {Path: "b.txt", Content: []byte("hi")}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	ev, _ := s.EvidenceForRun(ctx, r.ID)
+	got, err := s.EvidenceHead(ctx, ev[0].ID, 512)
+	if err != nil || len(got) != 512 || string(got[:4]) != "\x89PNG" {
+		t.Fatalf("head = %d bytes, %v", len(got), err)
+	}
+	if short, _ := s.EvidenceHead(ctx, ev[1].ID, 512); string(short) != "hi" {
+		t.Errorf("short head = %q", short)
+	}
+	if _, err := s.EvidenceHead(ctx, 999, 512); err != ErrNotFound {
+		t.Errorf("missing = %v", err)
+	}
+}

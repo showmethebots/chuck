@@ -415,6 +415,17 @@ func (s *Store) EvidenceContent(ctx context.Context, id int64) ([]byte, error) {
 	return b, err
 }
 
+// EvidenceHead returns the first n bytes of one evidence file, enough to
+// sniff its type without reading the whole blob.
+func (s *Store) EvidenceHead(ctx context.Context, id int64, n int) ([]byte, error) {
+	var b []byte
+	err := s.db.QueryRowContext(ctx, `SELECT substr(content, 1, ?) FROM evidence WHERE id = ?`, n, id).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return b, err
+}
+
 // Spend is one month's rollup for a repo and credential.
 type Spend struct {
 	Month      string // "2026-11"

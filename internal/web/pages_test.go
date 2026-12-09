@@ -12,7 +12,6 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
-
 const hostile = `<script>alert(1)</script>`
 
 type pagesFixture struct {

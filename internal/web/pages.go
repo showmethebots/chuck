@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
@@ -27,12 +28,6 @@ var staticFS embed.FS
 
 // webhookPageSize is how many deliveries /webhooks shows.
 const webhookPageSize = 200
-
-// activeStates count against a repo's wip_limit (spec: "States").
-var activeStates = map[string]bool{
-	"building": true, "review": true, "sweep": true, "merging": true,
-	"merged": true, "validating": true, "promoting": true,
-}
 
 // PageStore is the part of the store the dashboard pages read.
 type PageStore interface {
@@ -47,6 +42,7 @@ type PageStore interface {
 	RunByID(ctx context.Context, id int64) (memory.Run, error)
 	EvidenceForRun(ctx context.Context, runID int64) ([]memory.Evidence, error)
 	EvidenceContent(ctx context.Context, id int64) ([]byte, error)
+	EvidenceHead(ctx context.Context, id int64, n int) ([]byte, error)
 	RecentWebhooks(ctx context.Context, limit int) ([]memory.Webhook, error)
 	SpendForMonth(ctx context.Context, t time.Time) ([]memory.Spend, error)
 	APIKeyExhaustedUntil(ctx context.Context) (time.Time, error)
@@ -193,7 +189,7 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 		row := repoRow{Repo: rp}
 		for _, it := range items {
 			switch {
-			case activeStates[it.State]:
+			case loop.State(it.State).Active():
 				row.Active++
 			case it.State == "ready":
 				row.Queued++
@@ -353,11 +349,12 @@ func (p *Pages) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A thumbnail is shown only for what ServeEvidence would serve inline
-	// as an image; that takes the bytes, so sniff each one.
+	// as an image, so sniff the head of each one.
 	rows := make([]evidenceRow, 0, len(ev))
 	for _, e := range ev {
 		row := evidenceRow{Evidence: e}
-		if b, err := p.Store.EvidenceContent(r.Context(), e.ID); err == nil {
+		// http.DetectContentType reads at most 512 bytes.
+		if b, err := p.Store.EvidenceHead(r.Context(), e.ID, 512); err == nil {
 			ct, inline := EvidenceType(b)
 			row.Inline = inline && strings.HasPrefix(ct, "image/")
 		}
