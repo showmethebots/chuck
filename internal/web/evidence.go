@@ -7,6 +7,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/showmethebots/chuck/internal/memory"
 )
@@ -90,15 +92,18 @@ func ServeEvidence(w http.ResponseWriter, e memory.Evidence, content []byte) {
 }
 
 // evidenceFilename is the last element of a worker-supplied path, with
-// anything that is not a printable character dropped, so it cannot break
-// out of the header. Empty means no filename is offered.
+// control characters, quotes, invalid UTF-8 and Unicode format characters
+// dropped. So it cannot break out of the header, and a right-to-left
+// override cannot make "gnp.exe" read as a picture in a download prompt.
+// Empty means no filename is offered.
 func evidenceFilename(p string) string {
 	name := path.Base(strings.ReplaceAll(p, `\`, "/"))
 	if name == "." || name == "/" || name == ".." {
 		return ""
 	}
 	name = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || r == '"' || r == '\\' || r == 0xfffd {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) ||
+			r == '"' || r == '\\' || r == utf8.RuneError {
 			return -1
 		}
 		return r

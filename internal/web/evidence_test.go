@@ -81,15 +81,19 @@ func TestEvidenceIsServedBySniffedType(t *testing.T) {
 
 func TestEvidenceFilenameCannotBreakTheHeader(t *testing.T) {
 	cases := map[string]string{
-		"shots/home.png":          "home.png",
-		`dir\win.txt`:             "win.txt",
-		"a\"; filename=evil.html": "a; filename=evil.html",
-		"line\r\nSet-Cookie: x=1": "lineSet-Cookie: x=1",
-		"../../etc/passwd":        "passwd",
-		"..":                      "",
-		"dir/":                    "dir",
-		"résumé.txt":              "résumé.txt",
-		"nul\x00byte.txt":         "nulbyte.txt",
+		"shots/home.png":           "home.png",
+		`dir\win.txt`:              "win.txt",
+		"a\"; filename=evil.html":  "a; filename=evil.html",
+		"line\r\nSet-Cookie: x=1":  "lineSet-Cookie: x=1",
+		"../../etc/passwd":         "passwd",
+		"..":                       "",
+		"dir/":                     "dir",
+		"résumé.txt":               "résumé.txt",
+		"nul\x00byte.txt":          "nulbyte.txt",
+		"photo\u202egnp.exe":       "photognp.exe", // right-to-left override
+		"a\u200b\u2066b\ufeff.txt": "ab.txt",       // zero width space, isolate, BOM
+		"c1\u0085ctl.txt":          "c1ctl.txt",    // C1 control
+		"bad\xffutf8.txt":          "badutf8.txt",
 	}
 	for in, want := range cases {
 		if got := evidenceFilename(in); got != want {
