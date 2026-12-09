@@ -97,6 +97,16 @@ true, not before.
   worker posts as the App and could carry one worker's text into the
   next. This governs chuck's prompt, not what a worker can read: its token
   and the public API reach every comment.
+- **Evidence is served by its bytes, never by its claimed type.**
+  `web.ServeEvidence` is the only way evidence reaches a browser.
+  `web.EvidenceType` sniffs the content and allows inline only
+  `image/png`, `image/jpeg`, `image/webp` and `text/plain` that does not
+  start with markup; everything else, SVG and HTML included, goes out as
+  `application/octet-stream` with `Content-Disposition: attachment`.
+  `evidence.content_type` is what a worker claimed and is never read for
+  serving. Every evidence response carries `nosniff` and a CSP of
+  `default-src 'none'; sandbox`, and every dashboard page goes through
+  `web.Page` (`PageCSP`, `default-src 'self'`, no inline script).
 - **`loop.Transition` does no I/O.** It decides from the item, the repo,
   the config, the input and the `Facts` the caller gathered, and returns
   changes and effects. The package imports no network, database or
