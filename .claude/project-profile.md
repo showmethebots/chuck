@@ -283,7 +283,7 @@ through `fly ssh console` with their own Fly account.
 ## Secrets policy
 
 Real secrets live in two places only: Fly app secrets and the GitHub
-`production` environment (`FLY_API_TOKEN`). The Fly app secrets are
+`production` environment (`FLY_API_TOKEN`, `FLY_WORKERS_DEPLOY_TOKEN`). The Fly app secrets are
 `BUCKET_NAME` and the `AWS_*` Tigris credentials, plus
 `GITHUB_APP_WEBHOOK_SECRET` (`docs/phase-0-human-steps.md` section 1) and
 `ANTHROPIC_API_KEY`, which the retired shadow phase set with `fly secrets
@@ -323,5 +323,7 @@ which `make deploy` sends to Fly's remote builder.
 
 ## Release targets
 
-Fly.io app `chuck`, deployed by the CI `deploy` job on push to
-`main`. The worker image is built in CI but not published.
+- Fly.io app `chuck`, deployed by the CI `deploy` job on push to `main`.
+- The worker image, pushed by the same job, just before it, to
+  `registry.fly.io/chuck-workers:sha-<commit>` (`deploy/worker.fly.toml`);
+  chuck's deploy sets `CHUCK_WORKER_IMAGE` to it.
