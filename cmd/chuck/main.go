@@ -1,8 +1,8 @@
 // Command chuck runs the agent delivery loop. The design is
 // docs/superpowers/specs/2026-11-03-delivery-loop-design.md. chuck serves
 // /healthz and stores signed GitHub deliveries; the loop itself (the
-// executor and the tick in internal/engine) turns on only when every
-// ${VAR} config/chuck.yaml names is set. Until then deliveries are stored
+// executor and the tick in internal/engine) and the dashboard turn on only
+// when every ${VAR} config/chuck.yaml names is set. Until then deliveries are stored
 // as handled and nothing acts on them.
 //
 //	chuck run       start the server (default)
@@ -214,6 +214,10 @@ func runServer(ctx context.Context, log *slog.Logger, getenv func(string) string
 		srv.Background = append(srv.Background, eng.Run)
 		srv.Integrations = append(srv.Integrations, "loop")
 	}
+	srv.Auth, srv.Pages = newDashboard(chuckCfg, getenv, store, eng, log)
+	if srv.Pages != nil {
+		srv.Integrations = append(srv.Integrations, "dashboard")
+	}
 	if workers != nil {
 		srv.Runs = workers.Handler()
 		srv.Background = append(srv.Background, workers.Watch)
@@ -292,6 +296,37 @@ func newEngine(c *config.Chuck, getenv func(string) string, store *memory.Store,
 	eng.Launcher = m
 	log.Info("workers on", "launcher", fmt.Sprintf("%T", l), "url", pub)
 	return eng, m, nil
+}
+
+// newDashboard builds the dashboard's login and pages when the loop is
+// on, so it never serves without the OAuth client and humans
+// config/chuck.yaml names. The login uses the first app's OAuth client,
+// and button presses go through the engine's transition table as the
+// session's user. With the loop off it returns nil for both, and
+// web.Server mounts neither: no page is served without a login.
+func newDashboard(c *config.Chuck, getenv func(string) string, store *memory.Store, eng *engine.Engine, log *slog.Logger) (*web.Auth, *web.Pages) {
+	if eng == nil {
+		return nil, nil
+	}
+	r, err := c.Resolve(getenv)
+	if err != nil || len(r.Apps) == 0 {
+		return nil, nil
+	}
+	humans := map[int64]bool{}
+	for _, h := range r.Humans {
+		humans[h.ID] = true
+	}
+	auth := &web.Auth{
+		ClientID: r.Apps[0].OAuthClientID, ClientSecret: r.Apps[0].OAuthClientSecret,
+		IsHuman:  func(id int64) bool { return humans[id] },
+		Sessions: store, Log: log,
+	}
+	pages := &web.Pages{
+		Store: store, Actions: eng, Log: log,
+		MonthlyCapUSD: r.Spend.MonthlyUSD, PerRepoCapUSD: r.Spend.PerRepoMonthlyUSD,
+	}
+	log.Info("dashboard on", "oauth_app", r.Apps[0].Owner)
+	return auth, pages
 }
 
 // newLauncher picks the one launcher the environment names.

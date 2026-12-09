@@ -7,12 +7,18 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/web"
 )
 
 func env(m map[string]string) func(string) string {
@@ -226,6 +232,104 @@ func TestWorkersNeedOneLauncherAndASafeURL(t *testing.T) {
 		}
 		if err == nil {
 			t.Errorf("%s: accepted", tc.name)
+		}
+	}
+}
+
+// The dashboard comes on with the loop and only with it, logs in through
+// the first app's OAuth client, admits only config/chuck.yaml's humans,
+// and sends presses to the engine.
+func TestDashboardComesOnWithTheLoop(t *testing.T) {
+	c, err := checkConfigDir("../../config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	full := map[string]string{
+		"GITHUB_APP_ID": "123", "GITHUB_APP_PRIVATE_KEY": pemKey,
+		"GITHUB_OAUTH_CLIENT_ID": "Iv1.x", "GITHUB_OAUTH_CLIENT_SECRET": "secret-value",
+		"CHUCK_WORKER_IMAGE": "registry.fly.io/chuck-workers:abc",
+	}
+	ctx := context.Background()
+	store, err := memory.Open(ctx, filepath.Join(t.TempDir(), "chuck.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	log := slog.New(slog.DiscardHandler)
+
+	partial := map[string]string{}
+	for k, v := range full {
+		if k != "GITHUB_OAUTH_CLIENT_SECRET" {
+			partial[k] = v
+		}
+	}
+	eng, _, err := newEngine(c, env(partial), store, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, p := newDashboard(c, env(partial), store, eng, log); a != nil || p != nil {
+		t.Fatal("dashboard on with the loop off")
+	}
+	srv := &web.Server{Log: log, Interval: time.Hour}
+	srv.Auth, srv.Pages = newDashboard(c, env(partial), store, eng, log)
+	for _, path := range []string{"/", "/login", "/spend"} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("loop off: GET %s = %d, want 404", path, rec.Code)
+		}
+	}
+
+	eng, _, err = newEngine(c, env(full), store, log)
+	if err != nil || eng == nil {
+		t.Fatalf("loop on: %v, %v", eng, err)
+	}
+	srv.Auth, srv.Pages = newDashboard(c, env(full), store, eng, log)
+	if srv.Auth == nil || srv.Pages == nil {
+		t.Fatal("dashboard off with the loop on")
+	}
+	if srv.Auth.ClientID != "Iv1.x" || srv.Auth.ClientSecret != "secret-value" {
+		t.Errorf("OAuth client %q", srv.Auth.ClientID)
+	}
+	if srv.Pages.Actions != eng {
+		t.Error("presses do not go to the engine")
+	}
+	if srv.Pages.MonthlyCapUSD != 100 || srv.Pages.PerRepoCapUSD != 60 {
+		t.Errorf("caps %v, %v", srv.Pages.MonthlyCapUSD, srv.Pages.PerRepoCapUSD)
+	}
+	h := srv.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/login", nil))
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusFound || !strings.Contains(loc, "client_id=Iv1.x") {
+		t.Errorf("GET /login = %d to %q", rec.Code, loc)
+	}
+
+	now := time.Now()
+	for _, tc := range []struct {
+		id   int64
+		want int
+	}{{40615752, http.StatusOK}, {1, http.StatusFound}} {
+		tok := fmt.Sprintf("token-%d", tc.id)
+		if _, err := store.CreateSession(ctx, tok, memory.Session{UserID: tc.id, Login: "u", CSRF: "c"}, now, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/", "/spend", "/webhooks"} {
+			req := httptest.NewRequest("GET", path, nil)
+			req.AddCookie(&http.Cookie{Name: "__Host-chuck_session", Value: tok})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("user %d: GET %s = %d, want %d", tc.id, path, rec.Code, tc.want)
+			}
+			if tc.want == http.StatusOK && rec.Header().Get("Content-Security-Policy") == "" {
+				t.Errorf("GET %s has no CSP", path)
+			}
 		}
 	}
 }
