@@ -34,6 +34,17 @@
 //	CLAUDE_CODE_OAUTH_TOKEN    the proxy's fallback when the key is unset, out of credit or at a
 //	                           spend limit; never given to a worker. With neither, every
 //	                           launch escalates
+//
+// config/chuck.yaml names the rest as ${VAR} references, and the loop is on
+// only when all of them are set. docs/phase-0-human-steps.md sets them in
+// production.
+//
+//	GITHUB_APP_ID              the loop's GitHub App (apps[].app_id)
+//	GITHUB_APP_PRIVATE_KEY     that App's private key, PEM; chuck's own and never given to a worker
+//	GITHUB_OAUTH_CLIENT_ID     that App's OAuth client, for the dashboard login
+//	GITHUB_OAUTH_CLIENT_SECRET that OAuth client's secret
+//	CHUCK_WORKER_IMAGE         the worker image (workers.image); CI's deploy job sets it to the
+//	                           image it pushed from the same commit, so a hand deploy leaves it unset
 package main
 
 import (

@@ -48,6 +48,27 @@ without it flyctl has no app name and fails or prompts.
    fly tokens create deploy -c deploy/fly.toml --expiry 2160h
    ```
 
+## The workers app
+
+Workers run as Machines in a second app, `chuck-workers`, on its own Fly
+network, with an egress policy and no secrets. Its setup, and the tokens
+chuck and CI use for it, are `docs/phase-0-human-steps.md` section 2.
+
+`deploy/worker.fly.toml` names the app so flyctl can build and push the
+worker image; it is never deployed as a Machine. CI's `deploy` job pushes
+`registry.fly.io/chuck-workers:sha-<commit>` (with the
+`FLY_WORKERS_DEPLOY_TOKEN` secret of the `production` environment) before
+it deploys chuck with `CHUCK_WORKER_IMAGE` set to that image. By hand:
+
+```sh
+fly deploy . -c deploy/worker.fly.toml --build-only --push \
+  --dockerfile deploy/worker.Dockerfile --remote-only \
+  --image-label sha-$(git rev-parse HEAD)
+```
+
+`make deploy` does not set `CHUCK_WORKER_IMAGE`, so a hand deploy turns
+the loop off until CI deploys again.
+
 ## Phase 0 exit check
 
 The heartbeat shows up in `fly logs`, and state survives losing the Machine
@@ -67,6 +88,8 @@ Docker volume standing in for Tigris.
 
 ## Gotchas
 
-- Stopped Machines still bill; workers (Phase 3) are destroyed, not stopped.
+- Stopped Machines still bill; workers are destroyed, not stopped.
+- Never set secrets on `chuck-workers`: a worker Machine running as root
+  can read its app's secrets.
 - Volumes are pinned to one Machine. Never `fly scale count` above 1.
 - Volume snapshots cost money; Litestream is the backup.
