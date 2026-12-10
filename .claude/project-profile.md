@@ -168,7 +168,8 @@ human merge approval.
 
 Once the loop is on, the dashboard (`internal/web`) is a third inbound
 surface. `/login` starts GitHub's web flow with no scopes, a random state
-and a PKCE S256 challenge held in the `__Host-chuck_oauth` cookie;
+and a PKCE S256 challenge, keeping the state and the PKCE verifier in the
+`__Host-chuck_oauth` cookie;
 `/oauth/callback` is rate limited per client and overall, checks the
 state, exchanges the code with the PKCE verifier, and admits only a user
 whose numeric id is in `humans` (anyone else gets 403 and nothing is
