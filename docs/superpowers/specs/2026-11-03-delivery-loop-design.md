@@ -243,11 +243,11 @@ a PR whose review found something, waiting for its builder to push a fix.
 | verdict intake `ready_for_approval` | issue has `AC-n` lines, or sub-issues were opened; every reported sub-issue is one GitHub lists under the issue, and every `Supersedes` target is a suite test | → `awaiting-approval`; sub-issues → `awaiting-approval` |
 | verdict intake `needs_clarification`, no criteria, an unlisted sub-issue or a missing `Supersedes` target | | → `needs-human` |
 | `issues.labeled loop:ready` by a human, or dashboard Approve | `awaiting-approval` | → `ready` |
-| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit` | → `building`, launch build |
+| tick, or any transition that frees WIP | repo has no builders, oldest `ready`, active count < `wip_limit` | → `building`, launch build |
 | verdict build `pr_opened` | PR open, on the branch chuck named, opened by chuck's App, references the issue | issue → `in-pr`; PR item created → `review`, launch review |
 | verdict build `error` | attempts < `build_attempts` | → `ready` |
 | verdict build `blocked`, cap hit, or PR check fails | | → `needs-human` |
-| verdict review `posted` | `review` | → `sweep`, launch sweep |
+| verdict review `posted` | repo has no builders, `review` | → `sweep`, launch sweep |
 | verdict review `failed`, or rounds ≥ `review_rounds` | | → `needs-human` |
 | verdict sweep `changes_pushed` | | → `review`, launch review |
 | verdict sweep `ready` | head = reviewed sha, no open findings, no unfixed security findings, no risk paths, `auto_merge` | → `merging`, set `chuck/loop` success on the head and enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
@@ -271,7 +271,7 @@ a PR whose review found something, waiting for its builder to push a fix.
 | `workflow_run deploy-prod` success | `promoting` | PR → `done`; issue → `done`; ratchet issue if `ratchet` is on and the issue is not itself a ratchet issue; start next ready |
 | `workflow_run deploy-prod` failure | `promoting` | → `needs-human` |
 | tick | active state older than `stale_hours`, except `building` and `changes-requested` in a repo with builders (see "Builders") | → `needs-human` |
-| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state | → `escalated_from`, launch its stage |
+| dashboard Re-queue | repo has no builders, `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state | → `escalated_from`, launch its stage |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
 | anything else | | no transition; reason on the webhook row |
@@ -479,16 +479,15 @@ who did something, by numeric GitHub id, never what a PR or comment says.
 | tick | `building` or `changes-requested` older than `stale_hours`, `nudged_at` unset | stays; mention the builder, set `nudged_at` |
 | tick | `nudged_at` older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
+| dashboard Re-queue | repo has builders, `needs-human`, no run still open, WIP room for an active state | → `escalated_from`. From `building` or `changes-requested`: `nudged_at` cleared, nothing launched. From `review`: launch review. From any other state: no launch. Never launches build or sweep |
 
 Every other row of the main table applies to a repo with builders as it
 stands, except: the build and sweep rows, which never fire there; the
-human merge approval, base change and stale rows, which the rows above
-replace for a repo with builders (each main row says so in its
-condition). So exactly one row matches any input. The new
+assignment from `ready`, review `posted`, human merge approval, base
+change, stale and Re-queue rows, which the rows above replace for a repo with builders
+(each main row says so in its condition). So exactly one row matches any input. The new
 effect is `convert_to_draft` (GraphQL `convertPullRequestToDraft`), safe to
-run twice. Dashboard Re-queue from `needs-human` returns a builder item to
-`building` or `changes-requested` with `nudged_at` cleared, and launches
-nothing.
+run twice.
 
 ## The ratchet
 
