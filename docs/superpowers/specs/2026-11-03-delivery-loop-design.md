@@ -157,6 +157,7 @@ runs         id, item_id, stage, attempt, status, reason,
              -- reason: why it ended, e.g. credits, timeout
              machine_id, machine_region, image, model,
              credential ('api_key'|'oauth'), prompt, schema_name, ref,
+             base_ref,                     -- review: the PR's base at launch (#73)
              token_hash, created_at, deadline_at, started_at, callback_at, destroyed_at, exit_code,
              cost_usd, input_tokens, output_tokens, duration_ms,
              verdict_json, log_tail
@@ -257,6 +258,7 @@ a PR whose review found something, waiting for its builder to push a fix.
 | verdict sweep `cap_reached` or `blocked` | | → `needs-human` |
 | `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge` held for risk paths (`chuck/loop` pending, a risk path changed), PR open, approval for the head sha, head = reviewed sha | stays `awaiting-merge`; `chuck/loop` success on the head. A PR held for findings is not approvable: it needs another review |
 | `pull_request.synchronize` by a human | `review`, `sweep`, `awaiting-merge` | → `review`, launch review; `chuck/loop` pending on the new head |
+| `pull_request.edited` with a base change, any sender | `review`, `sweep`, `awaiting-merge`, repo has no builders | → `review`, launch review against the new base; `chuck/loop` pending; a base that is not the default branch → `needs-human` instead |
 | `pull_request.closed` merged | `merging`, `awaiting-merge` | → `merged` |
 | `pull_request.closed` merged | any other PR state | PR and issue → `needs-human`, "merged outside the loop" |
 | `pull_request.closed` not merged | any PR state | PR → `closed`; issue → `needs-human` |
@@ -325,6 +327,11 @@ outside the prompt stop that:
   findings (`chuck/loop` failure), which needs another review instead, and a human push resets the status to pending and
   relaunches review. A push by anyone else leaves the new head with no
   `chuck/loop` status, so it cannot merge.
+- chuck sets `chuck/loop` `success`, and enables auto-merge, only when
+  the PR's base branch, read from GitHub at that moment, is the repo's
+  default branch and is the base the review saw (`runs.base_ref`,
+  recorded at launch). A PR retargeted after review gets no `success`;
+  in a builder repo it goes back to `changes-requested` (see "Builders").
 - `.claude/**` and `.github/**` are owned in `CODEOWNERS` and the ruleset
   requires code-owner review. They are risk paths that stop at
   `awaiting-merge` anyway; this makes a human review of a `loop.json`
@@ -403,7 +410,8 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   `items.builder` for the issue; the issue is in `building` (first
   handoff) or its PR is in `changes-requested` (later rounds); the PR's
   head branch is under that builder's `branch_prefix` and in the same
-  repo, not a fork; and the PR's author is that same builder. The
+  repo, not a fork; the PR's base branch is the repo's default branch;
+  and the PR's author is that same builder. The
   `Closes #n` line only says which issue the PR claims; the assignment
   check is what makes it count. A second PR for an issue that is already
   `in-pr` is ignored with a reason.
@@ -418,6 +426,15 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   set on the new head, so it cannot merge. A review verdict whose
   `reviewed_sha` is no longer the head → `changes-requested` the same way.
   A push by a human keeps today's rule (→ `review`, launch review).
+- **A retarget is not a handoff either.** A review covers the diff
+  against the base it saw, so a builder could open a PR from a branch
+  that already holds unreviewed commits against another branch of its
+  own, pass review on the small diff, then point the PR at the default
+  branch with the same head. `pull_request.edited` with a base change,
+  by any sender, in `review` or `awaiting-merge` → `changes-requested`,
+  PR to draft, "base changed; mark ready when done". The next handoff
+  must pass every check above, the base check included, and the merge
+  rule in "Who can merge" re-checks the base as well.
 - **`chuck/loop` stays chuck's alone**, and in a repo with builders it
   turns `success` only on a human approval of the reviewed head (step 7).
   There is no sweep-ready path there. A builder is a third-party App with
@@ -456,7 +473,8 @@ who did something, by numeric GitHub id, never what a PR or comment says.
 | verdict review `posted`, `findings_count` = 0 | repo has builders, `reviewed_sha` = head | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval") |
 | verdict review `posted` | repo has builders, head moved | → `changes-requested`, convert PR to draft |
 | `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge` | → `changes-requested`, convert PR to draft |
-| human merge approval (as in the main table) | repo has builders, `awaiting-merge`, approval for the head, head = reviewed sha | → `merging`; `chuck/loop` success on the head, enable auto-merge |
+| `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge` | → `changes-requested`, convert PR to draft; no `chuck/loop` status |
+| human merge approval (as in the main table) | repo has builders, `awaiting-merge`, approval for the head, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge |
 | tick | `building` or `changes-requested` older than `stale_hours`, `nudged_at` unset | stays; mention the builder, set `nudged_at` |
 | tick | `nudged_at` older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
