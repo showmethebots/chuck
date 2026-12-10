@@ -115,6 +115,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`. Build and sweep: contents, pull requests, issues write. Review: pull requests write. Validate: read only. GitHub caps the TTL at 1 h, below build's wall clock, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
 | Humans | Dashboard login, labels that start or approve stages, feedback the sweep acts on | GitHub user ids in `config/chuck.yaml`. One entry to start. |
+| Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. Their events count only as the handoff in "Builders"; they never count as a human. |
 | Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
 chuck's own comments carry a hidden marker (`<!-- loop-verdict ... -->`)
@@ -143,6 +144,7 @@ items        id, repo_id, kind ('issue'|'pr'), number, title,
              issue_number,                   -- for a PR: the issue it serves
              ratchet_of,                     -- for a ratchet issue: the issue it covers
              state, state_since, escalated_from, pending_stage,
+             builder, nudged_at,             -- builders only (#73)
              created_at, updated_at
              UNIQUE (repo_id, kind, number)
 transitions  id, item_id, from_state, to_state, input_kind, input_ref,
@@ -225,7 +227,11 @@ The Notion spec's set plus `merged` (PR merged, waiting for deploy-dev) and
 follows its PR.
 
 Active states, which count against `wip_limit`: `building`, `review`,
-`sweep`, `merging`, `merged`, `validating`, `promoting`.
+`sweep`, `changes-requested`, `merging`, `merged`, `validating`,
+`promoting`.
+
+`changes-requested` exists only in repos with builders (see "Builders"):
+a PR whose review found something, waiting for its builder to push a fix.
 
 ### Transition table
 
@@ -326,6 +332,114 @@ outside the prompt stop that:
 
 A merge that still arrives in a state other than `merging` or
 `awaiting-merge` escalates with "merged outside the loop".
+
+### Builders
+
+Clark decided on 2026-12-10 (#73): **builders build, chuck delivers.**
+A builder is a GitHub App outside chuck (Tinker first, other engineer
+minions later) that writes code and opens pull requests on its own branch
+prefix. chuck reviews, labels, comments, nudges, merges once a human
+approves, then validates and promotes. **chuck never pushes code to a
+builder's branch**: the builder is the only writer there, so the reviewer
+never grades its own fix.
+
+A repo has builders when its `loop.json` names any (`builders`, each one
+listed in `config/chuck.yaml`). Such a repo never launches build or sweep:
+the builder takes their place. A repo with no builders keeps the build and
+sweep stages above, unchanged. Builders start on a demo repo; chuck's own
+repo keeps today's flow until the handoff has run cleanly there.
+
+#### Handoff
+
+1. A human approves the issue (`loop:ready` or dashboard Approve), as
+   today. `awaiting-approval` stays a human gate.
+2. When WIP allows, chuck assigns a builder: the issue → `building` with
+   `items.builder` set, and chuck's App adds `builder:<name>`. With more
+   than one builder, chuck picks the one with the fewest active items in
+   that repo, ties going to the first in `loop.json`.
+3. The builder opens a PR from a branch under its `branch_prefix`, says
+   `Closes #<issue>` in the body, and makes it ready for review: a
+   `ready_for_review` event, or `opened` when it was never a draft. That
+   is the handoff. chuck creates the PR item in `review` and launches
+   review; the issue → `in-pr`.
+4. A review verdict with findings → `changes-requested`. The review run
+   has already posted its findings comment; chuck converts the PR to a
+   draft, so the builder's next "ready for review" is a fresh signal.
+5. The builder pushes fixes and marks the PR ready again → `review`,
+   launch review on the new head.
+6. A review with no findings → `awaiting-merge`, `chuck/loop` pending
+   ("waiting for human approval"), with or without risk paths.
+7. A human approves that exact head (review approval or
+   `loop:approve-merge` from a user in `humans`, or dashboard Approve
+   merge), under the same rules as the risk-path hold.
+8. chuck sets `chuck/loop` success on that head and merges (`merging`,
+   enable auto-merge or merge directly). Validate and promote run as
+   today, with prod approval as configured.
+
+Steps 4 and 5 repeat until `review_rounds` reviews have run; a handoff
+past that → `needs-human`. A builder that leaves `building` or
+`changes-requested` past `stale_hours` gets one nudge (a comment on the
+PR, or on the issue before there is a PR, naming its `builder:<name>`
+label) and `items.nudged_at` is set; still quiet another `stale_hours`
+later → `needs-human`. Any transition clears `nudged_at`.
+
+#### Trust, by author only
+
+A builder's text never becomes an instruction to chuck. What counts is
+who did something, by numeric GitHub id, never what a PR or comment says.
+
+- **Assignment lives in `items.builder`, not in the label.** chuck reads
+  its own record. A `builder:*` label added or removed by anyone, chuck's
+  App included, is not an input; the tick repairs label drift as it does
+  for `loop:*`.
+- **A handoff counts only when all of these hold**, checked in
+  `Transition` from the webhook and `Facts`: the sender id is the bot id
+  of a builder in `config/chuck.yaml`; that builder is the one in
+  `items.builder` for the issue; the issue is in `building` (first
+  handoff) or its PR is in `changes-requested` (later rounds); the PR's
+  head branch is under that builder's `branch_prefix` and in the same
+  repo, not a fork; and the PR's author is that same builder. The
+  `Closes #n` line only says which issue the PR claims; the assignment
+  check is what makes it count. A second PR for an issue that is already
+  `in-pr` is ignored with a reason.
+- **A builder is never a human.** Its `bot_id` may not appear in `humans`
+  (validation refuses it), so its review approvals, labels and comments
+  approve nothing and never reach a prompt. The `worker.Trusted` rule is
+  unchanged: review prompts carry feedback from `humans` and chuck's App
+  only.
+- **A push by the builder is not a handoff.** `synchronize` from the
+  builder in `review` or `awaiting-merge` → `changes-requested`, PR to
+  draft, "head moved; mark ready when done". No `chuck/loop` status is
+  set on the new head, so it cannot merge. A review verdict whose
+  `reviewed_sha` is no longer the head → `changes-requested` the same way.
+  A push by a human keeps today's rule (→ `review`, launch review).
+- **`chuck/loop` stays chuck's alone**, and in a repo with builders it
+  turns `success` only on a human approval of the reviewed head (step 7).
+  There is no sweep-ready path there.
+
+#### Builder transitions
+
+| Input | Condition | Transition |
+|---|---|---|
+| tick, or any transition that frees WIP | repo has builders, oldest `ready`, active count < `wip_limit` | → `building`, `items.builder` set, `builder:<name>` label; no launch |
+| `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check above holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
+| `pull_request.ready_for_review` | every handoff check above holds, PR `changes-requested`, review rounds < `review_rounds` | → `review`, launch review |
+| `pull_request.ready_for_review` | every handoff check above holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
+| verdict review `posted`, `findings_count` > 0 | repo has builders, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
+| verdict review `posted`, `findings_count` = 0 | repo has builders, `reviewed_sha` = head | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval") |
+| verdict review `posted` | repo has builders, head moved | → `changes-requested`, convert PR to draft |
+| `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge` | → `changes-requested`, convert PR to draft |
+| human merge approval (as in the main table) | repo has builders, `awaiting-merge`, approval for the head, head = reviewed sha | → `merging`; `chuck/loop` success on the head, enable auto-merge |
+| tick | `building` or `changes-requested` older than `stale_hours`, `nudged_at` unset | stays; mention the builder, set `nudged_at` |
+| tick | `nudged_at` older than `stale_hours` | → `needs-human` |
+| `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
+
+Every other row of the main table applies to a repo with builders as it
+stands, except the build and sweep rows, which never fire there. The new
+effect is `convert_to_draft` (GraphQL `convertPullRequestToDraft`), safe to
+run twice. Dashboard Re-queue from `needs-human` returns a builder item to
+`building` or `changes-requested` with `nudged_at` cleared, and launches
+nothing.
 
 ## The ratchet
 
@@ -647,6 +761,11 @@ spend:
     claude-sonnet-5-5: { input: 2, output: 10, cache_write: 4, cache_read: 0.10 }
 tick: 30m
 webhook_retention: 720h
+builders:                      # Apps that build where loop.json names them (#73)
+  - name: tinker               # the builder:<name> label
+    app_id: 1111111
+    bot_id: 2222222            # the <slug>[bot] user id on events
+    branch_prefix: tinker/
 ```
 
 `${VAR}` is the only substitution and resolves from the environment (Fly
@@ -663,6 +782,7 @@ secrets). Strict decoding, every error reported at once, as today.
   "auto_merge": false,
   "auto_promote": false,
   "ratchet": true,
+  "builders": [],
   "limits": {
     "build_attempts": 2, "review_rounds": 3, "stale_hours": 6,
     "wall_clock": { "default": "30m", "build": "90m", "validate": "60m" }
@@ -804,6 +924,17 @@ through `awaiting-prod-approval`.
 Add the other demos. Cross-repo WIP and cost budgets if they start to
 matter.
 
+### Builders across the phases
+
+A repo with builders (see "Builders") goes through the same phases, with
+two differences. `auto_merge` has no effect there: every merge waits for
+a human approval of the reviewed head, in every phase. And `auto_advance`
+governs only the stages chuck still launches (intake, review, validate);
+assigning a builder needs no Run button. Builders start on one demo repo
+in phase 1. chuck's own repo joins only after the handoff has run cleanly
+there, and until then keeps today's flow: Tinker plus fresh-review
+threads, merged by Clark.
+
 ### Metrics on the dashboard
 
 Escalation rate per stage with reasons, review rounds per PR, run
@@ -839,3 +970,9 @@ invariants stay. "Design decisions live in Notion" becomes "design
 decisions live in `docs/superpowers/specs/`". The project profile's
 threat model, identity model, secrets policy and trust boundary are
 rewritten to match this document in the same change.
+
+With builders (#73), the changes that make them true add: chuck never
+pushes to a builder's branch; a builder's events count only as the
+handoff, by numeric id, and a builder is never a human; and in a repo
+with builders `chuck/loop` turns `success` only on a human approval of the
+reviewed head, so the `chuck/loop` invariant is reworded to say so.
