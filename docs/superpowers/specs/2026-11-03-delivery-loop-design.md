@@ -147,6 +147,7 @@ items        id, repo_id, kind ('issue'|'pr'), number, title,
              ratchet_of,                     -- for a ratchet issue: the issue it covers
              state, state_since, escalated_from, pending_stage,
              builder, nudged_at,             -- the assigned builder and its nudge (#73)
+             criteria,                       -- the issue body as approved (#73)
              created_at, updated_at
              UNIQUE (repo_id, kind, number)
 transitions  id, item_id, from_state, to_state, input_kind, input_ref,
@@ -248,11 +249,11 @@ them. Every row below applies to every repo.
 | `issues.labeled loop:intake` by a human, dashboard Start intake, or the `OpenRatchetIssue` effect | no item yet | → `intake`, launch intake |
 | verdict intake `ready_for_approval` | issue has `AC-n` lines, or sub-issues were opened; every reported sub-issue is one GitHub lists under the issue, and every `Supersedes` target is a suite test | → `awaiting-approval`; sub-issues → `awaiting-approval` |
 | verdict intake `needs_clarification`, no criteria, an unlisted sub-issue or a missing `Supersedes` target | | → `needs-human` |
-| `issues.labeled loop:ready` by a human, or dashboard Approve | `awaiting-approval` | → `ready` |
+| `issues.labeled loop:ready` by a human, or dashboard Approve | `awaiting-approval` | → `ready`, `items.criteria` set to the issue body at approval (from the webhook payload, or read by the dashboard action) |
 | tick, or any transition into `ready` | `ready`, the repo's `loop.json` names no builder | → `unstaffed`; the dashboard names the repo as needing a builder |
 | tick | `unstaffed`, the repo's `loop.json` now names a builder | → `ready` |
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, the chosen builder's App passes the permission check in "Builders" | → `building`, `items.builder` set, `builder:<name>` label; no launch |
-| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, the chosen builder's App fails the permission check | → `needs-human` with the permissions it holds |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, the chosen builder's App fails the permission check, or chuck cannot read its permissions | → `needs-human` with the permissions it holds, or the failed read |
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
@@ -263,6 +264,7 @@ them. Every row below applies to every repo.
 | `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status on the new head |
 | `pull_request.synchronize` by a human | `review`, `changes-requested`, `awaiting-merge`, `merging`; rounds < `review_rounds` | → `review`, launch review, disable auto-merge; `chuck/loop` pending on the new head |
 | `pull_request.synchronize` by a human | same states, rounds ≥ `review_rounds` | → `needs-human`, disable auto-merge |
+| `pull_request.synchronize` by any other sender | `review`, `awaiting-merge`, `merging` | → `needs-human`, "pushed by someone other than the builder or a human", disable auto-merge; no `chuck/loop` status on the new head |
 | `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status |
 | `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge`, PR open, approval for the head sha, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
 | the same approval | `awaiting-merge`, approval for the head sha, head = reviewed sha, base is not the default branch or not `runs.base_ref` (a missed `edited` delivery) | → `changes-requested`, convert PR to draft; no `chuck/loop` status |
@@ -271,7 +273,7 @@ them. Every row below applies to every repo.
 | `pull_request.closed` not merged | any PR state | PR → `closed`; issue → `needs-human` |
 | `workflow_run deploy-dev` success for the merge sha | `merged` | → `validating`, launch validate |
 | `workflow_run deploy-dev` failure | `merged` | → `needs-human` |
-| verdict validate | every `AC-n` in the issue reported and `pass`, every regression `pass`, `tested_sha` = deployed sha, no risk paths, `auto_promote` | → `promoting`, dispatch deploy-prod |
+| verdict validate | every `AC-n` in `items.criteria` reported and `pass`, every regression `pass`, `tested_sha` = deployed sha, no risk paths, `auto_promote` | → `promoting`, dispatch deploy-prod |
 | verdict validate | criteria clear but risk path or `auto_promote` off | → `awaiting-prod-approval` |
 | verdict validate | anything else, including `undetermined` | → `needs-human` |
 | `pull_request.labeled loop:approve-prod` by a human, or dashboard Promote | `awaiting-prod-approval` | → `promoting`, dispatch deploy-prod |
@@ -442,7 +444,10 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   PR to draft, "head moved; mark ready when done". No `chuck/loop` status
   is set on the new head, so it cannot merge. A review verdict whose
   `reviewed_sha` is no longer the head → `changes-requested` the same way.
-  A push by a human → `review`, launch review.
+  A push by a human → `review`, launch review. A push by anyone else
+  (another App, or a user not in `humans`) → `needs-human`, auto-merge
+  off and no `chuck/loop` status on the new head, rather than waiting out
+  `stale_hours`.
 - **A retarget is not a handoff either.** A review covers the diff
   against the base it saw, so a builder could open a PR from a branch
   that already holds unreviewed commits against another branch of its
@@ -466,7 +471,10 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     would let it push a workflow that runs with the repo's secrets. Before
     it assigns a builder, chuck reads that App's permissions from GitHub's
     public App endpoint (by the login of its `bot_id`) and refuses one
-    that asks for any of them, escalating the issue with the reason.
+    that asks for any of them, escalating the issue with the reason. A
+    read that fails, including the 404 GitHub returns for a private App,
+    is a refusal too: chuck assigns only a builder whose permissions it
+    has seen.
 - **No App approval counts.** chuck and its workers never post an
   `APPROVE` review, and a builder's approval is not a human's (its
   `bot_id` may not be in `humans`). A ruleset cannot say whose approval
@@ -684,6 +692,14 @@ builds a prompt, and the prompt never sees the rest:
   sender is in `humans` or is the item's builder, as the table says.
 - The issue body itself is read by intake whoever wrote it; that is what
   `awaiting-approval` is for.
+- After approval, the criteria are the snapshot in `items.criteria`, not
+  the live issue. A builder holds issues write, so it could edit the
+  approved issue's `AC-n` lines, and validate's verdict decides whether a
+  change reaches prod. Review and validate prompts get the snapshot, and
+  the validate row checks every `AC-n` in it. An edit to the issue after
+  approval changes nothing in the loop; the item page flags that the
+  issue differs from what was approved. To change the criteria, Close out
+  the item and run intake again.
 - The builder reads the review's findings comment on the PR. Which
   comments a builder trusts is the builder's own rule (minions#58), not
   chuck's.
@@ -744,7 +760,7 @@ Light and dark from the same tokens.
 |---|---|---|
 | `/` | Repos: enabled or read-only, config status, active and queued counts, open escalations, month spend. Repos with `unstaffed` items, named as needing a builder. Running jobs with elapsed time. | Cancel run |
 | `/r/{owner}/{repo}` | Items by state with issue and PR links, state age, attempts and rounds. Open issues not in the loop. `loop.json` as last read, flagged when main has moved. | Start intake, Approve, Promote, Re-queue, Close out, Run next stage |
-| `/r/{owner}/{repo}/i/{n}` | State, criteria rendered from the issue with an edit link, `Supersedes` lines, linked PR with head and checks, every run with its verdict rendered, escalation reason, full transitions with actor and effects. Links to issue, PR, Machines, deploy runs. | Same per item |
+| `/r/{owner}/{repo}/i/{n}` | State, criteria rendered from `items.criteria` (from the issue before approval) with an edit link, flagged when the issue has changed since approval, `Supersedes` lines, linked PR with head and checks, every run with its verdict rendered, escalation reason, full transitions with actor and effects. Links to issue, PR, Machines, deploy runs. | Same per item |
 | `/r/{owner}/{repo}/runs/{id}` | Stage, attempt, model, credential, cost, timings, verdict JSON, log tail, evidence thumbnails. | Cancel |
 | `/webhooks` | Last 200 deliveries and how each was handled. | none |
 | `/spend` | Month to date by repo and credential, caps, the exhausted flag. | none |
@@ -1016,7 +1032,8 @@ rewritten to match this document in the same change.
 With builders (#73), the changes that make them true add: chuck never
 pushes to a builder's branch; a builder's events count only as the
 handoff, by numeric id, and a builder is never a human; no worker token
-carries `contents` write. Removing build and sweep rewords three
+carries `contents` write; after approval the criteria are
+`items.criteria`, never the live issue. Removing build and sweep rewords three
 invariants: `chuck/loop` turns `success` only on a human approval of the
 reviewed head and is withdrawn when the item leaves `merging` unmerged;
 every merge waits for that approval; and prompts carry feedback only
