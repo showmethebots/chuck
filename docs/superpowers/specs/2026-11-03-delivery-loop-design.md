@@ -111,7 +111,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 
 | Identity | Used for | Notes |
 |---|---|---|
-| chuck's GitHub App (`showmethebots`, formerly `orionsbelt-dev`) | Webhooks, labels, comments, the `chuck/loop` commit status, merge, workflow dispatch, minting worker tokens, dashboard OAuth | Permissions: contents, issues, pull requests, statuses, actions (write); checks (read). Needs a private key as a Fly secret; today's Apps have none. chuck never approves a PR: the PRs are opened by its own App, and GitHub refuses a review approval from the author. |
+| chuck's GitHub App (`showmethebots`, formerly `orionsbelt-dev`) | Webhooks, labels, comments, the `chuck/loop` commit status, merge, workflow dispatch, minting worker tokens, dashboard OAuth | Permissions: contents, issues, pull requests, statuses, actions (write); checks (read). Needs a private key as a Fly secret; today's Apps have none. chuck never approves a PR, and neither does a worker: no stage's prompt or verdict asks for one, and only an approval from a user in `humans` counts in the transition table. Where chuck's App opened the PR, GitHub also refuses its approval as the author; a builder's PR has no such backstop, so a consumer ruleset that requires approving reviews must not let an App's approval satisfy it (see "Builders"). |
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`. Build and sweep: contents, pull requests, issues write. Review: pull requests write. Validate: read only. GitHub caps the TTL at 1 h, below build's wall clock, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
 | Humans | Dashboard login, labels that start or approve stages, feedback the sweep acts on | GitHub user ids in `config/chuck.yaml`. One entry to start. |
@@ -205,7 +205,8 @@ type Input struct {
 type Result struct {
     Changes []Change // item, new state, escalated_from, pending stage, reason; ID 0 creates the item
     Effects []Effect // state_label, mention, launch, set_status, enable_auto_merge,
-                     // dispatch_workflow, destroy_machine, open_ratchet_issue
+                     // dispatch_workflow, destroy_machine, open_ratchet_issue,
+                     // convert_to_draft (builders)
     Reason  string   // why nothing changed, when nothing did
 }
 func Transition(item *Item, repo Repo, cfg *config.Loop, in Input, now time.Time) Result
@@ -267,7 +268,7 @@ a PR whose review found something, waiting for its builder to push a fix.
 | `pull_request.labeled loop:approve-prod` by a human, or dashboard Promote | `awaiting-prod-approval` | → `promoting`, dispatch deploy-prod |
 | `workflow_run deploy-prod` success | `promoting` | PR → `done`; issue → `done`; ratchet issue if `ratchet` is on and the issue is not itself a ratchet issue; start next ready |
 | `workflow_run deploy-prod` failure | `promoting` | → `needs-human` |
-| tick | active state older than `stale_hours` | → `needs-human` |
+| tick | active state older than `stale_hours`, except `building` and `changes-requested` in a repo with builders (see "Builders") | → `needs-human` |
 | dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state | → `escalated_from`, launch its stage |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
@@ -381,7 +382,11 @@ past that → `needs-human`. A builder that leaves `building` or
 `changes-requested` past `stale_hours` gets one nudge (a comment on the
 PR, or on the issue before there is a PR, naming its `builder:<name>`
 label) and `items.nudged_at` is set; still quiet another `stale_hours`
-later → `needs-human`. Any transition clears `nudged_at`.
+later → `needs-human`. These two tick rows replace the main table's
+stale row for builder items in `building` and `changes-requested`. The
+nudge changes no state: it records the mention and `nudged_at` on a
+transition row whose from and to state are the same. Any change of state
+clears `nudged_at`.
 
 #### Trust, by author only
 
@@ -415,7 +420,24 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   A push by a human keeps today's rule (→ `review`, launch review).
 - **`chuck/loop` stays chuck's alone**, and in a repo with builders it
   turns `success` only on a human approval of the reviewed head (step 7).
-  There is no sweep-ready path there.
+  There is no sweep-ready path there. A builder is a third-party App with
+  contents and pull requests write on the repo, so "worker tokens never
+  carry `statuses`" no longer covers every writer. Two controls replace
+  it, both prerequisites before a repo names a builder:
+  - The ruleset's required `chuck/loop` check is pinned to chuck's App
+    as its expected source, so a status or check run named `chuck/loop`
+    from any other App or user does not satisfy it.
+  - A builder App holds no `statuses`, no `checks` write and no
+    `administration`, and is not a bypass actor on any ruleset. Before it
+    assigns a builder, chuck reads that App's permissions from GitHub's
+    public App endpoint (by the login of its `bot_id`) and refuses one
+    that asks for any of them, escalating the issue with the reason.
+- **No App approval counts.** In a builder repo GitHub no longer refuses
+  chuck's App an approval as the PR's author. chuck and its workers never
+  post an `APPROVE` review, a builder's approval is not a human's (its
+  `bot_id` may not be in `humans`), and the consumer's ruleset either requires no
+  approving reviews or requires code-owner review, which an App cannot
+  give.
 
 #### Builder transitions
 
@@ -901,6 +923,10 @@ GitHub drives one issue from intake to done.
   `deploy-dev` and `deploy-prod` workflows; a stable dev URL and
   `LOOP_ENV_<owner>_<repo>` if it needs credentials; `loop.json`; skills
   vendored and profile current.
+- Each consumer repo that names a builder, in addition: the ruleset's
+  `chuck/loop` check pinned to chuck's App as its expected source, and
+  the builder App installed with no `statuses`, `checks` write or
+  `administration` and as no bypass actor (see "Builders").
 - Manual steps in `docs/phase-0-human-steps.md` (replacing the Phase 1
   document) in the order they become possible.
 
