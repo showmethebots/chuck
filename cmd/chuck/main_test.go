@@ -336,3 +336,48 @@ func TestDashboardComesOnWithTheLoop(t *testing.T) {
 		}
 	}
 }
+
+// Issue #73: validate checks the builders a loop.json names against
+// chuck.yaml's, so a consumer's CI catches a typo before chuck turns the
+// repo off for it.
+func TestValidateChecksLoopBuildersAgainstChuckYAML(t *testing.T) {
+	dir := copyShippedConfig(t)
+	cy := filepath.Join(dir, "chuck.yaml")
+	shipped, err := os.ReadFile(cy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withTinker := strings.Replace(string(shipped), "\nbuilders: []\n",
+		"\nbuilders:\n  - {name: tinker, app_id: 11, bot_id: 22, branch_prefix: tinker/}\n", 1)
+	if withTinker == string(shipped) {
+		t.Fatal("the shipped chuck.yaml has no \"builders: []\" line to replace")
+	}
+	if err := os.WriteFile(cy, []byte(withTinker), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	base, err := os.ReadFile("../../internal/config/testdata/loop/valid/minimal.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, builders string) string {
+		p := filepath.Join(t.TempDir(), name)
+		b := strings.Replace(string(base), `"default_branch"`, `"builders": `+builders+`, "default_branch"`, 1)
+		if err := os.WriteFile(p, []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	good, bad := write("good.json", `["tinker"]`), write("bad.json", `["ghost"]`)
+	var out, errOut bytes.Buffer
+	code := run(context.Background(), []string{"validate", good, bad},
+		env(map[string]string{"CHUCK_CONFIG_DIR": dir}), &out, &errOut)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1; stderr: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), good+" is valid") {
+		t.Errorf("stdout: %s", out.String())
+	}
+	if !strings.Contains(errOut.String(), `"ghost" is not a builder in config/chuck.yaml`) {
+		t.Errorf("stderr: %s", errOut.String())
+	}
+}

@@ -25,12 +25,13 @@ const ChuckFile = "chuck.yaml"
 // which stay unresolved until Resolve: `chuck validate` checks the file in
 // CI, where none of the secrets exist.
 type Chuck struct {
-	Humans           []Human  `yaml:"humans"`
-	Apps             []App    `yaml:"apps"`
-	Workers          Workers  `yaml:"workers"`
-	Spend            Spend    `yaml:"spend"`
-	Tick             Duration `yaml:"tick"`
-	WebhookRetention Duration `yaml:"webhook_retention"`
+	Humans           []Human   `yaml:"humans"`
+	Apps             []App     `yaml:"apps"`
+	Builders         []Builder `yaml:"builders"`
+	Workers          Workers   `yaml:"workers"`
+	Spend            Spend     `yaml:"spend"`
+	Tick             Duration  `yaml:"tick"`
+	WebhookRetention Duration  `yaml:"webhook_retention"`
 }
 
 // Human is a GitHub user chuck trusts: dashboard login, labels that start
@@ -48,6 +49,22 @@ type App struct {
 	PrivateKey        string `yaml:"private_key"`
 	OAuthClientID     string `yaml:"oauth_client_id"`
 	OAuthClientSecret string `yaml:"oauth_client_secret"`
+}
+
+// Builder is a builder App: one that writes code and opens pull requests
+// on its own branches, which chuck then reviews and delivers (#73). chuck
+// never pushes to a builder's branch.
+type Builder struct {
+	// Name is how loop.json and the builder:<name> label refer to it.
+	Name string `yaml:"name"`
+	// AppID is the builder's GitHub App id.
+	AppID int64 `yaml:"app_id"`
+	// BotID is the numeric id of the App's bot user ("<slug>[bot]"): the
+	// author GitHub puts on the builder's pull requests and events, so it
+	// is what a ready-for-review is trusted by.
+	BotID int64 `yaml:"bot_id"`
+	// BranchPrefix is where the builder's branches live, ending in "/".
+	BranchPrefix string `yaml:"branch_prefix"`
 }
 
 // Workers says where stage workers run.
@@ -182,6 +199,8 @@ func (c *Chuck) validate() error {
 		checkValue(&p, at+".oauth_client_secret", a.OAuthClientSecret, true)
 	}
 
+	c.validateBuilders(&p, seenHuman)
+
 	checkValue(&p, "workers.fly_app", c.Workers.FlyApp, false)
 	checkValue(&p, "workers.image", c.Workers.Image, false)
 	if c.Workers.WallClockCeiling <= 0 {
@@ -219,6 +238,108 @@ func (c *Chuck) validate() error {
 	}
 	if c.WebhookRetention < Duration(24*time.Hour) {
 		p.add("webhook_retention: required, at least 24h")
+	}
+	return p.err()
+}
+
+// BuildBranchPrefix is where chuck's own build stage names its branches
+// (loop.BuildBranch). No builder's branch_prefix may overlap it.
+const BuildBranchPrefix = "loop/"
+
+// MaxBuilders caps builders in chuck.yaml and in a loop.json; the
+// schema's maxItems agrees.
+const MaxBuilders = 20
+
+// builderNameRe is a builder's name. It is the tail of the builder:<name>
+// label, and GitHub caps a label at 50 characters. The schema's pattern
+// matches it.
+var builderNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+
+// validateBuilders checks builders: every id is a positive number listed
+// once and no bot is also a human (a builder's comment must never count
+// as a person's), and every branch prefix is a branch path ending in "/"
+// that overlaps neither another builder's nor chuck's own, so a branch
+// names at most one writer.
+func (c *Chuck) validateBuilders(p *problems, humans map[int64]bool) {
+	if len(c.Builders) > MaxBuilders {
+		p.add("builders: at most %d, got %d", MaxBuilders, len(c.Builders))
+	}
+	names, apps, bots := map[string]bool{}, map[int64]bool{}, map[int64]bool{}
+	for i, b := range c.Builders {
+		at := fmt.Sprintf("builders[%d]", i)
+		if !builderNameRe.MatchString(b.Name) {
+			p.add("%s.name: want lowercase letters, digits and \"-\", starting with a letter, at most 40, got %q", at, b.Name)
+		} else if names[b.Name] {
+			p.add("%s.name: %q is listed twice", at, b.Name)
+		}
+		names[b.Name] = true
+		if b.AppID <= 0 {
+			p.add("%s.app_id: want a GitHub App id, got %d", at, b.AppID)
+		} else if apps[b.AppID] {
+			p.add("%s.app_id: %d is listed twice", at, b.AppID)
+		}
+		apps[b.AppID] = true
+		switch {
+		case b.BotID <= 0:
+			p.add("%s.bot_id: want the numeric id of the App's bot user, got %d", at, b.BotID)
+		case bots[b.BotID]:
+			p.add("%s.bot_id: %d is listed twice", at, b.BotID)
+		case humans[b.BotID]:
+			p.add("%s.bot_id: %d is also in humans; a builder is never a person", at, b.BotID)
+		}
+		bots[b.BotID] = true
+		if !validBranchPrefix(b.BranchPrefix) {
+			p.add("%s.branch_prefix: want a branch path ending in \"/\", like \"tinker/\", got %q", at, b.BranchPrefix)
+			continue
+		}
+		if overlaps(b.BranchPrefix, BuildBranchPrefix) {
+			p.add("%s.branch_prefix: %q overlaps chuck's own build branches (%s)", at, b.BranchPrefix, BuildBranchPrefix)
+		}
+		for j, o := range c.Builders[:i] {
+			if validBranchPrefix(o.BranchPrefix) && overlaps(b.BranchPrefix, o.BranchPrefix) {
+				p.add("%s.branch_prefix: %q overlaps builders[%d]'s %q", at, b.BranchPrefix, j, o.BranchPrefix)
+			}
+		}
+	}
+}
+
+func validBranchPrefix(s string) bool {
+	if !strings.HasSuffix(s, "/") || len(s) < 2 || !branchRe.MatchString(s) {
+		return false
+	}
+	for _, part := range strings.Split(strings.TrimSuffix(s, "/"), "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return !strings.Contains(s, "..")
+}
+
+// overlaps reports whether either prefix is a prefix of the other, so some
+// branch would sit under both.
+func overlaps(a, b string) bool {
+	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
+}
+
+// Builder returns the builder named name.
+func (c *Chuck) Builder(name string) (Builder, bool) {
+	for _, b := range c.Builders {
+		if b.Name == name {
+			return b, true
+		}
+	}
+	return Builder{}, false
+}
+
+// CheckLoop checks what a repo's loop.json says against chuck.yaml: every
+// builder it names must be one listed here. A repo that fails is invalid
+// and launches nothing, like one whose loop.json does not parse.
+func (c *Chuck) CheckLoop(l *Loop) error {
+	var p problems
+	for i, name := range l.Builders {
+		if _, ok := c.Builder(name); !ok {
+			p.add("builders[%d]: %q is not a builder in config/chuck.yaml", i, name)
+		}
 	}
 	return p.err()
 }
@@ -288,6 +409,7 @@ func (c *Chuck) Resolve(getenv func(string) string) (*Chuck, error) {
 		}
 	}
 	r.Humans = append([]Human(nil), c.Humans...)
+	r.Builders = append([]Builder(nil), c.Builders...)
 	r.Workers.FlyApp = sub("workers.fly_app", c.Workers.FlyApp)
 	r.Workers.Image = sub("workers.image", c.Workers.Image)
 	if err := p.err(); err != nil {

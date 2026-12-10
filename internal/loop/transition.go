@@ -829,7 +829,9 @@ func Escalate(item Item, cfg *config.Loop, reason string) Result {
 
 // BuildBranch is the branch chuck names for an issue's build: the PR the
 // build reports must be on it.
-func BuildBranch(issue int) string { return fmt.Sprintf("loop/issue-%d", issue) }
+func BuildBranch(issue int) string {
+	return fmt.Sprintf("%sissue-%d", config.BuildBranchPrefix, issue)
+}
 
 // StateLabel is the loop:* label that mirrors a state on GitHub.
 func StateLabel(s State) string { return "loop:" + string(s) }
