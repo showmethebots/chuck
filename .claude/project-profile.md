@@ -166,6 +166,21 @@ branch, it doesn't keep checkout credentials, and it can't open or approve PRs: 
 create and approve pull requests" stays off, so no workflow can satisfy the
 human merge approval.
 
+Once the loop is on, the dashboard (`internal/web`) is a third inbound
+surface. `/login` starts GitHub's web flow with no scopes, a random state
+and a PKCE S256 challenge, keeping the state and the PKCE verifier in the
+`__Host-chuck_oauth` cookie;
+`/oauth/callback` is rate limited per client and overall, checks the
+state, exchanges the code with the PKCE verifier, and admits only a user
+whose numeric id is in `humans` (anyone else gets 403 and nothing is
+stored; every failed login is logged). The session is the
+`__Host-chuck_session` cookie (`Secure`, `HttpOnly`, `SameSite=Lax`,
+7 days sliding), stored only as its hash, and `/logout` revokes it. Every
+page sits behind that session, and every action is a POST that also
+checks the session's CSRF token and goes through `engine.Engine` as that
+user. `cmd/chuck` mounts none of it unless the engine was built, so
+every `${VAR}`, the OAuth client pair included, resolved.
+
 The repo is public, so its contents, issues, PRs and Actions logs are
 readable by anyone, and anyone can open an issue, comment or fork PR.
 Nothing committed may be a secret or a deployment detail that only matters
@@ -261,11 +276,15 @@ ci-workflows
 
 ## Identity model
 
-There are no end users. The HTTP server has no authentication layer of its
-own: `GET /healthz` is public through Fly's proxy (`deploy/fly.toml`
+The only end users are the dashboard's `humans` from `chuck.yaml`,
+matched by numeric GitHub id on every request and signed in through the
+OAuth side of the first App (see `## Threat model`). Outside the
+dashboard the HTTP server has no authentication layer of its own:
+`GET /healthz` is public through Fly's proxy (`deploy/fly.toml`
 `[http_service]`, `force_https`), and any new route is public unless it
 checks something itself, as `POST /webhooks/github` does with its
-HMAC-SHA256 signature check (see `## Threat model`). GitHub identity is
+HMAC-SHA256 signature check and the dashboard does with its session.
+GitHub identity is
 two private GitHub Apps in production — `chuck-showme-bot`, owned by
 `showmethebots` (formerly `orionsbelt-dev`), and `chuck-winters`, owned by
 `cwinters8`, sharing one webhook secret — plus a dev App for local
