@@ -791,3 +791,18 @@ func TestBuilderAssignment(t *testing.T) {
 		}
 	}
 }
+
+// An escalation at assignment keeps the approval: re-queue goes to ready,
+// not back to awaiting-approval.
+func TestRefusedAssignmentKeepsTheApproval(t *testing.T) {
+	res := row{name: "approve with an unchecked builder", item: issue(12, StateAwaitingApproval),
+		in:    withFacts(dash(ActionApprove, nil), Facts{BuilderPermissions: map[string]string{}}),
+		moves: []string{"issue#12:needs-human"}}.run(t)
+	if got := res.Changes[0].EscalatedFrom; got != StateReady {
+		t.Fatalf("escalated_from %q; want ready", got)
+	}
+	i := issue(12, StateNeedsHuman)
+	i.EscalatedFrom = res.Changes[0].EscalatedFrom
+	row{name: "re-queue after the refusal", item: i, in: withFacts(dash(ActionRequeue, nil), Facts{BuilderPermissions: map[string]string{}}),
+		moves: []string{"issue#12:needs-human"}, reason: "has not read"}.run(t)
+}

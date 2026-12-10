@@ -76,5 +76,6 @@ chuck's own build branches (`loop/`), so every branch has at most one
 writer; a bot is never also in `humans`. At most 20. `builders` in a
 repo's `loop.json` names which of them build there; a name chuck.yaml does
 not list makes the repo's config invalid (`chuck validate` reports it too).
-A repo with no builders keeps chuck's own build stage. This change only
-adds the config: no transition reads it yet.
+In a repo with no builders, approved issues wait in `unstaffed` until one
+is named. Otherwise chuck assigns each ready issue the builder with the
+fewest active items, once it has checked that builder App's permissions.

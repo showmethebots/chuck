@@ -186,9 +186,11 @@ func (t *txn) assign(r Item) {
 	switch {
 	case !checked:
 		t.move(r, StateNeedsHuman, fmt.Sprintf("builder %s not assigned: chuck has not read its App's permissions", name), false)
+		t.escalatedFromReady()
 		return
 	case refusal != "":
 		t.move(r, StateNeedsHuman, fmt.Sprintf("builder %s not assigned: %s", name, refusal), false)
+		t.escalatedFromReady()
 		return
 	}
 	t.move(r, StateBuilding, "assigned builder "+name, false)
@@ -927,4 +929,11 @@ func dedupe(xs []string) []string {
 		}
 	}
 	return out
+}
+
+// escalatedFromReady fixes the last change's escalated_from to ready. An
+// item approved in this result is still awaiting-approval in the store,
+// and a re-queue must not take back the approval it already has.
+func (t *txn) escalatedFromReady() {
+	t.res.Changes[len(t.res.Changes)-1].EscalatedFrom = StateReady
 }
