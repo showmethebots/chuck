@@ -177,3 +177,25 @@ func TestPRFilesTooMany(t *testing.T) {
 		t.Errorf("err = %v; want ErrTooManyFiles", err)
 	}
 }
+
+func TestOpenIssuesLeavesOutPRs(t *testing.T) {
+	ctx := context.Background()
+	const path = "GET /repos/showmethebots/demos/issues?state=open&sort=created&direction=desc&per_page=100&page=1"
+	f, c := newClient(t)
+	f.ok(path, `[{"number":12,"title":"An issue"},{"number":13,"title":"A PR","pull_request":{}}]`)
+	is, more, err := c.OpenIssues(ctx)
+	if err != nil || more || len(is) != 1 || is[0].Number != 12 || is[0].Title != "An issue" {
+		t.Fatalf("OpenIssues = %+v, %v, %v", is, more, err)
+	}
+
+	f, c = newClient(t)
+	var rs []string
+	for i := 0; i < OpenIssuesPage; i++ {
+		rs = append(rs, fmt.Sprintf(`{"number":%d}`, i+1))
+	}
+	f.ok(path, "["+strings.Join(rs, ",")+"]")
+	is, more, err = c.OpenIssues(ctx)
+	if err != nil || !more || len(is) != OpenIssuesPage {
+		t.Fatalf("full page: %d issues, more=%v, %v", len(is), more, err)
+	}
+}

@@ -51,7 +51,7 @@ func newActionsFixture(t *testing.T) (*pagesFixture, *fakeActor) {
 	act := &fakeActor{}
 	p := &Pages{Store: f.store, Log: f.auth.Log, Actions: act, Now: f.clock}
 	f.h = (&Server{Log: f.auth.Log, Auth: f.auth, Pages: p}).Handler()
-	return &pagesFixture{authFixture: f, cookie: f.login("code-1")}, act
+	return &pagesFixture{authFixture: f, cookie: f.login("code-1"), pages: p}, act
 }
 
 func (f *pagesFixture) postForm(path string, form url.Values) *httptest.ResponseRecorder {

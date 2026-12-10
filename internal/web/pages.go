@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
 )
@@ -25,6 +26,16 @@ var templateFS embed.FS
 
 //go:embed static
 var staticFS embed.FS
+
+// IssueLister reads a repo's newest open issues, PRs left out. more
+// reports that there were more than it read.
+type IssueLister interface {
+	OpenIssues(ctx context.Context, repo memory.Repo) (issues []github.Issue, more bool, err error)
+}
+
+// issuesTimeout bounds the repo page's GitHub read, so a slow GitHub
+// slows the page by at most this much.
+const issuesTimeout = 5 * time.Second
 
 // webhookPageSize is how many deliveries /webhooks shows.
 const webhookPageSize = 200
@@ -56,7 +67,10 @@ type Pages struct {
 	// Actions applies button presses. Nil mounts no action routes and
 	// draws no buttons: the pages are read-only.
 	Actions Actor
-	Log     *slog.Logger
+	// Issues reads a repo's open issues from GitHub for the repo page's
+	// "open issues not in the loop". Nil leaves that section out.
+	Issues IssueLister
+	Log    *slog.Logger
 	// MonthlyCapUSD and PerRepoCapUSD are spend.monthly_usd and
 	// spend.per_repo_monthly_usd, shown on /spend.
 	MonthlyCapUSD float64
@@ -295,9 +309,48 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 		}
 		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, row)
 	}
+	outside := p.openIssues(r, rp, items)
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
 		"Repo": rp, "Groups": groups, "Config": prettyJSON(rp.ConfigJSON),
-		"CanAct": canAct, "Refused": r.URL.Query().Has("refused")})
+		"CanAct": canAct, "Refused": r.URL.Query().Has("refused"), "Outside": outside})
+}
+
+// outsideIssues is the repo page's "open issues not in the loop".
+// Failed means GitHub could not be read; the rest of the page still
+// renders, and the error is logged, never shown.
+type outsideIssues struct {
+	Shown        bool
+	Failed, More bool
+	Issues       []github.Issue
+	Limit        int
+}
+
+// openIssues reads the repo's open issues and leaves out every number the
+// loop already holds, as an issue or as a PR (they share the numbering).
+func (p *Pages) openIssues(r *http.Request, rp memory.Repo, items []memory.Item) outsideIssues {
+	if p.Issues == nil {
+		return outsideIssues{}
+	}
+	out := outsideIssues{Shown: true, Limit: github.OpenIssuesPage}
+	ctx, cancel := context.WithTimeout(r.Context(), issuesTimeout)
+	defer cancel()
+	issues, more, err := p.Issues.OpenIssues(ctx, rp)
+	if err != nil {
+		p.Log.Error("dashboard could not read open issues", "repo", rp.Owner+"/"+rp.Name, "err", err)
+		out.Failed = true
+		return out
+	}
+	inLoop := map[int]bool{}
+	for _, it := range items {
+		inLoop[it.Number] = true
+	}
+	for _, is := range issues {
+		if is.PullRequest == nil && is.Number > 0 && !inLoop[is.Number] {
+			out.Issues = append(out.Issues, is)
+		}
+	}
+	out.More = more
+	return out
 }
 
 func (p *Pages) item(w http.ResponseWriter, r *http.Request) {

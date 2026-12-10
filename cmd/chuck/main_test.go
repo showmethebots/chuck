@@ -299,6 +299,9 @@ func TestDashboardComesOnWithTheLoop(t *testing.T) {
 	if srv.Pages.Actions != eng {
 		t.Error("presses do not go to the engine")
 	}
+	if srv.Pages.Issues != eng {
+		t.Error("the repo page does not read open issues through the engine")
+	}
 	if srv.Pages.MonthlyCapUSD != 100 || srv.Pages.PerRepoCapUSD != 60 {
 		t.Errorf("caps %v, %v", srv.Pages.MonthlyCapUSD, srv.Pages.PerRepoCapUSD)
 	}

@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
@@ -17,6 +20,7 @@ const hostile = `<script>alert(1)</script>`
 type pagesFixture struct {
 	*authFixture
 	cookie *http.Cookie
+	pages  *Pages
 }
 
 func newPagesFixture(t *testing.T) *pagesFixture {
@@ -25,7 +29,7 @@ func newPagesFixture(t *testing.T) *pagesFixture {
 	p := &Pages{Store: f.store, Log: f.auth.Log, MonthlyCapUSD: 100, PerRepoCapUSD: 40, Now: f.clock}
 	srv := &Server{Log: f.auth.Log, Auth: f.auth, Pages: p}
 	f.h = srv.Handler()
-	return &pagesFixture{authFixture: f, cookie: f.login("code-1")}
+	return &pagesFixture{authFixture: f, cookie: f.login("code-1"), pages: p}
 }
 
 func (f *pagesFixture) get(path string) *httptest.ResponseRecorder {
@@ -267,3 +271,126 @@ func TestLayoutLinksTheScriptAndLogout(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// fakeIssues answers OpenIssues from a fixed list, or with err.
+type fakeIssues struct {
+	issues []github.Issue
+	more   bool
+	err    error
+	repos  []string
+}
+
+func (f *fakeIssues) OpenIssues(_ context.Context, r memory.Repo) ([]github.Issue, bool, error) {
+	f.repos = append(f.repos, r.Owner+"/"+r.Name)
+	return f.issues, f.more, f.err
+}
+
+func TestRepoPageListsOpenIssuesNotInTheLoop(t *testing.T) {
+	f, _ := newActionsFixture(t)
+	f.seed()
+	lister := &fakeIssues{issues: []github.Issue{
+		{Number: 12, Title: "New idea " + hostile},
+		{Number: 5, Title: "Add a thing (in the loop as an issue)"},
+		{Number: 6, Title: "PR number in the loop"},
+		{Number: 11, Title: "Another"},
+	}}
+	f.pages.Issues = lister
+	rec := f.get("/r/showmethebots/demos")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	checkPageHeaders(t, "/r/showmethebots/demos", rec)
+	body := rec.Body.String()
+	if fmt.Sprint(lister.repos) != "[showmethebots/demos]" {
+		t.Errorf("lister asked for %v", lister.repos)
+	}
+	_, outside, ok := strings.Cut(body, "Open issues not in the loop")
+	if !ok {
+		t.Fatal("no open-issues section")
+	}
+	outside, _, _ = strings.Cut(outside, "<h2>")
+	for _, want := range []string{"https://github.com/showmethebots/demos/issues/12", "#11", "New idea &lt;script&gt;",
+		`<input type="hidden" name="number" value="12">`, `<input type="hidden" name="number" value="11">`} {
+		if !strings.Contains(outside, want) {
+			t.Errorf("section lacks %s", want)
+		}
+	}
+	for _, gone := range []string{"/issues/5\"", "/issues/6\"", "in the loop as an issue", "PR number in the loop"} {
+		if strings.Contains(outside, gone) {
+			t.Errorf("section lists an item already in the loop: %s", gone)
+		}
+	}
+	if strings.Contains(outside, "Older ones") {
+		t.Error("more-issues note without a full page")
+	}
+	if strings.Count(outside, `name="csrf" value="`+f.csrf(f.cookie)+`"`) != 2 {
+		t.Error("intake buttons do not carry the session's CSRF token")
+	}
+
+	lister.more = true
+	if b := f.get("/r/showmethebots/demos").Body.String(); !strings.Contains(b, "Older ones may also be outside the loop") {
+		t.Error("no note when GitHub had more than one page")
+	}
+
+	// A read-only repo lists them but draws no button.
+	b := f.get("/r/showmethebots/other").Body.String()
+	if !strings.Contains(b, "/issues/12") || strings.Contains(b, `class="act"`) {
+		t.Error("read-only repo: want the list without buttons")
+	}
+
+	// Everything open already in the loop.
+	lister.issues, lister.more = []github.Issue{{Number: 5}}, false
+	if b := f.get("/r/showmethebots/demos").Body.String(); !strings.Contains(b, "Every open issue is in the loop.") {
+		t.Error("no empty text when every open issue is in the loop")
+	}
+}
+
+func TestRepoPageSurvivesGitHubFailing(t *testing.T) {
+	f := newPagesFixture(t)
+	f.seed()
+	f.pages.Issues = &fakeIssues{err: errors.New("secret-ish upstream detail")}
+	rec := f.get("/r/showmethebots/demos")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Could not read the open issues from GitHub") || !strings.Contains(body, "#5") {
+		t.Error("want the failure text and the rest of the page")
+	}
+	if strings.Contains(body, "secret-ish") {
+		t.Error("the error's text reached the page")
+	}
+}
+
+func TestRepoPageWithoutAListerHasNoSection(t *testing.T) {
+	f := newPagesFixture(t)
+	f.seed()
+	if strings.Contains(f.get("/r/showmethebots/demos").Body.String(), "Open issues not in the loop") {
+		t.Error("section drawn with no lister")
+	}
+}
+
+// deadlineIssues records the deadline its context carries.
+type deadlineIssues struct {
+	deadline time.Time
+	ok       bool
+}
+
+func (d *deadlineIssues) OpenIssues(ctx context.Context, _ memory.Repo) ([]github.Issue, bool, error) {
+	d.deadline, d.ok = ctx.Deadline()
+	return nil, false, nil
+}
+
+func TestRepoPageBoundsTheGitHubRead(t *testing.T) {
+	f := newPagesFixture(t)
+	f.seed()
+	d := &deadlineIssues{}
+	f.pages.Issues = d
+	start := time.Now()
+	if rec := f.get("/r/showmethebots/demos"); rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if !d.ok || d.deadline.Before(start.Add(issuesTimeout)) || d.deadline.After(time.Now().Add(issuesTimeout)) {
+		t.Fatalf("GitHub read deadline %v (set %v), want within %v", d.deadline.Sub(start), d.ok, issuesTimeout)
+	}
+}
