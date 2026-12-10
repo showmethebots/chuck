@@ -256,10 +256,10 @@ them. Every row below applies to every repo.
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
-| verdict review `posted`, `findings_count` > 0 | `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
-| verdict review `posted`, `findings_count` = 0 | `reviewed_sha` = head | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval", naming any risk paths changed) |
-| verdict review `posted` | head moved since launch | → `changes-requested`, convert PR to draft |
-| verdict review `failed` | | → `needs-human` |
+| verdict review `posted`, `findings_count` > 0 | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
+| verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval", naming any risk paths changed) |
+| verdict review `posted` | `review`, head moved since launch | → `changes-requested`, convert PR to draft |
+| verdict review `failed` | `review` | → `needs-human` |
 | `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status on the new head |
 | `pull_request.synchronize` by a human | `review`, `changes-requested`, `awaiting-merge`, `merging`; rounds < `review_rounds` | → `review`, launch review, disable auto-merge; `chuck/loop` pending on the new head |
 | `pull_request.synchronize` by a human | same states, rounds ≥ `review_rounds` | → `needs-human`, disable auto-merge |
@@ -281,9 +281,14 @@ them. Every row below applies to every repo.
 | tick | `building` or `changes-requested`, `nudged_at` older than `stale_hours` | → `needs-human` |
 | tick | any other active state older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
-| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From any other state: nothing launched |
+| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
+
+Any row that moves an item out of `review` without a review verdict (a
+push, a retarget, a close) also ends its open review run in the same
+commit and destroys its Machine, so a late verdict finds no open run and
+does nothing, and the next handoff starts the only review.
 | anything else | | no transition; reason on the webhook row |
 
 `awaiting-approval` stays a human gate in every phase. It is where you
@@ -841,7 +846,7 @@ the transition row, idempotent effects are retried on the tick, and
 | GitHub | Bad or missing signature | 401 after the read; logged with IP |
 | GitHub | Duplicate delivery | No-op on the unique delivery id |
 | GitHub | Unexpected event (non-human label, wrong state, fork PR) | No transition; reason on the webhook row |
-| GitHub | PR merged from a state other than `merging` or `awaiting-merge` | `needs-human`, "merged outside the loop" |
+| GitHub | PR merged from a state other than `merging` | `needs-human`, "merged outside the loop" |
 | GitHub | API error during an effect | Retried on the tick; escalates after three ticks |
 | GitHub | `loop.json` missing or invalid | Repo shown as config invalid; nothing launches |
 | Worker | Machine never starts | Run failed; relaunched on the tick as the same attempt |
@@ -994,7 +999,7 @@ rules go. New invariants: state is committed before effects; workers
 never hold chuck's App token or a Claude credential; no worker token
 carries `statuses`; the `chuck/loop` status is set `success` only on a
 human merge approval; the validator token is read-only; prompts carry
-feedback only from `humans` and chuck's App; `awaiting-approval` is
+feedback only from `humans`; `awaiting-approval` is
 always a human gate; `loop.json` is a risk path; evidence is never served
 inline except as sniffed image or plain-text types; additive migrations
 only for tables a worker callback touches. The
