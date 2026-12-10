@@ -71,6 +71,7 @@ type txn struct {
 	now    time.Time
 	active int
 	res    Result
+	load   map[string]int // active items per builder, counting this result's assignments
 }
 
 func (t *txn) skip(format string, a ...any) {
@@ -148,13 +149,52 @@ func (t *txn) startNext() {
 		}
 	}
 	for _, r := range queue {
+		if len(t.cfg.Builders) == 0 {
+			// unstaffed is not active, so it needs no WIP slot.
+			t.dropChange(r.Key())
+			t.move(r, StateUnstaffed, "the repo's loop.json names no builder", false)
+			continue
+		}
 		if t.active >= t.cfg.WIPLimit {
 			return
 		}
 		// An item already moved this round moves once; replace its change.
 		t.dropChange(r.Key())
-		t.move(r, StateBuilding, "WIP slot free", true)
+		t.assign(r)
 	}
+}
+
+// assign gives a ready item a builder: the one with the fewest active
+// items in the repo, ties going to the first in loop.json. chuck launches
+// nothing; the builder's handoff is the next input. A builder whose
+// permissions chuck has not seen, or that holds one it may not, is never
+// assigned: the item escalates with the reason.
+func (t *txn) assign(r Item) {
+	if t.load == nil {
+		t.load = map[string]int{}
+		for k, v := range t.f.BuilderActive {
+			t.load[k] = v
+		}
+	}
+	name := t.cfg.Builders[0]
+	for _, b := range t.cfg.Builders[1:] {
+		if t.load[b] < t.load[name] {
+			name = b
+		}
+	}
+	refusal, checked := t.f.BuilderPermissions[name]
+	switch {
+	case !checked:
+		t.move(r, StateNeedsHuman, fmt.Sprintf("builder %s not assigned: chuck has not read its App's permissions", name), false)
+		return
+	case refusal != "":
+		t.move(r, StateNeedsHuman, fmt.Sprintf("builder %s not assigned: %s", name, refusal), false)
+		return
+	}
+	t.move(r, StateBuilding, "assigned builder "+name, false)
+	t.res.Changes[len(t.res.Changes)-1].Builder = name
+	t.effect(Effect{Kind: EffectBuilderLabel, Item: r.Key(), Text: name})
+	t.load[name]++
 }
 
 func (t *txn) dropChange(k Key) {
@@ -797,13 +837,22 @@ func (t *txn) requeue(item *Item) {
 		t.skip("WIP limit %d reached", t.cfg.WIPLimit)
 		return
 	}
-	t.move(*item, to, "re-queued", true)
+	// building waits for the builder's handoff: nothing to launch.
+	t.move(*item, to, "re-queued", to != StateBuilding)
 }
 
 // --- tick ---
 
 func (t *txn) tick() {
 	it := t.item
+	if it.State == StateUnstaffed {
+		if len(t.cfg.Builders) > 0 {
+			t.move(it, StateReady, "the repo's loop.json now names a builder", false)
+			return
+		}
+		t.skip("waiting for a builder: the repo's loop.json names none")
+		return
+	}
 	if it.State.Active() && t.cfg.Limits.StaleHours > 0 &&
 		t.now.Sub(it.StateSince) > time.Duration(t.cfg.Limits.StaleHours)*time.Hour {
 		t.move(it, StateNeedsHuman, fmt.Sprintf("stale: %s for more than %dh", it.State, t.cfg.Limits.StaleHours), false)

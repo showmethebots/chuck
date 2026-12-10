@@ -84,6 +84,7 @@ type Item struct {
 	StateSince    time.Time
 	EscalatedFrom State
 	PendingStage  config.Stage
+	Builder       string // the builder chuck assigned; "" if none
 }
 
 // Key names an item whether or not it has been stored yet.
@@ -213,6 +214,14 @@ type Facts struct {
 	Ready       []Item
 	// Attempts used per stage for this item, counting DISTINCT attempt.
 	Attempts map[config.Stage]int
+	// Builders. BuilderActive counts the repo's active items per assigned
+	// builder. BuilderPermissions holds the permission check from the
+	// spec's "Builders" for each builder chuck checked: "" passed, anything
+	// else is why it was refused (a held permission, or a failed read). A
+	// builder with no entry has not been checked, and chuck assigns only a
+	// builder whose permissions it has seen.
+	BuilderActive      map[string]int
+	BuilderPermissions map[string]string
 	// The linked item: the issue a PR serves, or the PR an in-pr issue
 	// follows.
 	Linked *Item
@@ -272,6 +281,9 @@ type Change struct {
 	EscalatedFrom State
 	PendingStage  config.Stage
 	Reason        string
+	// Builder is set when the change assigns a builder; "" leaves
+	// items.builder as it is.
+	Builder string
 }
 
 // EffectKind is what the executor does.
@@ -286,6 +298,7 @@ const (
 	EffectDispatchWorkflow EffectKind = "dispatch_workflow"
 	EffectDestroyMachine   EffectKind = "destroy_machine"
 	EffectOpenRatchetIssue EffectKind = "open_ratchet_issue"
+	EffectBuilderLabel     EffectKind = "builder_label" // add builder:<Text> to the issue
 )
 
 // Status values for chuck/loop.

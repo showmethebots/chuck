@@ -358,7 +358,7 @@ func TestTickReplaysMissedLabels(t *testing.T) {
 	fx.now = fx.now.Add(time.Minute)
 	fx.gh.labelBy(20, loop.LabelReady, human)
 	fx.tick()
-	if got := fx.state("issue", 20); got != "ready" && got != "building" {
+	if got := fx.state("issue", 20); got != "unstaffed" {
 		trs, _ := fx.store.Transitions(fx.ctx, fx.item("issue", 20).ID)
 		t.Errorf("#20 %q; want it approved: %+v", got, trs)
 	}
@@ -525,10 +525,34 @@ func TestTickStartsReadyIntoFreeSlot(t *testing.T) {
 	fx.discover()
 	fx.seed("issue", 12, 0, "ready")
 	fx.tick()
-	if got := fx.state("issue", 12); got != "building" {
-		t.Fatalf("state %q; want building", got)
+	// The fixture's loop.json names no builder: the issue waits unstaffed
+	// and nothing launches.
+	if got := fx.state("issue", 12); got != "unstaffed" {
+		t.Fatalf("state %q; want unstaffed", got)
 	}
-	if !slices.Equal(fx.lnch.launched, []string{"issue#12:build"}) {
+	if len(fx.lnch.launched) != 0 {
+		t.Errorf("launched %v", fx.lnch.launched)
+	}
+}
+
+// Issue #73: with builders named, a ready item is assigned only to a
+// builder whose permissions chuck has read. Until that read exists, it
+// escalates instead of assigning, and nothing launches either way.
+func TestTickNeverAssignsAnUncheckedBuilder(t *testing.T) {
+	fx := newFixture(t)
+	fx.e.Builders = []config.Builder{{Name: "tinker", AppID: 1, BotID: 2, BranchPrefix: "tinker/"}}
+	fx.gh.loopJSON = strings.Replace(validLoop, `"default_branch": "main",`, `"default_branch": "main", "builders": ["tinker"],`, 1)
+	fx.discover()
+	fx.seed("issue", 12, 0, "unstaffed")
+	fx.tick()
+	if got := fx.state("issue", 12); got != "needs-human" {
+		trs, _ := fx.store.Transitions(fx.ctx, fx.item("issue", 12).ID)
+		t.Fatalf("state %q; want needs-human: %+v", got, trs)
+	}
+	if b := fx.item("issue", 12).Builder; b != "" {
+		t.Errorf("builder %q recorded for a refused assignment", b)
+	}
+	if len(fx.lnch.launched) != 0 {
 		t.Errorf("launched %v", fx.lnch.launched)
 	}
 }

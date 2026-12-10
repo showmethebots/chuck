@@ -152,3 +152,24 @@ func TestBuilderStatesAndColumns(t *testing.T) {
 		t.Errorf("run base_ref = %q, %v; want main", got.BaseRef, err)
 	}
 }
+
+// Issue #73: a change that assigns a builder writes items.builder, and a
+// later change with none leaves it.
+func TestCommitAssignsABuilder(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	repo := seedRepo(t, s)
+	id := seedIssue(t, s, repo, 5, "ready")
+	if _, err := s.Commit(ctx, t0, Change{ItemID: id, From: "ready", To: "building", Builder: "tinker", InputKind: "tick", Actor: "chuck"}); err != nil {
+		t.Fatal(err)
+	}
+	if it, err := s.ItemByID(ctx, id); err != nil || it.Builder != "tinker" {
+		t.Fatalf("builder = %q, %v; want tinker", it.Builder, err)
+	}
+	if _, err := s.Commit(ctx, t0.Add(time.Hour), Change{ItemID: id, From: "building", To: "needs-human", EscalatedFrom: "building", InputKind: "tick", Actor: "chuck"}); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ := s.ItemByID(ctx, id); it.Builder != "tinker" {
+		t.Errorf("builder = %q after a change naming none; want tinker kept", it.Builder)
+	}
+}

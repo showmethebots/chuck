@@ -155,6 +155,17 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitio
 			return failed(err)
 		}
 		return ok("ratchet issue opened")
+	case loop.EffectBuilderLabel:
+		// The label only shows the assignment; items.builder is the record.
+		// Adding a label the issue already has is a no-op, so a retry is safe.
+		if ef.Text == "" {
+			return outcome{status: statusAbandoned, detail: "no builder to label"}
+		}
+		label := "builder:" + ef.Text
+		if err := rc.api.AddLabel(ctx, n, label); err != nil {
+			return failed(err)
+		}
+		return ok(label)
 	}
 	return outcome{status: statusAbandoned, detail: "unknown effect " + string(ef.Kind)}
 }
