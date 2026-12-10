@@ -142,6 +142,9 @@ func (e *Engine) readConfig(ctx context.Context, row memory.Repo) (memory.Repo, 
 		if perr == nil && cfg.DefaultBranch != row.DefaultBranch {
 			perr = fmt.Errorf("default_branch is %q, but the repo's default branch is %q", cfg.DefaultBranch, row.DefaultBranch)
 		}
+		if perr == nil {
+			perr = (&config.Chuck{Builders: e.Builders}).CheckLoop(cfg)
+		}
 		if perr != nil {
 			// Recorded so the dashboard can show what is wrong, but off:
 			// an invalid config launches nothing.

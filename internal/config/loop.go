@@ -56,6 +56,9 @@ type Loop struct {
 	// downloads. An entry is a host name, "*.domain" (subdomains only), or
 	// either with ":port"; without a port it allows 80 and 443.
 	Egress []string `json:"egress"`
+	// Builders names the builder Apps in config/chuck.yaml that build in
+	// this repo (#73). A repo with none keeps chuck's own build stage.
+	Builders []string `json:"builders"`
 
 	risk []*regexp.Regexp
 }
@@ -215,6 +218,18 @@ func (l *Loop) validate() error {
 		} else if base, ok := publicWildcard(e); ok {
 			p.add("egress[%d]: %q covers every tenant of %s, a public suffix anyone can register under; list exact host names instead", i, e, base)
 		}
+	}
+	if len(l.Builders) > MaxBuilders {
+		p.add("builders: at most %d, got %d", MaxBuilders, len(l.Builders))
+	}
+	seenBuilder := map[string]bool{}
+	for i, b := range l.Builders {
+		if !builderNameRe.MatchString(b) {
+			p.add("builders[%d]: want a builder's name from config/chuck.yaml, got %q", i, b)
+		} else if seenBuilder[b] {
+			p.add("builders[%d]: %q is listed twice", i, b)
+		}
+		seenBuilder[b] = true
 	}
 	return p.err()
 }

@@ -148,7 +148,8 @@ func checkConfigDir(dir string) (*config.Chuck, error) {
 // reports every file's problems before exiting.
 func runValidate(configDir string, loopFiles []string, stdout, stderr io.Writer) int {
 	code := 0
-	if _, err := checkConfigDir(configDir); err != nil {
+	chuckCfg, err := checkConfigDir(configDir)
+	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "invalid config in %s:\n%v\n", configDir, err)
 		code = 1
 	} else {
@@ -157,7 +158,11 @@ func runValidate(configDir string, loopFiles []string, stdout, stderr io.Writer)
 	for _, f := range loopFiles {
 		b, err := os.ReadFile(f)
 		if err == nil {
-			_, err = config.ParseLoop(b)
+			var l *config.Loop
+			if l, err = config.ParseLoop(b); err == nil && chuckCfg != nil {
+				// The builders it names must be ones chuck.yaml lists.
+				err = chuckCfg.CheckLoop(l)
+			}
 		}
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "invalid loop config %s:\n%v\n", f, err)
@@ -271,7 +276,7 @@ func newEngine(c *config.Chuck, getenv func(string) string, store *memory.Store,
 	}
 	log.Info("loop on", "apps", src.Order, "tick", r.Tick.Std().String())
 	eng := &engine.Engine{
-		Store: store, GitHub: src, Humans: humans, Log: log,
+		Store: store, GitHub: src, Humans: humans, Builders: r.Builders, Log: log,
 		Tick: r.Tick.Std(), Retention: r.WebhookRetention.Std(),
 	}
 	l, err := newLauncher(r, getenv)

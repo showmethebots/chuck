@@ -76,6 +76,9 @@ type Engine struct {
 	Launcher Launcher // nil: launches fail on their rows until one is configured
 	Ratchet  Ratchet  // nil until #32
 	Humans   []int64
+	// Builders are config/chuck.yaml's builder Apps. A loop.json naming
+	// one not listed is invalid, and the repo is off until it is fixed.
+	Builders []config.Builder
 	// Tick is config/chuck.yaml's tick; Retention its webhook_retention.
 	Tick      time.Duration
 	Retention time.Duration

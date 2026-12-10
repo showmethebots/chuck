@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -246,5 +247,153 @@ func TestSpendPrices(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to mention %q", err, want)
 		}
+	}
+}
+
+const validBuilders = `
+builders:
+  - name: tinker
+    app_id: 101
+    bot_id: 9001
+    branch_prefix: tinker/
+  - name: forge-2
+    app_id: 102
+    bot_id: 9002
+    branch_prefix: bots/forge/
+`
+
+func TestBuildersParse(t *testing.T) {
+	c, err := ParseChuck([]byte(validChuck + validBuilders))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, ok := c.Builder("forge-2")
+	if !ok || b.AppID != 102 || b.BotID != 9002 || b.BranchPrefix != "bots/forge/" {
+		t.Errorf("Builder(forge-2) = %+v, %v", b, ok)
+	}
+	if _, ok := c.Builder("nobody"); ok {
+		t.Error("Builder found a name that is not listed")
+	}
+	r, err := c.Resolve(envMap(map[string]string{
+		"GITHUB_APP_ID": "1", "GITHUB_APP_PRIVATE_KEY": testKey(t),
+		"GITHUB_OAUTH_CLIENT_ID": "x", "GITHUB_OAUTH_CLIENT_SECRET": "y",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Builders[0].Name = "changed"
+	if c.Builders[0].Name != "tinker" {
+		t.Error("Resolve's copy shares builders with the original")
+	}
+}
+
+func TestNoBuildersIsValid(t *testing.T) {
+	c, err := ParseChuck([]byte(validChuck))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Builders) != 0 {
+		t.Errorf("builders = %v", c.Builders)
+	}
+}
+
+func TestBuilderProblemsReportedTogether(t *testing.T) {
+	bad := `
+builders:
+  - name: Tinker
+    app_id: 0
+    bot_id: 0
+    branch_prefix: tinker
+  - name: twin
+    app_id: 5
+    bot_id: 1234567
+    branch_prefix: loop/twin/
+  - name: twin
+    app_id: 5
+    bot_id: 77
+    branch_prefix: a/
+  - name: nested
+    app_id: 6
+    bot_id: 78
+    branch_prefix: a/b/
+  - name: dots
+    app_id: 7
+    bot_id: 79
+    branch_prefix: x/../
+  - name: hidden
+    app_id: 8
+    bot_id: 77
+    branch_prefix: .h/
+  - name: all
+    app_id: 9
+    bot_id: 80
+    branch_prefix: l
+`
+	_, err := ParseChuck([]byte(validChuck + bad))
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range []string{
+		`builders[0].name: want lowercase`,
+		`builders[0].app_id: want a GitHub App id`,
+		`builders[0].bot_id: want the numeric id`,
+		`builders[0].branch_prefix: want a branch path`,
+		`builders[1].bot_id: 1234567 is also in humans`,
+		`builders[1].branch_prefix: "loop/twin/" overlaps chuck's own build branches`,
+		`builders[2].name: "twin" is listed twice`,
+		`builders[2].app_id: 5 is listed twice`,
+		`builders[3].branch_prefix: "a/b/" overlaps builders[2]'s "a/"`,
+		`builders[4].branch_prefix: want a branch path`,
+		`builders[5].bot_id: 77 is listed twice`,
+		`builders[5].branch_prefix: want a branch path`,
+		`builders[6].branch_prefix: want a branch path`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not mention %s:\n%v", want, err)
+		}
+	}
+}
+
+// A prefix that is not itself a directory ("l" without a "/") would hold
+// chuck's own loop/ branches too.
+func TestBuilderPrefixUnderChucksOwnIsRefused(t *testing.T) {
+	_, err := ParseChuck([]byte(validChuck + `
+builders:
+  - name: a
+    app_id: 1
+    bot_id: 2
+    branch_prefix: loop/
+`))
+	if err == nil || !strings.Contains(err.Error(), "overlaps chuck's own build branches") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestTooManyBuilders(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("builders:\n")
+	for i := range MaxBuilders + 1 {
+		fmt.Fprintf(&b, "  - {name: b%d, app_id: %d, bot_id: %d, branch_prefix: b%d/}\n", i, i+1, i+1000, i)
+	}
+	_, err := ParseChuck([]byte(validChuck + b.String()))
+	if err == nil || !strings.Contains(err.Error(), "builders: at most") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCheckLoopRefusesUnknownBuilders(t *testing.T) {
+	c, err := ParseChuck([]byte(validChuck + validBuilders))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckLoop(&Loop{Builders: []string{"tinker", "forge-2"}}); err != nil {
+		t.Errorf("known builders: %v", err)
+	}
+	if err := c.CheckLoop(&Loop{}); err != nil {
+		t.Errorf("no builders: %v", err)
+	}
+	err = c.CheckLoop(&Loop{Builders: []string{"tinker", "ghost", "spook"}})
+	if err == nil || !strings.Contains(err.Error(), `builders[1]: "ghost"`) || !strings.Contains(err.Error(), `builders[2]: "spook"`) {
+		t.Errorf("err = %v", err)
 	}
 }
