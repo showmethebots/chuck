@@ -47,6 +47,7 @@ type Run struct {
 	Prompt        string
 	SchemaName    string
 	Ref           string
+	BaseRef       string // review: the PR's base branch at launch
 	TokenHash     string
 	CreatedAt     time.Time
 	DeadlineAt    time.Time
@@ -82,10 +83,10 @@ func (s *Store) InsertRun(ctx context.Context, r Run, at time.Time) (Run, error)
 		}
 		if err := tx.QueryRowContext(ctx, `INSERT INTO runs
 			(item_id, stage, attempt, status, image, model, credential, prompt, schema_name, ref,
-			 token_hash, created_at, deadline_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			 token_hash, created_at, deadline_at, base_ref)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			r.ItemID, r.Stage, r.Attempt, r.Status, r.Image, r.Model, r.Credential, r.Prompt,
-			r.SchemaName, r.Ref, r.TokenHash, ts(at), ts(r.DeadlineAt)).Scan(&r.ID); err != nil {
+			r.SchemaName, r.Ref, r.TokenHash, ts(at), ts(r.DeadlineAt), r.BaseRef).Scan(&r.ID); err != nil {
 			return err
 		}
 		return addSpend(ctx, tx, r.ItemID, r.Credential, at, 0, 1)
@@ -237,7 +238,7 @@ func addSpend(ctx context.Context, tx *sql.Tx, itemID int64, cred string, at tim
 
 const runCols = `id, item_id, stage, attempt, status, reason, machine_id, machine_region, image, model,
 	credential, prompt, schema_name, ref, token_hash, created_at, deadline_at, started_at, callback_at,
-	destroyed_at, exit_code, cost_usd, input_tokens, output_tokens, duration_ms, verdict_json, log_tail`
+	destroyed_at, exit_code, cost_usd, input_tokens, output_tokens, duration_ms, verdict_json, log_tail, base_ref`
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
@@ -247,7 +248,7 @@ func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	if err := row.Scan(&r.ID, &r.ItemID, &r.Stage, &r.Attempt, &r.Status, &r.Reason, &r.MachineID,
 		&r.MachineRegion, &r.Image, &r.Model, &r.Credential, &r.Prompt, &r.SchemaName, &r.Ref,
 		&r.TokenHash, &created, &deadline, &started, &callback, &destroyed, &exit, &r.CostUSD,
-		&r.InputTokens, &r.OutputTokens, &r.DurationMS, &verdict, &r.LogTail); err != nil {
+		&r.InputTokens, &r.OutputTokens, &r.DurationMS, &verdict, &r.LogTail, &r.BaseRef); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return r, ErrNotFound
 		}

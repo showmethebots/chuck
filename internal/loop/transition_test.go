@@ -654,11 +654,12 @@ func TestNeedsHumanRemembersWhereItCameFrom(t *testing.T) {
 }
 
 // Every state the loop can produce is one the store's CHECK accepts.
+// 0007_builders.sql rebuilt items, so its CHECK is the current one.
 func TestStatesMatchTheMigration(t *testing.T) {
-	sql := readFile(t, "../memory/migrations/0004_loop.sql")
+	sql := readFile(t, "../memory/migrations/0007_builders.sql")
 	for _, s := range States {
 		if !strings.Contains(sql, "'"+string(s)+"'") {
-			t.Errorf("state %s is not in 0004_loop.sql", s)
+			t.Errorf("state %s is not in 0007_builders.sql", s)
 		}
 	}
 }
