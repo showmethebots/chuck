@@ -284,12 +284,12 @@ them. Every row below applies to every repo.
 | dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
+| anything else | | no transition; reason on the webhook row |
 
 Any row that moves an item out of `review` without a review verdict (a
 push, a retarget, a close) also ends its open review run in the same
 commit and destroys its Machine, so a late verdict finds no open run and
 does nothing, and the next handoff starts the only review.
-| anything else | | no transition; reason on the webhook row |
 
 `awaiting-approval` stays a human gate in every phase. It is where you
 decide what gets built, and on a public repo it is what stops a stranger's
@@ -673,7 +673,11 @@ builds a prompt, and the prompt never sees the rest:
   from users in `humans`. It gets no App text and no builder text: every
   worker posts as chuck's App, so an earlier review's comment would carry
   one worker's text into the next, and each review is a fresh look at the
-  head. Everything else is omitted from the prompt and listed on the item
+  head. A human's comment counts only while every edit to it was made by
+  its author, by numeric id from GitHub's edit history: a builder holds
+  issues and pull requests write, which lets it edit anyone's comment,
+  and an edited comment would carry its text into review under a human's
+  name. Everything else is omitted from the prompt and listed on the item
   page as "ignored feedback" with the author.
 - `issues.labeled` and `pull_request.labeled` transition only when the
   sender is in `humans`, and `pull_request.synchronize` only when the
