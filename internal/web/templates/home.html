@@ -1,4 +1,5 @@
 {{define "main"}}
+{{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
 <h1>Repos</h1>
 {{if .Repos}}
 <table>
@@ -21,13 +22,14 @@
 <h2>Running</h2>
 {{if .Running}}
 <table>
-<thead><tr><th>Run</th><th>Item</th><th>Stage</th><th>Status</th><th>Elapsed</th></tr></thead>
+<thead><tr><th>Run</th><th>Item</th><th>Stage</th><th>Status</th><th>Elapsed</th>{{if $.CanAct}}<th></th>{{end}}</tr></thead>
 <tbody>
 {{range .Running}}
 <tr>
   <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run.ID}}">{{.Run.ID}}</a></td>
   <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</a></td>
   <td class="mono">{{.Run.Stage}}</td><td class="mono">{{.Run.Status}}</td><td>{{ago .Run.CreatedAt}}</td>
+  {{if $.CanAct}}<td>{{if .Repo.Enabled}}<form class="act" method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run.ID}}/cancel" data-confirm="Cancel run {{.Run.ID}} and destroy its Machine?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="home"><button type="submit">Cancel</button></form>{{end}}</td>{{end}}
 </tr>
 {{end}}
 </tbody>

@@ -48,11 +48,15 @@ type PageStore interface {
 	APIKeyExhaustedUntil(ctx context.Context) (time.Time, error)
 }
 
-// Pages is the dashboard's read side: every page the spec lists, each
-// behind a session and served through Page. Actions mount separately.
+// Pages is the dashboard: every page the spec lists, each behind a
+// session and served through Page, and with Actions set, the buttons the
+// spec lists, each a POST behind Auth.Action.
 type Pages struct {
 	Store PageStore
-	Log   *slog.Logger
+	// Actions applies button presses. Nil mounts no action routes and
+	// draws no buttons: the pages are read-only.
+	Actions Actor
+	Log     *slog.Logger
 	// MonthlyCapUSD and PerRepoCapUSD are spend.monthly_usd and
 	// spend.per_repo_monthly_usd, shown on /spend.
 	MonthlyCapUSD float64
@@ -114,6 +118,14 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 	page("GET /r/{owner}/{repo}/runs/{id}/evidence/{eid}", p.evidence)
 	page("GET /webhooks", p.webhooks)
 	page("GET /spend", p.spend)
+	if p.Actions != nil {
+		action := func(pattern string, h http.HandlerFunc) {
+			mux.Handle(pattern, Page(a.Action(h)))
+		}
+		action("POST /r/{owner}/{repo}/intake", p.intake)
+		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
+		action("POST /r/{owner}/{repo}/runs/{id}/cancel", p.cancel)
+	}
 	static, _ := fs.Sub(staticFS, "static")
 	files := http.StripPrefix("/static/", http.FileServerFS(static))
 	mux.Handle("GET /static/", Page(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +143,10 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 // clean 500 rather than half a page.
 func (p *Pages) render(w http.ResponseWriter, r *http.Request, name, title string, data any) {
 	sess, _ := SessionFrom(r.Context())
+	// Action forms inside a page carry the session's CSRF token too.
+	if m, ok := data.(map[string]any); ok {
+		m["CSRF"] = sess.CSRF
+	}
 	var buf bytes.Buffer
 	err := p.tmpl[name].Execute(&buf, map[string]any{"Title": title, "Login": sess.Login, "CSRF": sess.CSRF, "Refresh": refresh[name], "D": data})
 	if err != nil {
@@ -218,7 +234,8 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 		}
 		open = append(open, openRun{Run: run, Item: it, Repo: byRepo[it.RepoID]})
 	}
-	p.render(w, r, "home", "chuck", map[string]any{"Repos": rows, "Running": open})
+	p.render(w, r, "home", "chuck", map[string]any{"Repos": rows, "Running": open,
+		"CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused")})
 }
 
 // repoFrom loads the {owner}/{repo} in the path.
@@ -228,7 +245,14 @@ func (p *Pages) repoFrom(r *http.Request) (memory.Repo, error) {
 
 type stateGroup struct {
 	State string
-	Items []memory.Item
+	Items []repoItem
+}
+
+// repoItem is one row of the repo page: the item and the buttons its
+// state takes.
+type repoItem struct {
+	memory.Item
+	Buttons []button
 }
 
 func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
@@ -242,16 +266,38 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, r, err)
 		return
 	}
+	canAct := p.Actions != nil && rp.Enabled
+	// The open run of each item, so Re-queue is drawn only where the
+	// table would take it. One query for every repo's open runs.
+	openByItem := map[int64]*memory.Run{}
+	if canAct {
+		runs, err := p.Store.OpenRuns(r.Context())
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		for i := range runs {
+			openByItem[runs[i].ItemID] = &runs[i]
+		}
+	}
 	// Items come ordered by state, oldest first within each.
 	var groups []stateGroup
 	for _, it := range items {
 		if n := len(groups); n == 0 || groups[n-1].State != it.State {
 			groups = append(groups, stateGroup{State: it.State})
 		}
-		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, it)
+		row := repoItem{Item: it}
+		if canAct {
+			// No reviewed sha, so no Approve merge here: the spec's repo
+			// page does not list it, and it belongs beside the review it
+			// approves, on the item page.
+			row.Buttons = itemButtons(rp, it, openByItem[it.ID], "")
+		}
+		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, row)
 	}
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
-		"Repo": rp, "Groups": groups, "Config": prettyJSON(rp.ConfigJSON)})
+		"Repo": rp, "Groups": groups, "Config": prettyJSON(rp.ConfigJSON),
+		"CanAct": canAct, "Refused": r.URL.Query().Has("refused")})
 }
 
 func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
@@ -266,11 +312,7 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// Issues and PRs share GitHub's numbering, so at most one matches.
-	it, err := p.Store.ItemByNumber(ctx, rp.ID, memory.KindIssue, n)
-	if errors.Is(err, memory.ErrNotFound) {
-		it, err = p.Store.ItemByNumber(ctx, rp.ID, memory.KindPR, n)
-	}
+	it, err := p.itemByNumber(r, rp, n)
 	if err != nil {
 		p.fail(w, r, err)
 		return
@@ -302,10 +344,16 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 			linked = append(linked, o)
 		}
 	}
+	var buttons []button
+	open := openRunOf(runs)
+	if p.Actions != nil {
+		buttons = itemButtons(rp, it, open, reviewedSHAOf(runs))
+	}
 	// Newest transition first: the latest is what a reader wants.
 	sort.SliceStable(trs, func(i, j int) bool { return trs[i].ID > trs[j].ID })
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
-		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked})
+		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
+		"Open": open, "Buttons": buttons, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused")})
 }
 
 // runFrom loads the run in the path, refusing one that is not the repo's.
@@ -361,7 +409,9 @@ func (p *Pages) run(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 	p.render(w, r, "run", fmt.Sprintf("run %d", run.ID), map[string]any{
-		"Repo": rp, "Item": it, "Run": run, "Verdict": prettyJSON(run.VerdictJSON), "Evidence": rows})
+		"Repo": rp, "Item": it, "Run": run, "Verdict": prettyJSON(run.VerdictJSON), "Evidence": rows,
+		"CanCancel": p.Actions != nil && rp.Enabled && (run.Status == memory.RunLaunching || run.Status == memory.RunRunning),
+		"Refused":   r.URL.Query().Has("refused")})
 }
 
 func (p *Pages) evidence(w http.ResponseWriter, r *http.Request) {

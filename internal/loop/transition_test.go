@@ -430,6 +430,12 @@ func TestTransitionTable(t *testing.T) {
 			in:    withFacts(dash(ActionCancelRun, nil), Facts{ActiveCount: 1, OpenRun: &OpenRun{ID: 7, Stage: config.StageReview, Attempt: 1}}),
 			moves: []string{"pr#13:needs-human"}, effects: []string{"destroy_machine"}, reason: "cancelled by cwinters8"},
 		{name: "cancel with no run", item: pr(13, 12, StateReview), in: dash(ActionCancelRun, nil), reason: "no run is open"},
+		{name: "cancel the run the page showed", item: pr(13, 12, StateReview),
+			in:    withFacts(dash(ActionCancelRun, func(a *DashboardInput) { a.RunID = 7 }), Facts{ActiveCount: 1, OpenRun: &OpenRun{ID: 7, Stage: config.StageReview, Attempt: 1}}),
+			moves: []string{"pr#13:needs-human"}, effects: []string{"destroy_machine"}},
+		{name: "cancel from a stale page", item: pr(13, 12, StateReview),
+			in:     withFacts(dash(ActionCancelRun, func(a *DashboardInput) { a.RunID = 6 }), Facts{ActiveCount: 1, OpenRun: &OpenRun{ID: 7, Stage: config.StageReview, Attempt: 1}}),
+			reason: "run 6 is not the open run 7"},
 
 		{name: "anything else", item: issue(12, StateReady), in: webhook("issues", "edited", nil), reason: "no rule for issues.edited"},
 	})

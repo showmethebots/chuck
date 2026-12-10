@@ -1,4 +1,5 @@
 {{define "main"}}
+{{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
 <h1>{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</h1>
 <section class="card{{if eq .Item.State "needs-human"}} pop{{end}}">
 <p class="title">{{.Item.Title}}</p>
@@ -12,6 +13,14 @@
   {{if .Item.RatchetOf}}<dt>Ratchet of</dt><dd><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.RatchetOf}}">#{{.Item.RatchetOf}}</a></dd>{{end}}
 </dl>
 </section>
+
+{{if or .Buttons (and .CanAct .Open .Repo.Enabled)}}
+<section class="actions">
+{{range .Buttons}}<form class="act" method="post" action="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{$.Item.Number}}/act"{{if .Confirm}} data-confirm="{{.Confirm}}"{{end}}><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.Action}}">{{if .Stage}}<input type="hidden" name="stage" value="{{.Stage}}">{{end}}{{if .SHA}}<input type="hidden" name="sha" value="{{.SHA}}">{{end}}<button type="submit">{{.Label}}</button></form>
+{{end}}
+{{with .Open}}{{if and $.CanAct $.Repo.Enabled}}<form class="act" method="post" action="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/runs/{{.ID}}/cancel" data-confirm="Cancel run {{.ID}} and destroy its Machine?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Cancel run {{.ID}}</button></form>{{end}}{{end}}
+</section>
+{{end}}
 
 {{if .Linked}}
 <h2>Linked</h2>
