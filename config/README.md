@@ -63,3 +63,18 @@ Check everything with `make validate`, or a consumer's file with
 
 The project-manager framing's `routes.yaml`, `policy.yaml` and `slack.yaml`
 are retired. `chuck validate` refuses a directory that still holds one.
+
+`builders` in `chuck.yaml` lists the builder Apps (#73): Apps that write
+code and open pull requests on their own branches, which chuck then
+reviews and delivers. chuck never pushes to a builder's branch. Each entry
+has a `name` (lowercase, at most 40 characters: it is the tail of the
+`builder:<name>` label), the App's `app_id`, `bot_id` (the numeric id of
+the App's `<slug>[bot]` user, the author GitHub puts on its pull requests
+and events, from `gh api '/users/<slug>%5Bbot%5D' --jq .id`), and
+`branch_prefix`, ending in `/`. No two prefixes may overlap, nor overlap
+chuck's own build branches (`loop/`), so every branch has at most one
+writer; a bot is never also in `humans`. At most 20. `builders` in a
+repo's `loop.json` names which of them build there; a name chuck.yaml does
+not list makes the repo's config invalid (`chuck validate` reports it too).
+A repo with no builders keeps chuck's own build stage. This change only
+adds the config: no transition reads it yet.

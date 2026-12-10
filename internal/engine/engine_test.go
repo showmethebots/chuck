@@ -708,3 +708,25 @@ func TestOpenIssuesReadsTheRepoAndCommitsNothing(t *testing.T) {
 		t.Fatal("a failing read returned no error")
 	}
 }
+
+// Issue #73: a loop.json may name only builders config/chuck.yaml lists.
+func TestLoopJSONNamingAnUnknownBuilderIsOff(t *testing.T) {
+	fx := newFixture(t)
+	fx.e.Builders = []config.Builder{{Name: "tinker", AppID: 1, BotID: 2, BranchPrefix: "tinker/"}}
+	withBuilders := func(names string) string {
+		return strings.Replace(validLoop, `"default_branch": "main",`, `"default_branch": "main", "builders": `+names+`,`, 1)
+	}
+	fx.gh.loopJSON = withBuilders(`["ghost"]`)
+	fx.discover()
+	if fx.repo.Enabled {
+		t.Fatal("enabled with a builder chuck.yaml does not list")
+	}
+	if fx.repo.ConfigJSON == "" {
+		t.Error("the invalid config is not recorded for the dashboard")
+	}
+	fx.gh.loopJSON, fx.gh.loopSHA = withBuilders(`["tinker"]`), "blob2"
+	fx.tick()
+	if r, _ := fx.store.RepoByName(fx.ctx, "showmethebots", "demos"); !r.Enabled {
+		t.Error("not enabled with a listed builder")
+	}
+}

@@ -16,6 +16,10 @@ apps:
     oauth_client_id: ${GITHUB_OAUTH_CLIENT_ID}
     oauth_client_secret: ${GITHUB_OAUTH_CLIENT_SECRET}
 
+# Builder Apps that open pull requests chuck then reviews and delivers
+# (#73); see config/README.md. None yet.
+builders: []
+
 workers:
   fly_app: chuck-workers
   # Set by the deploy job to the worker image it pushed, so chuck launches
