@@ -322,7 +322,7 @@ func newDashboard(c *config.Chuck, getenv func(string) string, store *memory.Sto
 		Sessions: store, Log: log,
 	}
 	pages := &web.Pages{
-		Store: store, Actions: eng, Log: log,
+		Store: store, Actions: eng, Issues: eng, Log: log,
 		MonthlyCapUSD: r.Spend.MonthlyUSD, PerRepoCapUSD: r.Spend.PerRepoMonthlyUSD,
 	}
 	log.Info("dashboard on", "oauth_app", r.Apps[0].Owner)

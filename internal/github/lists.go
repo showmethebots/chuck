@@ -205,6 +205,27 @@ func (c *Client) OpenIssuesWithLabel(ctx context.Context, label string) ([]Issue
 	})
 }
 
+// OpenIssuesPage is how many issues OpenIssues reads: one page, newest
+// first, so a repo with a long backlog costs one call.
+const OpenIssuesPage = 100
+
+// OpenIssues lists the newest open issues, PRs left out, from one page of
+// OpenIssuesPage. more reports that the page was full, so there may be
+// older open issues it did not read.
+func (c *Client) OpenIssues(ctx context.Context) (issues []Issue, more bool, err error) {
+	var out []Issue
+	err = c.call(ctx, http.MethodGet, c.repoPath("/issues?state=open&sort=created&direction=desc&per_page=%d&page=1", OpenIssuesPage), nil, &out)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, is := range out {
+		if is.PullRequest == nil {
+			issues = append(issues, is)
+		}
+	}
+	return issues, len(out) == OpenIssuesPage, nil
+}
+
 // UserByID reads a GitHub account by its numeric id, for mentioning a
 // human chuck knows only by id.
 func (c *Client) UserByID(ctx context.Context, id int64) (User, error) {

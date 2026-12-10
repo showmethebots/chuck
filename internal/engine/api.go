@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
 )
@@ -114,4 +115,15 @@ func (e *Engine) repoByID(ctx context.Context, id int64) (memory.Repo, error) {
 		}
 	}
 	return memory.Repo{}, memory.ErrNotFound
+}
+
+// OpenIssues reads the repo's newest open issues, PRs left out, for the
+// dashboard's repo page. more reports that GitHub had more than one page.
+// It only reads: nothing is committed and no effect runs.
+func (e *Engine) OpenIssues(ctx context.Context, r memory.Repo) (issues []github.Issue, more bool, err error) {
+	api, err := e.GitHub.Repo(r)
+	if err != nil {
+		return nil, false, err
+	}
+	return api.OpenIssues(ctx)
 }

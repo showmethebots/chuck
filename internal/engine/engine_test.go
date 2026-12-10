@@ -685,3 +685,26 @@ func TestTitleSHA(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenIssuesReadsTheRepoAndCommitsNothing(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.gh.issue(3)
+	fx.gh.issue(9)
+	before, err := fx.store.Items(fx.ctx, fx.repo.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	is, more, err := fx.e.OpenIssues(fx.ctx, fx.repo)
+	if err != nil || more || len(is) != 2 || is[0].Number != 9 || is[1].Number != 3 {
+		t.Fatalf("OpenIssues = %+v, %v, %v", is, more, err)
+	}
+	after, err := fx.store.Items(fx.ctx, fx.repo.ID)
+	if err != nil || len(after) != len(before) {
+		t.Fatalf("items changed: %d then %d, %v", len(before), len(after), err)
+	}
+	fx.gh.setFail("OpenIssues", errors.New("boom"))
+	if _, _, err := fx.e.OpenIssues(fx.ctx, fx.repo); err == nil {
+		t.Fatal("a failing read returned no error")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -528,3 +529,21 @@ func statuses(rs []effectRecord) string {
 var logOut io.Writer = io.Discard
 
 var errBoom = errors.New("github is down")
+
+// OpenIssues is every issue the fake knows that is not a PR, newest
+// (highest number) first.
+func (f *fakeGitHub) OpenIssues(context.Context) ([]github.Issue, bool, error) {
+	if err := f.enter("OpenIssues"); err != nil {
+		return nil, false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []github.Issue
+	for n := range f.issues {
+		if f.prs[n] == nil {
+			out = append(out, github.Issue{Number: n, State: "open"})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Number > out[j].Number })
+	return out, false, nil
+}

@@ -31,6 +31,29 @@
 <p class="empty">No items in the loop yet.</p>
 {{end}}
 
+{{with .Outside}}{{if .Shown}}
+<h2>Open issues not in the loop</h2>
+{{if .Failed}}
+<p class="empty">Could not read the open issues from GitHub just now. Reload to try again.</p>
+{{else if .Issues}}
+<table class="outside">
+<thead><tr><th>#</th><th>Title</th>{{if $.CanAct}}<th>Actions</th>{{end}}</tr></thead>
+<tbody>
+{{range .Issues}}
+<tr>
+  <td><a href="{{ghIssue $.Repo.Owner $.Repo.Name .Number}}">#{{.Number}}</a></td>
+  <td>{{.Title}}</td>
+  {{if $.CanAct}}<td><form class="act" method="post" action="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/intake"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="number" value="{{.Number}}"><button type="submit">Start intake</button></form></td>{{end}}
+</tr>
+{{end}}
+</tbody>
+</table>
+{{if .More}}<p class="empty">Read from the newest {{.Limit}} open issues and pull requests on GitHub. Older ones may also be outside the loop; Start intake above takes any number.</p>{{end}}
+{{else}}
+<p class="empty">Every open issue is in the loop.</p>
+{{end}}
+{{end}}{{end}}
+
 <h2>loop.json</h2>
 {{if .Repo.ConfigSHA}}
 <p>As read at <span class="mono">{{short .Repo.ConfigSHA}}</span>, {{stamp .Repo.ConfigReadAt}}.</p>
