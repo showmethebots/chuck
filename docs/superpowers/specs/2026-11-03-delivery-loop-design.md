@@ -111,7 +111,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 
 | Identity | Used for | Notes |
 |---|---|---|
-| chuck's GitHub App (`showmethebots`, formerly `orionsbelt-dev`) | Webhooks, labels, comments, the `chuck/loop` commit status, merge, workflow dispatch, minting worker tokens, dashboard OAuth | Permissions: contents, issues, pull requests, statuses, actions (write); checks (read). Needs a private key as a Fly secret; today's Apps have none. chuck never approves a PR, and neither does a worker: no stage's prompt or verdict asks for one, and only an approval from a user in `humans` counts in the transition table. Where chuck's App opened the PR, GitHub also refuses its approval as the author; a builder's PR has no such backstop, so a consumer ruleset that requires approving reviews must not let an App's approval satisfy it (see "Builders"). |
+| chuck's GitHub App (`showmethebots`, formerly `orionsbelt-dev`) | Webhooks, labels, comments, the `chuck/loop` commit status, merge, workflow dispatch, minting worker tokens, dashboard OAuth | Permissions: contents, issues, pull requests, statuses, actions (write); checks (read). Needs a private key as a Fly secret; today's Apps have none. chuck never approves a PR, and neither does a worker: no stage's prompt or verdict asks for one, and only an approval from a user in `humans` counts in the transition table. Where chuck's App opened the PR, GitHub also refuses its approval as the author; a builder's PR has no such backstop, so a builder repo's ruleset requires no approving reviews beyond code-owner review (see "Builders"). |
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`. Build and sweep: contents, pull requests, issues write. Review: pull requests write. Validate: read only. GitHub caps the TTL at 1 h, below build's wall clock, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
 | Humans | Dashboard login, labels that start or approve stages, feedback the sweep acts on | GitHub user ids in `config/chuck.yaml`. One entry to start. |
@@ -427,17 +427,22 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   - The ruleset's required `chuck/loop` check is pinned to chuck's App
     as its expected source, so a status or check run named `chuck/loop`
     from any other App or user does not satisfy it.
-  - A builder App holds no `statuses`, no `checks` write and no
-    `administration`, and is not a bypass actor on any ruleset. Before it
-    assigns a builder, chuck reads that App's permissions from GitHub's
+  - A builder App holds no `statuses`, no `checks` write, no `actions`
+    write, no `workflows` and no `administration`, and is not a bypass
+    actor on any ruleset. `actions` write would let it dispatch
+    `deploy-prod` with its own unreviewed head as `sha`, and `workflows`
+    would let it push a workflow that runs with the repo's secrets. Before
+    it assigns a builder, chuck reads that App's permissions from GitHub's
     public App endpoint (by the login of its `bot_id`) and refuses one
     that asks for any of them, escalating the issue with the reason.
 - **No App approval counts.** In a builder repo GitHub no longer refuses
   chuck's App an approval as the PR's author. chuck and its workers never
-  post an `APPROVE` review, a builder's approval is not a human's (its
-  `bot_id` may not be in `humans`), and the consumer's ruleset either requires no
-  approving reviews or requires code-owner review, which an App cannot
-  give.
+  post an `APPROVE` review, and a builder's approval is not a human's (its
+  `bot_id` may not be in `humans`). A ruleset cannot say whose approval
+  counts, so a builder repo's ruleset requires no approving reviews
+  beyond code-owner review of `.claude/**` and `.github/**`, whose owner
+  is a person. The merge gate is the `chuck/loop` check, which turns
+  `success` only on a human approval.
 
 #### Builder transitions
 
@@ -925,8 +930,9 @@ GitHub drives one issue from intake to done.
   vendored and profile current.
 - Each consumer repo that names a builder, in addition: the ruleset's
   `chuck/loop` check pinned to chuck's App as its expected source, and
-  the builder App installed with no `statuses`, `checks` write or
-  `administration` and as no bypass actor (see "Builders").
+  the builder App installed with no `statuses`, `checks` write, `actions`
+  write, `workflows` or `administration` and as no bypass actor, and no
+  approving reviews required beyond code-owner review (see "Builders").
 - Manual steps in `docs/phase-0-human-steps.md` (replacing the Phase 1
   document) in the order they become possible.
 
