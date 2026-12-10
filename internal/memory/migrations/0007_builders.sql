@@ -10,8 +10,9 @@
 -- applies this file with foreign keys off and runs PRAGMA foreign_key_check
 -- before it commits (the first line above asks for that).
 --
--- The old values stay allowed: rows written before build and sweep were
--- removed must still load. Nothing writes them any more.
+-- The build and sweep values stay allowed: the loop still writes them
+-- until a later part of #73 removes those stages, and rows written before
+-- then must still load afterwards.
 --
 -- runs is additive-only, so it only gains a column with a default.
 
