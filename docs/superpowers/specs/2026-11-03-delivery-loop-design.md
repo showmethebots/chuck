@@ -256,7 +256,7 @@ a PR whose review found something, waiting for its builder to push a fix.
 | verdict sweep `ready` | open or unfixed findings | → `awaiting-merge` with reasons; `chuck/loop` failure |
 | verdict sweep `ready` | head moved since review | → `review`, launch review |
 | verdict sweep `cap_reached` or `blocked` | | → `needs-human` |
-| `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge` held for risk paths (`chuck/loop` pending, a risk path changed), PR open, approval for the head sha, head = reviewed sha | stays `awaiting-merge`; `chuck/loop` success on the head. A PR held for findings is not approvable: it needs another review |
+| `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | repo has no builders (see "Builders" for repos with them), `awaiting-merge` held for risk paths (`chuck/loop` pending, a risk path changed), PR open, approval for the head sha, head = reviewed sha, base = default branch = `runs.base_ref` | stays `awaiting-merge`; `chuck/loop` success on the head. A PR held for findings is not approvable: it needs another review |
 | `pull_request.synchronize` by a human | `review`, `sweep`, `awaiting-merge` | → `review`, launch review; `chuck/loop` pending on the new head |
 | `pull_request.edited` with a base change, any sender | `review`, `sweep`, `awaiting-merge`, repo has no builders | → `review`, launch review against the new base; `chuck/loop` pending; a base that is not the default branch → `needs-human` instead |
 | `pull_request.closed` merged | `merging`, `awaiting-merge` | → `merged` |
@@ -475,12 +475,16 @@ who did something, by numeric GitHub id, never what a PR or comment says.
 | `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge` | → `changes-requested`, convert PR to draft |
 | `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge` | → `changes-requested`, convert PR to draft; no `chuck/loop` status |
 | human merge approval (as in the main table) | repo has builders, `awaiting-merge`, approval for the head, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge |
+| human merge approval (as in the main table) | repo has builders, `awaiting-merge`, approval for the head, head = reviewed sha, base is not the default branch or not `runs.base_ref` (a missed `edited` event) | → `changes-requested`, convert PR to draft; no `chuck/loop` status |
 | tick | `building` or `changes-requested` older than `stale_hours`, `nudged_at` unset | stays; mention the builder, set `nudged_at` |
 | tick | `nudged_at` older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
 
 Every other row of the main table applies to a repo with builders as it
-stands, except the build and sweep rows, which never fire there. The new
+stands, except: the build and sweep rows, which never fire there; the
+human merge approval, base change and stale rows, which the rows above
+replace for a repo with builders (each main row says so in its
+condition). So exactly one row matches any input. The new
 effect is `convert_to_draft` (GraphQL `convertPullRequestToDraft`), safe to
 run twice. Dashboard Re-queue from `needs-human` returns a builder item to
 `building` or `changes-requested` with `nudged_at` cleared, and launches
