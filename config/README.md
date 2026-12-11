@@ -77,12 +77,12 @@ writer; a bot is never also in `humans`. At most 20. `builders` in a
 repo's `loop.json` names which of them build there; a name chuck.yaml does
 not list makes the repo's config invalid (`chuck validate` reports it too).
 In a repo with no builders, approved issues wait in `unstaffed` until one
-is named. Otherwise chuck assigns each ready issue the builder with the
-fewest active items, once it has checked that builder App's permissions.
+is named. Otherwise chuck assigns each ready issue, of the builders whose
+App permissions it has checked and passed, the one with the fewest active
+items; when none passes, the issue escalates with each builder's reason.
 chuck reads them from GitHub's public App endpoint, using the login of
-`bot_id`. It refuses the builder, and escalates the issue with the reason,
-when that App is not `app_id`, when the read fails (a private App is a
-404), or when it holds `statuses`, `checks: write`, `actions: write`,
-`workflows`, `administration` or `organization_administration: write`
-(it manages org rulesets). A read is trusted for 15 minutes. So a
-builder App must be public.
+`bot_id`. It refuses a builder when that App is not `app_id`, when the
+read fails (a private App is a 404), or when it holds `statuses`,
+`checks: write`, `actions: write`, `workflows`, `administration` or
+`organization_administration: write` (it manages org rulesets). A read is
+trusted for 15 minutes. So a builder App must be public.

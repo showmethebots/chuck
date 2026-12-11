@@ -164,11 +164,12 @@ func (t *txn) startNext() {
 	}
 }
 
-// assign gives a ready item a builder: the one with the fewest active
-// items in the repo, ties going to the first in loop.json. chuck launches
-// nothing; the builder's handoff is the next input. A builder whose
-// permissions chuck has not seen, or that holds one it may not, is never
-// assigned: the item escalates with the reason.
+// assign gives a ready item a builder: of the builders whose permissions
+// chuck has seen and passed, the one with the fewest active items in the
+// repo, ties going to the first in loop.json. chuck launches nothing; the
+// builder's handoff is the next input. A builder whose permissions chuck
+// has not seen, or that holds one it may not, is never assigned; when no
+// listed builder passes, the item escalates with each one's reason.
 func (t *txn) assign(r Item) {
 	if t.load == nil {
 		t.load = map[string]int{}
@@ -176,20 +177,21 @@ func (t *txn) assign(r Item) {
 			t.load[k] = v
 		}
 	}
-	name := t.cfg.Builders[0]
-	for _, b := range t.cfg.Builders[1:] {
-		if t.load[b] < t.load[name] {
+	name := ""
+	var reasons []string
+	for _, b := range t.cfg.Builders {
+		refusal, checked := t.f.BuilderPermissions[b]
+		switch {
+		case !checked:
+			reasons = append(reasons, fmt.Sprintf("builder %s not assigned: chuck has not read its App's permissions", b))
+		case refusal != "":
+			reasons = append(reasons, fmt.Sprintf("builder %s not assigned: %s", b, refusal))
+		case name == "" || t.load[b] < t.load[name]:
 			name = b
 		}
 	}
-	refusal, checked := t.f.BuilderPermissions[name]
-	switch {
-	case !checked:
-		t.move(r, StateNeedsHuman, fmt.Sprintf("builder %s not assigned: chuck has not read its App's permissions", name), false)
-		t.escalatedFromReady()
-		return
-	case refusal != "":
-		t.move(r, StateNeedsHuman, fmt.Sprintf("builder %s not assigned: %s", name, refusal), false)
+	if name == "" {
+		t.move(r, StateNeedsHuman, strings.Join(reasons, "; "), false)
 		t.escalatedFromReady()
 		return
 	}

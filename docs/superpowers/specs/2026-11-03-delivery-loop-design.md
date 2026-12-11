@@ -387,8 +387,10 @@ cleanly there.
    today. `awaiting-approval` stays a human gate.
 2. When WIP allows, chuck assigns a builder: the issue → `building` with
    `items.builder` set, and chuck's App adds `builder:<name>`. With more
-   than one builder, chuck picks the one with the fewest active items in
-   that repo, ties going to the first in `loop.json`.
+   than one builder, chuck picks, of those whose permissions it has read
+   and passed (see "Builders"), the one with the fewest active items in
+   that repo, ties going to the first in `loop.json`. When none passes,
+   the issue escalates with each builder's reason.
 3. The builder opens a PR from a branch under its `branch_prefix`, says
    `Closes #<issue>` in the body, and makes it ready for review: a
    `ready_for_review` event, or `opened` when it was never a draft. That
