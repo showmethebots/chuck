@@ -101,8 +101,14 @@ func linked(items []memory.Item, item *memory.Item) *loop.Item {
 // the input can use.
 func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in loop.Input) (loop.Facts, error) {
 	f, items, err := e.storeFacts(ctx, rc, item)
-	if err != nil || item == nil {
+	if err != nil {
 		return f, err
+	}
+	if item == nil {
+		if w := in.Webhook; w != nil && w.Event == "pull_request" && (w.Action == "opened" || w.Action == "ready_for_review") {
+			return f, e.handoffFacts(ctx, rc, items, w.Number, &f)
+		}
+		return f, nil
 	}
 	state := loop.State(item.State)
 
@@ -164,16 +170,53 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 	return f, nil
 }
 
+// handoffFacts reads a PR not yet in the loop for a handoff: which loop
+// issues its body closes, and, when that is exactly one, the issue as
+// Linked and the PR as GitHub has it now. The body only names the claim;
+// Transition decides from ids and chuck's record whether it counts.
+func (e *Engine) handoffFacts(ctx context.Context, rc *repoCtx, items []memory.Item, number int, f *loop.Facts) error {
+	if number <= 0 {
+		return nil
+	}
+	pr, err := rc.api.PullRequest(ctx, number)
+	if err != nil {
+		return err
+	}
+	var claimed *memory.Item
+	for _, n := range loop.ClosedIssues(pr.Body) {
+		for i := range items {
+			if it := &items[i]; it.Kind == memory.KindIssue && it.Number == n {
+				f.Claims = append(f.Claims, n)
+				claimed = it
+			}
+		}
+	}
+	if len(f.Claims) != 1 {
+		return nil
+	}
+	f.Linked = toLoop(claimed)
+	f.PR, err = e.prFactsOf(ctx, rc, pr, claimed.Number)
+	return err
+}
+
 // prFacts reads a PR as GitHub has it now.
 func (e *Engine) prFacts(ctx context.Context, rc *repoCtx, number, issue int) (*loop.PRFacts, error) {
 	pr, err := rc.api.PullRequest(ctx, number)
 	if err != nil {
 		return nil, err
 	}
+	return e.prFactsOf(ctx, rc, pr, issue)
+}
+
+// prFactsOf completes the facts of a PR already read.
+func (e *Engine) prFactsOf(ctx context.Context, rc *repoCtx, pr github.PR, issue int) (*loop.PRFacts, error) {
+	number := pr.Number
 	p := &loop.PRFacts{
-		Number: pr.Number, Open: pr.State == "open", Merged: pr.Merged,
-		HeadSHA: pr.Head.SHA, HeadRef: pr.Head.Ref, MergeSHA: pr.MergeSHA, AuthorID: pr.User.ID,
+		Number: pr.Number, Open: pr.State == "open", Merged: pr.Merged, Draft: pr.Draft,
+		HeadSHA: pr.Head.SHA, HeadRef: pr.Head.Ref, BaseRef: pr.Base.Ref, MergeSHA: pr.MergeSHA, AuthorID: pr.User.ID,
 		ClosesIssue: issue > 0 && loop.ClosesIssue(pr.Body, issue),
+		SameRepo: pr.Head.Repo != nil && pr.Base.Repo != nil && pr.Head.Repo.ID > 0 &&
+			pr.Head.Repo.ID == pr.Base.Repo.ID,
 	}
 	if !pr.Merged {
 		p.MergeSHA = ""

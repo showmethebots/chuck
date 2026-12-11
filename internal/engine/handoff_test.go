@@ -1,0 +1,105 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/showmethebots/chuck/internal/github"
+	"github.com/showmethebots/chuck/internal/memory"
+)
+
+const tinkerBot = int64(42)
+
+// handoffFixture has issue #12 building with tinker, and tinker's PR #13
+// on tinker/12-thing closing it.
+func handoffFixture(t *testing.T) (*fixture, *github.PR) {
+	t.Helper()
+	fx := builderFixture(t, map[string]string{"contents": "write", "pull_requests": "write", "issues": "write"})
+	if _, err := fx.store.Commit(fx.ctx, fx.now, memory.Change{
+		New: &memory.Item{RepoID: fx.repo.ID, Kind: "issue", Number: 12},
+		To:  "building", InputKind: "dashboard", Actor: "test", Builder: "tinker",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pr := fx.gh.openPR(13, 12)
+	pr.User = github.User{ID: tinkerBot, Login: "tinker-minion[bot]", Type: "Bot"}
+	pr.Head.Ref, pr.Base.Ref = "tinker/12-thing", "main"
+	pr.Head.Repo, pr.Base.Repo = &github.RepoRef{ID: repoGHID}, &github.RepoRef{ID: repoGHID}
+	return fx, pr
+}
+
+func prEvent(n int, sender int64, draft bool) string {
+	return fmt.Sprintf(`"number":%d,"pull_request":{"number":%d,"draft":%t,"head":{"sha":%q}},"sender":{"id":%d,"login":"x"}`,
+		n, n, draft, head, sender)
+}
+
+func TestReadyForReviewHandsOff(t *testing.T) {
+	fx, _ := handoffFixture(t)
+	w := fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	if !strings.Contains(w.Result, "issue#12 → in-pr") || !strings.Contains(w.Result, "pr#13 → review") {
+		t.Fatalf("webhook result %q", w.Result)
+	}
+	p := fx.item("pr", 13)
+	if p.State != "review" || p.IssueNumber != 12 || p.Builder != "tinker" {
+		t.Errorf("PR item %+v", p)
+	}
+	if got := fx.state("issue", 12); got != "in-pr" {
+		t.Errorf("issue %q; want in-pr", got)
+	}
+	if !slices.Equal(fx.lnch.launched, []string{"pr#13:review"}) {
+		t.Errorf("launched %v", fx.lnch.launched)
+	}
+	// A repeat delivery changes nothing.
+	fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	if len(fx.lnch.launched) != 1 {
+		t.Errorf("launched again: %v", fx.lnch.launched)
+	}
+}
+
+func TestHandoffNotTakenFromOthers(t *testing.T) {
+	cases := []struct {
+		name   string
+		action string
+		sender int64
+		draft  bool
+		setup  func(*fixture, *github.PR)
+		want   string
+	}{
+		{"human sender", "ready_for_review", human, false, nil, "not sent by a builder"},
+		{"stranger", "opened", stranger, false, nil, "not sent by a builder"},
+		{"draft", "opened", tinkerBot, true, nil, "opened as a draft"},
+		{"fork", "ready_for_review", tinkerBot, false, func(_ *fixture, p *github.PR) { p.Head.Repo = &github.RepoRef{ID: 999} }, "fork"},
+		{"deleted head repo", "ready_for_review", tinkerBot, false, func(_ *fixture, p *github.PR) { p.Head.Repo = nil }, "fork"},
+		{"chuck's branch", "ready_for_review", tinkerBot, false, func(_ *fixture, p *github.PR) { p.Head.Ref = "loop/issue-12" }, "is not under"},
+		{"closes nothing in the loop", "ready_for_review", tinkerBot, false, func(_ *fixture, p *github.PR) { p.Body = "Closes #77" }, "closes no issue"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fx, pr := handoffFixture(t)
+			if c.setup != nil {
+				c.setup(fx, pr)
+			}
+			w := fx.deliver("pull_request", c.action, prEvent(13, c.sender, c.draft))
+			if !strings.Contains(w.Result, c.want) {
+				t.Errorf("result %q; want %q", w.Result, c.want)
+			}
+			if got := fx.state("issue", 12); got != "building" {
+				t.Errorf("issue %q; want building", got)
+			}
+			if len(fx.lnch.launched) != 0 {
+				t.Errorf("launched %v", fx.lnch.launched)
+			}
+		})
+	}
+}
+
+func TestNonBuilderPRCostsNoRead(t *testing.T) {
+	fx, _ := handoffFixture(t)
+	before := fx.gh.count("PullRequest")
+	fx.deliver("pull_request", "opened", prEvent(13, stranger, false))
+	if n := fx.gh.count("PullRequest") - before; n != 0 {
+		t.Errorf("read the PR %d times for a non-builder", n)
+	}
+}

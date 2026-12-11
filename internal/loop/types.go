@@ -100,6 +100,19 @@ type Repo struct {
 	FullName  string
 	AppUserID int64   // chuck's App's bot user; it opens loop PRs
 	Humans    []int64 // config/chuck.yaml humans
+	// Builders are config/chuck.yaml's builder Apps. A handoff is trusted
+	// by their bot ids and branch prefixes.
+	Builders []config.Builder
+}
+
+// builderByBot is the builder whose bot user is id.
+func (r Repo) builderByBot(id int64) (config.Builder, bool) {
+	for _, b := range r.Builders {
+		if id > 0 && b.BotID == id {
+			return b, true
+		}
+	}
+	return config.Builder{}, false
 }
 
 func (r Repo) isHuman(id int64) bool {
@@ -140,6 +153,7 @@ type WebhookInput struct {
 	Number   int    // issue or PR number
 	SHA      string // PR head (pull_request), commit_id (review), head_sha (workflow_run)
 	Merged   bool   // pull_request.closed
+	Draft    bool   // pull_request.opened: the PR was opened as a draft
 	// pull_request_review.
 	ReviewState string // approved, changes_requested, commented
 	// workflow_run.
@@ -231,6 +245,10 @@ type Facts struct {
 	SuiteTests     []string // "#N AC-n" provenance of every test in the suite
 	SubIssuesKnown []int    // sub-issues already in the loop
 	SubIssues      []int    // the issue's sub-issues as GitHub lists them
+	// Claims are the loop issues that a PR not yet in the loop closes
+	// ("Closes #n"), for a handoff. Linked is that issue when there is
+	// exactly one.
+	Claims []int
 	// Build: the branch chuck named.
 	Branch string
 	PR     *PRFacts
@@ -245,11 +263,16 @@ type Facts struct {
 
 // PRFacts is the PR as GitHub has it now.
 type PRFacts struct {
-	Number        int
-	Open          bool
-	Merged        bool
-	HeadSHA       string
-	HeadRef       string
+	Number  int
+	Open    bool
+	Merged  bool
+	HeadSHA string
+	HeadRef string
+	BaseRef string
+	Draft   bool
+	// SameRepo is the PR's head branch living in this repository, not in
+	// a fork. A deleted head repository counts as a fork.
+	SameRepo      bool
 	MergeSHA      string
 	AuthorID      int64
 	ClosesIssue   bool // the body or a closing keyword references the issue
