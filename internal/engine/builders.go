@@ -81,6 +81,12 @@ func (e *Engine) builderPermissions(ctx context.Context, rc *repoCtx) map[string
 		}
 		refusal, transient := e.checkBuilder(ctx, rc, b)
 		out[name] = refusal
+		if ctx.Err() != nil {
+			// The input ended mid-read (a dashboard request closed, a worker
+			// hung up): its failure says nothing about the builder, and
+			// caching it would refuse the builder to every other input.
+			continue
+		}
 		ttl := builderCheckTTL
 		if transient {
 			ttl = builderRetryTTL

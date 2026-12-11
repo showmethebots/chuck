@@ -358,3 +358,26 @@ func TestTransientReadOfARealClientTimeout(t *testing.T) {
 		t.Errorf("timedOut %v, transientRead %v; want both true", timedOut(err), transientRead(err))
 	}
 }
+
+// A read cut short by its input's context ending is not cached, so it
+// cannot refuse the builder to every other input.
+func TestBuilderReadOfAnEndedInputIsNotCached(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(fx.ctx)
+	cancel()
+	fx.gh.setFail("UserByID", context.Canceled)
+	if p := fx.e.builderPermissions(ctx, rc); p["tinker"] == "" {
+		t.Fatalf("permissions %v; want a refusal", p)
+	}
+	if _, ok := fx.e.builderChecks[42]; ok {
+		t.Fatal("cached a read whose input ended")
+	}
+	fx.gh.setFail("UserByID", nil)
+	if p := fx.e.builderPermissions(fx.ctx, rc); p["tinker"] != "" {
+		t.Errorf("next input: %v; want tinker passed", p)
+	}
+}
