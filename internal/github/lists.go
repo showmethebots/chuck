@@ -334,3 +334,22 @@ func (a *App) Bot(ctx context.Context) (User, error) {
 	}
 	return u, nil
 }
+
+// AppInfo is a GitHub App as its public endpoint shows it.
+type AppInfo struct {
+	ID          int64             `json:"id"`
+	Slug        string            `json:"slug"`
+	Permissions map[string]string `json:"permissions"`
+}
+
+// AppBySlug reads a public App by its slug, for the builder permission
+// check (#73). GitHub returns 404 for a private App.
+func (c *Client) AppBySlug(ctx context.Context, slug string) (AppInfo, error) {
+	var a AppInfo
+	s, err := segment(slug)
+	if err != nil {
+		return a, err
+	}
+	err = c.call(ctx, http.MethodGet, "/apps/"+s, nil, &a)
+	return a, err
+}

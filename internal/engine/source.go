@@ -31,6 +31,7 @@ type RepoAPI interface {
 	DispatchRuns(ctx context.Context, workflow string, since time.Time) ([]github.WorkflowRun, error)
 	ReadFile(ctx context.Context, path, ref string) (github.Blob, error)
 	UserByID(ctx context.Context, id int64) (github.User, error)
+	AppBySlug(ctx context.Context, slug string) (github.AppInfo, error)
 
 	AddLabel(ctx context.Context, number int, label string) error
 	RemoveLabel(ctx context.Context, number int, label string) error

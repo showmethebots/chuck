@@ -72,6 +72,10 @@ type fakeGitHub struct {
 	merged    []string
 	dispatch  []string
 	nextID    int64
+	// users and apps answer UserByID and AppBySlug; an unknown slug is
+	// GitHub's 404, as for a private App.
+	users map[int64]github.User
+	apps  map[string]github.AppInfo
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -81,6 +85,7 @@ func newFakeGitHub() *fakeGitHub {
 		reviews: map[int][]github.Review{}, runs: map[string][]github.CheckRun{},
 		statuses: map[string][]github.Status{}, wfRuns: map[string][]github.WorkflowRun{},
 		fail: map[string]error{}, calls: map[string]int{},
+		users: map[int64]github.User{}, apps: map[string]github.AppInfo{},
 	}
 }
 
@@ -305,7 +310,25 @@ func (f *fakeGitHub) UserByID(_ context.Context, id int64) (github.User, error) 
 	if err := f.enter("UserByID"); err != nil {
 		return github.User{}, err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u, ok := f.users[id]; ok {
+		return u, nil
+	}
 	return github.User{ID: id, Login: "cwinters8"}, nil
+}
+
+func (f *fakeGitHub) AppBySlug(_ context.Context, slug string) (github.AppInfo, error) {
+	if err := f.enter("AppBySlug"); err != nil {
+		return github.AppInfo{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, ok := f.apps[slug]
+	if !ok {
+		return github.AppInfo{}, &github.APIError{Status: 404, Method: "GET", Path: "/apps/" + slug, Message: "Not Found"}
+	}
+	return a, nil
 }
 
 // RepoAPI writes.

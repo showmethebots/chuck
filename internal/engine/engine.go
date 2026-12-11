@@ -96,6 +96,8 @@ type Engine struct {
 	logins     map[int64]string       // human id → login, for mentions
 	configs    map[int64]*config.Loop // repo id → parsed loop.json, by config sha
 	configSHA  map[int64]string
+	// builderChecks caches the builder permission check by bot id.
+	builderChecks map[int64]builderCheck
 }
 
 type hookFailure struct {

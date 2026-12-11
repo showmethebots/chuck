@@ -79,3 +79,9 @@ not list makes the repo's config invalid (`chuck validate` reports it too).
 In a repo with no builders, approved issues wait in `unstaffed` until one
 is named. Otherwise chuck assigns each ready issue the builder with the
 fewest active items, once it has checked that builder App's permissions.
+chuck reads them from GitHub's public App endpoint, using the login of
+`bot_id`. It refuses the builder, and escalates the issue with the reason,
+when that App is not `app_id`, when the read fails (a private App is a
+404), or when it holds `statuses`, `checks: write`, `actions: write`,
+`workflows` or `administration`. A read is trusted for 15 minutes. So a
+builder App must be public.
