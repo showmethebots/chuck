@@ -22,7 +22,10 @@ const builderCheckTTL = 15 * time.Minute
 // actions write would let it dispatch deploy-prod with its own head, and
 // workflows or administration would let it change what guards the repo.
 // organization_administration write manages org rulesets, their bypass
-// list and required checks, so it is refused too.
+// list and required checks, so it is refused too. Org rulesets can target
+// repos by custom property, so repository_custom_properties write or any
+// organization_custom_properties would let it move the repo out from
+// under a ruleset.
 var forbiddenBuilderPermissions = []struct{ name, level string }{
 	{"statuses", ""},
 	{"checks", "write"},
@@ -30,6 +33,8 @@ var forbiddenBuilderPermissions = []struct{ name, level string }{
 	{"workflows", ""},
 	{"administration", ""},
 	{"organization_administration", "write"},
+	{"repository_custom_properties", "write"},
+	{"organization_custom_properties", ""},
 }
 
 type builderCheck struct {

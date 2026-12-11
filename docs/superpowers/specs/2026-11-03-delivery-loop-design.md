@@ -467,12 +467,15 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     as its expected source, so a status or check run named `chuck/loop`
     from any other App or user does not satisfy it.
   - A builder App holds no `statuses`, no `checks` write, no `actions`
-    write, no `workflows`, no `administration` and no
-    `organization_administration` write, and is not a bypass actor on any
-    ruleset. `actions` write would let it dispatch `deploy-prod` with its
-    own unreviewed head as `sha`, `workflows` would let it push a workflow
-    that runs with the repo's secrets, and `organization_administration`
-    write would let it edit the org rulesets that guard the repo. Before
+    write, no `workflows`, no `administration`, no
+    `organization_administration` write, no `repository_custom_properties`
+    write and no `organization_custom_properties`, and is not a bypass
+    actor on any ruleset. `actions` write would let it dispatch
+    `deploy-prod` with its own unreviewed head as `sha`, `workflows` would
+    let it push a workflow that runs with the repo's secrets,
+    `organization_administration` write would let it edit the org rulesets
+    that guard the repo, and the custom-property permissions would let it
+    change the property an org ruleset targets the repo by. Before
     it assigns a builder, chuck reads that App's permissions from GitHub's
     public App endpoint (by the login of its `bot_id`) and refuses one
     that asks for any of them, escalating the issue with the reason. A
@@ -961,7 +964,8 @@ GitHub drives one issue from intake to done.
   its builders; skills vendored and profile current.
 - Each builder: listed in `config/chuck.yaml`, and its App installed on
   the repo with no `statuses`, `checks` write, `actions` write,
-  `workflows`, `administration` or `organization_administration` write
+  `workflows`, `administration`, `organization_administration` write,
+  `repository_custom_properties` write or `organization_custom_properties`
   and as no bypass actor (see "Builders").
 - Manual steps in `docs/phase-0-human-steps.md` (replacing the Phase 1
   document) in the order they become possible.

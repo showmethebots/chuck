@@ -83,6 +83,8 @@ items; when none passes, the issue escalates with each builder's reason.
 chuck reads them from GitHub's public App endpoint, using the login of
 `bot_id`. It refuses a builder when that App is not `app_id`, when the
 read fails (a private App is a 404), or when it holds `statuses`,
-`checks: write`, `actions: write`, `workflows`, `administration` or
-`organization_administration: write` (it manages org rulesets). A read is
+`checks: write`, `actions: write`, `workflows`, `administration`,
+`organization_administration: write` (it manages org rulesets),
+`repository_custom_properties: write` or `organization_custom_properties`
+(org rulesets can target a repo by custom property). A read is
 trusted for 15 minutes. So a builder App must be public.
