@@ -1,28 +1,32 @@
 /*
- * chuck dashboard. The tokens below carry the Show Me The Bots names
- * (ink, paper, hot, volt). Their values are PLACEHOLDERS until the real
- * ones are copied from orionsbelt-dev/marketing, which this change could
- * not read; replace only the :root blocks when they are.
+ * chuck dashboard. The light tokens are the Show Me The Bots brand values,
+ * copied from the marketing site's stylesheet (showmethebots/marketing,
+ * styles.css at 3de5bec). The site has no dark theme, so the dark block
+ * uses the colors its dark panels use. "Inter Display" is not served here
+ * (the CSP allows only chuck's own files), so titles use the system stack
+ * unless it is installed.
  */
 :root {
-  --ink: #111111;
-  --paper: #ffffff;
-  --hot: #d6336c;
-  --volt: #c8f000;
-  --muted: #6b6b6b;
-  --line: #dddddd;
-  --font-title: "Inter Display", "Inter", system-ui, sans-serif;
-  --font-body: "Inter", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --pop: 4px 4px 0 var(--ink);
+  --ink: #0d0d12;
+  --paper: #fbf8f1;
+  --hot: #ff4d1c;
+  --hot-text: #b5330c; /* --hot darkened for text: 5.75:1 on --paper */
+  --volt: #c8f135;
+  --muted: #555362;
+  --line: #ded6c4;
+  --font-title: "Inter Display", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --pop: 6px 6px 0 var(--ink);
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #f2f2f2;
-    --paper: #121212;
-    --muted: #9a9a9a;
-    --line: #333333;
+    --ink: #fbf8f1;
+    --paper: #0d0d12;
+    --hot-text: var(--hot); /* 5.84:1 on the dark paper */
+    --muted: #8c8ca0;
+    --line: #2a2a38;
   }
 }
 * { box-sizing: border-box; }
@@ -49,10 +53,10 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
 dt { color: var(--muted); }
 dd { margin: 0; }
 .empty { color: var(--muted); }
-.state-needs-human { color: var(--hot); }
+.state-needs-human { color: var(--hot-text); }
 .evidence { list-style: none; padding: 0; }
 .evidence img { display: block; max-width: 20rem; max-height: 12rem; border: 1px solid var(--line); margin-bottom: .3rem; }
-button { font: inherit; background: var(--volt); color: #111111; border: 2px solid var(--ink); padding: .15rem .7rem; cursor: pointer; }
+button { font: inherit; background: var(--volt); color: #0d0d12; border: 2px solid var(--ink); padding: .15rem .7rem; cursor: pointer; }
 
 /* Action forms and the refused-press notice. */
 form.act { display: inline-block; margin: 0 .5rem .5rem 0; }
