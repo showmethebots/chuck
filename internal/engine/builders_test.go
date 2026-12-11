@@ -62,6 +62,9 @@ func TestBuilderPermissionRefusals(t *testing.T) {
 		{"actions write", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["actions"] = "write" }, "its App holds actions: write"},
 		{"workflows", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["workflows"] = "write" }, "its App holds workflows: write"},
 		{"administration", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["administration"] = "read" }, "its App holds administration: read"},
+		{"org administration write", func(fx *fixture) {
+			fx.gh.apps["tinker-minion"].Permissions["organization_administration"] = "write"
+		}, "its App holds organization_administration: write"},
 		{"two at once, sorted", func(fx *fixture) {
 			fx.gh.apps["tinker-minion"].Permissions["workflows"] = "write"
 			fx.gh.apps["tinker-minion"].Permissions["actions"] = "write"

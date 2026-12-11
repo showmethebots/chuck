@@ -21,12 +21,15 @@ const builderCheckTTL = 15 * time.Minute
 // "Builders". statuses or checks write would let it forge chuck/loop,
 // actions write would let it dispatch deploy-prod with its own head, and
 // workflows or administration would let it change what guards the repo.
+// organization_administration write manages org rulesets, their bypass
+// list and required checks, so it is refused too.
 var forbiddenBuilderPermissions = []struct{ name, level string }{
 	{"statuses", ""},
 	{"checks", "write"},
 	{"actions", "write"},
 	{"workflows", ""},
 	{"administration", ""},
+	{"organization_administration", "write"},
 }
 
 type builderCheck struct {

@@ -83,5 +83,6 @@ chuck reads them from GitHub's public App endpoint, using the login of
 `bot_id`. It refuses the builder, and escalates the issue with the reason,
 when that App is not `app_id`, when the read fails (a private App is a
 404), or when it holds `statuses`, `checks: write`, `actions: write`,
-`workflows` or `administration`. A read is trusted for 15 minutes. So a
+`workflows`, `administration` or `organization_administration: write`
+(it manages org rulesets). A read is trusted for 15 minutes. So a
 builder App must be public.
