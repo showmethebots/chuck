@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -185,7 +186,7 @@ func TestBuilderReadRetriesABlip(t *testing.T) {
 	}
 }
 
-func TestBuilderReadFailureIsNotCached(t *testing.T) {
+func TestBuilderReadFailureIsCachedBriefly(t *testing.T) {
 	fx := builderFixture(t, map[string]string{"contents": "write"})
 	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
 	if err != nil {
@@ -198,10 +199,18 @@ func TestBuilderReadFailureIsNotCached(t *testing.T) {
 	if n, want := fx.gh.count("UserByID"), 1+len(builderReadWaits); n != want {
 		t.Errorf("UserByID called %d times; want %d", n, want)
 	}
-	// Within the TTL, the next input reads again rather than trusting the
-	// failure, and passes once GitHub answers.
+	// GitHub recovers. Within builderRetryTTL the failure stands, so an
+	// outage costs one read per builder, not one per item; after it chuck
+	// reads again, well inside builderCheckTTL.
 	fx.gh.setFail("UserByID", nil)
-	fx.now = fx.now.Add(time.Minute)
+	fx.now = fx.now.Add(builderRetryTTL - time.Second)
+	if p := fx.e.builderPermissions(fx.ctx, rc); p["tinker"] == "" {
+		t.Errorf("within builderRetryTTL: %v; want the failure to stand", p)
+	}
+	if n, want := fx.gh.count("UserByID"), 1+len(builderReadWaits); n != want {
+		t.Errorf("UserByID called %d times within builderRetryTTL; want %d", n, want)
+	}
+	fx.now = fx.now.Add(2 * time.Second)
 	if p := fx.e.builderPermissions(fx.ctx, rc); p["tinker"] != "" {
 		t.Errorf("after GitHub recovered: %v; want tinker passed", p)
 	}
@@ -294,5 +303,37 @@ func TestBuilderCheckWithoutAClock(t *testing.T) {
 	}
 	if p := fx.e.builderPermissions(fx.ctx, rc); p["tinker"] != "" {
 		t.Errorf("permissions %v; want tinker passed", p)
+	}
+}
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "Client.Timeout exceeded" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }
+
+func TestBuilderReadDoesNotRetryATimeout(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	fx.e.sleepFn = func(context.Context, time.Duration) error {
+		t.Error("slept before retrying a timeout")
+		return nil
+	}
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.gh.setFail("AppBySlug", fmt.Errorf("get app: %w", timeoutErr{}))
+	if p := fx.e.builderPermissions(fx.ctx, rc); p["tinker"] == "" {
+		t.Fatalf("permissions %v; want a refusal", p)
+	}
+	if n := fx.gh.count("AppBySlug"); n != 1 {
+		t.Errorf("AppBySlug called %d times; want 1", n)
+	}
+	if !transientRead(timeoutErr{}) {
+		t.Error("a timeout is not transient")
+	}
+	// It is cached only briefly.
+	if c := fx.e.builderChecks[42]; c.ttl != builderRetryTTL {
+		t.Errorf("cached for %v; want %v", c.ttl, builderRetryTTL)
 	}
 }

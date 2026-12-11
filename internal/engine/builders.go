@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,6 +19,12 @@ import (
 // permissions at any time; a fresh read every 15 minutes bounds how long
 // chuck assigns on a stale pass.
 const builderCheckTTL = 15 * time.Minute
+
+// builderRetryTTL is how long chuck trusts a read that still failed for a
+// transient reason after its retries. It is short so a blip clears soon,
+// and not zero so an outage costs one read per builder, not one per item:
+// the check runs for every input while the engine holds its lock.
+const builderRetryTTL = 2 * time.Minute
 
 // forbiddenBuilderPermissions are the permissions a builder App may not
 // hold, at any level unless the level is named: see the spec's
@@ -48,14 +55,14 @@ var builderReadWaits = []time.Duration{500 * time.Millisecond, 2 * time.Second}
 type builderCheck struct {
 	refusal string // "" passed
 	at      time.Time
+	ttl     time.Duration
 }
 
 // builderPermissions is the permission check for each builder the repo's
 // loop.json names, read through the cache: "" passed, anything else is
 // why chuck refuses it. A failed read is a refusal; chuck assigns only a
 // builder whose permissions it has seen. A read that still fails for a
-// transient reason after its retries is not cached, so the next input
-// reads again instead of trusting the failure for builderCheckTTL.
+// transient reason after its retries is trusted only for builderRetryTTL.
 func (e *Engine) builderPermissions(ctx context.Context, rc *repoCtx) map[string]string {
 	if rc.cfg == nil || len(rc.cfg.Builders) == 0 {
 		return nil
@@ -68,20 +75,20 @@ func (e *Engine) builderPermissions(ctx context.Context, rc *repoCtx) map[string
 			continue
 		}
 		now := e.now()
-		if c, ok := e.builderChecks[b.BotID]; ok && now.Sub(c.at) < builderCheckTTL && now.Sub(c.at) >= 0 {
+		if c, ok := e.builderChecks[b.BotID]; ok && now.Sub(c.at) < c.ttl && now.Sub(c.at) >= 0 {
 			out[name] = c.refusal
 			continue
 		}
 		refusal, transient := e.checkBuilder(ctx, rc, b)
 		out[name] = refusal
+		ttl := builderCheckTTL
 		if transient {
-			delete(e.builderChecks, b.BotID)
-			continue
+			ttl = builderRetryTTL
 		}
 		if e.builderChecks == nil {
 			e.builderChecks = map[int64]builderCheck{}
 		}
-		e.builderChecks[b.BotID] = builderCheck{refusal: refusal, at: now}
+		e.builderChecks[b.BotID] = builderCheck{refusal: refusal, at: now, ttl: ttl}
 	}
 	return out
 }
@@ -141,7 +148,9 @@ func (e *Engine) checkBuilder(ctx context.Context, rc *repoCtx, b config.Builder
 func (e *Engine) readBuilder(ctx context.Context, read func() error) error {
 	err := read()
 	for _, d := range builderReadWaits {
-		if err == nil || !transientRead(err) {
+		// A timeout already waited out the client's own limit; another try
+		// would only hold the engine's lock longer.
+		if err == nil || !transientRead(err) || timedOut(err) {
 			return err
 		}
 		if e.sleep(ctx, d) != nil {
@@ -165,6 +174,12 @@ func (e *Engine) sleep(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// timedOut says whether a read got no answer in time.
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // transientRead says whether a failed GitHub read may pass if tried
