@@ -86,5 +86,7 @@ read fails (a private App is a 404), or when it holds `statuses`,
 `checks: write`, `actions: write`, `workflows`, `administration`,
 `organization_administration: write` (it manages org rulesets),
 `repository_custom_properties: write` or `organization_custom_properties`
-(org rulesets can target a repo by custom property). A read is
-trusted for 15 minutes. So a builder App must be public.
+(org rulesets can target a repo by custom property). A read that fails
+with a 5xx, a rate limit or no answer is tried twice more, and if it still
+fails it refuses the builder for that input only, so the next one reads
+again. Any other read is trusted for 15 minutes. So a builder App must be public.

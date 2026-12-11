@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +18,7 @@ func builderFixture(t *testing.T, perms map[string]string) *fixture {
 	t.Helper()
 	fx := newFixture(t)
 	fx.e.Builders = []config.Builder{{Name: "tinker", AppID: 41, BotID: 42, BranchPrefix: "tinker/"}}
+	fx.e.sleepFn = func(context.Context, time.Duration) error { return nil }
 	fx.gh.loopJSON = strings.Replace(validLoop, `"default_branch": "main",`, `"default_branch": "main", "builders": ["tinker"],`, 1)
 	fx.gh.users[42] = github.User{ID: 42, Login: "tinker-minion[bot]", Type: "Bot"}
 	fx.gh.apps["tinker-minion"] = github.AppInfo{ID: 41, Slug: "tinker-minion", Permissions: perms}
@@ -145,5 +149,150 @@ func TestNoBuilderReadWithoutBuilders(t *testing.T) {
 	fx.tick()
 	if n := fx.gh.count("AppBySlug"); n != 0 {
 		t.Errorf("AppBySlug called %d times for a repo with no builders", n)
+	}
+}
+
+// apiErr is GitHub answering a read of the tinker App with status.
+func apiErr(status int) error {
+	return &github.APIError{Status: status, Method: "GET", Path: "/apps/tinker-minion", Message: http.StatusText(status)}
+}
+
+func TestBuilderReadRetriesABlip(t *testing.T) {
+	for _, status := range []int{http.StatusBadGateway, http.StatusTooManyRequests, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			fx := builderFixture(t, map[string]string{"contents": "write"})
+			var waits []time.Duration
+			fx.e.sleepFn = func(_ context.Context, d time.Duration) error {
+				waits = append(waits, d)
+				fx.gh.setFail("AppBySlug", nil) // GitHub recovers
+				return nil
+			}
+			fx.gh.setFail("AppBySlug", apiErr(status))
+			fx.seed("issue", 12, 0, "unstaffed")
+			for i := 0; i < 3 && fx.state("issue", 12) != "building"; i++ {
+				fx.tick()
+			}
+			if got := fx.state("issue", 12); got != "building" {
+				t.Fatalf("state %q (%s); want building after a retry", got, lastReason(t, fx, "issue", 12))
+			}
+			if n := fx.gh.count("AppBySlug"); n != 2 {
+				t.Errorf("AppBySlug called %d times; want 2", n)
+			}
+			if len(waits) != 1 || waits[0] != builderReadWaits[0] {
+				t.Errorf("waits %v; want [%v]", waits, builderReadWaits[0])
+			}
+		})
+	}
+}
+
+func TestBuilderReadFailureIsNotCached(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.gh.setFail("UserByID", errBoom)
+	if p := fx.e.builderPermissions(fx.ctx, rc); !strings.Contains(p["tinker"], "could not read its bot user") {
+		t.Fatalf("permissions %v; want a read refusal", p)
+	}
+	if n, want := fx.gh.count("UserByID"), 1+len(builderReadWaits); n != want {
+		t.Errorf("UserByID called %d times; want %d", n, want)
+	}
+	// Within the TTL, the next input reads again rather than trusting the
+	// failure, and passes once GitHub answers.
+	fx.gh.setFail("UserByID", nil)
+	fx.now = fx.now.Add(time.Minute)
+	if p := fx.e.builderPermissions(fx.ctx, rc); p["tinker"] != "" {
+		t.Errorf("after GitHub recovered: %v; want tinker passed", p)
+	}
+}
+
+func TestBuilderReadAnswersAreNotRetried(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	fx.e.sleepFn = func(context.Context, time.Duration) error {
+		t.Error("slept before retrying an answer")
+		return nil
+	}
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A private App is GitHub's 404: one read, and it is cached.
+	delete(fx.gh.apps, "tinker-minion")
+	for i := 0; i < 2; i++ {
+		if p := fx.e.builderPermissions(fx.ctx, rc); !strings.Contains(p["tinker"], "could not read its App's permissions") {
+			t.Fatalf("permissions %v; want a read refusal", p)
+		}
+	}
+	if n := fx.gh.count("AppBySlug"); n != 1 {
+		t.Errorf("AppBySlug called %d times; want 1", n)
+	}
+}
+
+func TestBuilderReadStopsWhenTheContextEnds(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	fx.e.sleepFn = func(context.Context, time.Duration) error { return context.Canceled }
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.gh.setFail("AppBySlug", apiErr(http.StatusServiceUnavailable))
+	if p := fx.e.builderPermissions(fx.ctx, rc); p["tinker"] == "" {
+		t.Fatalf("permissions %v; want a refusal", p)
+	}
+	if n := fx.gh.count("AppBySlug"); n != 1 {
+		t.Errorf("AppBySlug called %d times; want 1", n)
+	}
+}
+
+func TestTransientRead(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{apiErr(500), true},
+		{apiErr(502), true},
+		{apiErr(429), true},
+		{apiErr(403), true},
+		{apiErr(404), false},
+		{apiErr(401), false},
+		{apiErr(422), false},
+		{errBoom, true},
+		{context.Canceled, false},
+		{context.DeadlineExceeded, false},
+		{errors.Join(errBoom, context.Canceled), false},
+	}
+	for _, c := range cases {
+		if got := transientRead(c.err); got != c.want {
+			t.Errorf("transientRead(%v) = %v; want %v", c.err, got, c.want)
+		}
+	}
+}
+
+func TestEngineSleepEndsWithTheContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	if err := (&Engine{}).sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Errorf("sleep err %v; want context.Canceled", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Error("sleep did not end with its context")
+	}
+	if err := (&Engine{}).sleep(context.Background(), time.Millisecond); err != nil {
+		t.Errorf("sleep err %v", err)
+	}
+}
+
+// cmd/chuck sets no Now, so the check must use the engine's clock helper.
+func TestBuilderCheckWithoutAClock(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	fx.e.Now = nil
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := fx.e.builderPermissions(fx.ctx, rc); p["tinker"] != "" {
+		t.Errorf("permissions %v; want tinker passed", p)
 	}
 }

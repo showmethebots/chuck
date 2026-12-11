@@ -482,7 +482,9 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     that passed; when none passes, it escalates the issue with each
     builder's reason. A read that fails, including the 404 GitHub returns
     for a private App, is a refusal too: chuck assigns only a builder
-    whose permissions it has seen.
+    whose permissions it has seen. A read that fails with a 5xx, a rate
+    limit or no answer is retried twice within the input, and one that
+    still fails is not cached, so the next input reads again.
 - **No App approval counts.** chuck and its workers never post an
   `APPROVE` review, and a builder's approval is not a human's (its
   `bot_id` may not be in `humans`). A ruleset cannot say whose approval

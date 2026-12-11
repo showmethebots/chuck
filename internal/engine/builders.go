@@ -2,12 +2,15 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/github"
 )
 
 // builderCheckTTL is how long chuck trusts one read of a builder App's
@@ -37,6 +40,11 @@ var forbiddenBuilderPermissions = []struct{ name, level string }{
 	{"organization_custom_properties", ""},
 }
 
+// builderReadWaits are the pauses before each retry of a builder read
+// that failed for a reason that may pass (a 5xx, a rate limit, no answer
+// at all), so one blip does not refuse every builder at once.
+var builderReadWaits = []time.Duration{500 * time.Millisecond, 2 * time.Second}
+
 type builderCheck struct {
 	refusal string // "" passed
 	at      time.Time
@@ -45,7 +53,9 @@ type builderCheck struct {
 // builderPermissions is the permission check for each builder the repo's
 // loop.json names, read through the cache: "" passed, anything else is
 // why chuck refuses it. A failed read is a refusal; chuck assigns only a
-// builder whose permissions it has seen.
+// builder whose permissions it has seen. A read that still fails for a
+// transient reason after its retries is not cached, so the next input
+// reads again instead of trusting the failure for builderCheckTTL.
 func (e *Engine) builderPermissions(ctx context.Context, rc *repoCtx) map[string]string {
 	if rc.cfg == nil || len(rc.cfg.Builders) == 0 {
 		return nil
@@ -57,17 +67,21 @@ func (e *Engine) builderPermissions(ctx context.Context, rc *repoCtx) map[string
 			out[name] = "it is not in chuck.yaml"
 			continue
 		}
-		now := e.Now()
+		now := e.now()
 		if c, ok := e.builderChecks[b.BotID]; ok && now.Sub(c.at) < builderCheckTTL && now.Sub(c.at) >= 0 {
 			out[name] = c.refusal
 			continue
 		}
-		refusal := e.checkBuilder(ctx, rc, b)
+		refusal, transient := e.checkBuilder(ctx, rc, b)
+		out[name] = refusal
+		if transient {
+			delete(e.builderChecks, b.BotID)
+			continue
+		}
 		if e.builderChecks == nil {
 			e.builderChecks = map[int64]builderCheck{}
 		}
 		e.builderChecks[b.BotID] = builderCheck{refusal: refusal, at: now}
-		out[name] = refusal
 	}
 	return out
 }
@@ -85,23 +99,27 @@ func (e *Engine) builder(name string) (config.Builder, bool) {
 // the login of its bot_id, and refuses it if the App is not app_id or
 // holds a forbidden permission. The refusal text names only what chuck
 // configured and what GitHub's permission map says, never a raw error.
-func (e *Engine) checkBuilder(ctx context.Context, rc *repoCtx, b config.Builder) string {
-	u, err := rc.api.UserByID(ctx, b.BotID)
+// transient says the refusal is a read that still failed, after its
+// retries, for a reason that may pass.
+func (e *Engine) checkBuilder(ctx context.Context, rc *repoCtx, b config.Builder) (refusal string, transient bool) {
+	var u github.User
+	err := e.readBuilder(ctx, func() (err error) { u, err = rc.api.UserByID(ctx, b.BotID); return err })
 	if err != nil {
 		e.Log.Warn("builder check: read bot user", "builder", b.Name, "bot_id", b.BotID, "err", err.Error())
-		return fmt.Sprintf("chuck could not read its bot user %d", b.BotID)
+		return fmt.Sprintf("chuck could not read its bot user %d", b.BotID), transientRead(err)
 	}
 	slug, isBot := strings.CutSuffix(u.Login, "[bot]")
 	if !isBot || slug == "" || u.ID != b.BotID {
-		return fmt.Sprintf("its bot_id %d is not an App's bot user", b.BotID)
+		return fmt.Sprintf("its bot_id %d is not an App's bot user", b.BotID), false
 	}
-	app, err := rc.api.AppBySlug(ctx, slug)
+	var app github.AppInfo
+	err = e.readBuilder(ctx, func() (err error) { app, err = rc.api.AppBySlug(ctx, slug); return err })
 	if err != nil {
 		e.Log.Warn("builder check: read App", "builder", b.Name, "slug", slug, "err", err.Error())
-		return fmt.Sprintf("chuck could not read its App's permissions (a private App cannot be read) for bot_id %d", b.BotID)
+		return fmt.Sprintf("chuck could not read its App's permissions (a private App cannot be read) for bot_id %d", b.BotID), transientRead(err)
 	}
 	if app.ID != b.AppID {
-		return fmt.Sprintf("its bot_id %d belongs to App %d, not app_id %d", b.BotID, app.ID, b.AppID)
+		return fmt.Sprintf("its bot_id %d belongs to App %d, not app_id %d", b.BotID, app.ID, b.AppID), false
 	}
 	var held []string
 	for _, p := range forbiddenBuilderPermissions {
@@ -112,10 +130,56 @@ func (e *Engine) checkBuilder(ctx context.Context, rc *repoCtx, b config.Builder
 		held = append(held, p.name+": "+sanitizeLevel(level))
 	}
 	if len(held) == 0 {
-		return ""
+		return "", false
 	}
 	slices.Sort(held)
-	return "its App holds " + strings.Join(held, ", ")
+	return "its App holds " + strings.Join(held, ", "), false
+}
+
+// readBuilder runs one builder read, trying it again after each of
+// builderReadWaits while it fails for a transient reason.
+func (e *Engine) readBuilder(ctx context.Context, read func() error) error {
+	err := read()
+	for _, d := range builderReadWaits {
+		if err == nil || !transientRead(err) {
+			return err
+		}
+		if e.sleep(ctx, d) != nil {
+			return err
+		}
+		err = read()
+	}
+	return err
+}
+
+// sleep waits d, or until ctx ends. Tests replace it through sleepFn.
+func (e *Engine) sleep(ctx context.Context, d time.Duration) error {
+	if e.sleepFn != nil {
+		return e.sleepFn(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// transientRead says whether a failed GitHub read may pass if tried
+// again: a 5xx, a rate limit (403 or 429), or no answer at all. Any other
+// status, above all the 404 of a private App, is GitHub's answer.
+func transientRead(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var apiErr *github.APIError
+	if !errors.As(err, &apiErr) {
+		return true
+	}
+	s := apiErr.Status
+	return s >= 500 || s == http.StatusTooManyRequests || s == http.StatusForbidden
 }
 
 // sanitizeLevel keeps a permission level GitHub returned to the words it

@@ -98,6 +98,8 @@ type Engine struct {
 	configSHA  map[int64]string
 	// builderChecks caches the builder permission check by bot id.
 	builderChecks map[int64]builderCheck
+	// sleepFn replaces the wait between builder read retries in tests.
+	sleepFn func(ctx context.Context, d time.Duration) error
 }
 
 type hookFailure struct {
