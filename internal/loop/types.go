@@ -7,7 +7,7 @@ import (
 )
 
 // State is where an item is in the loop. The values are the CHECK list on
-// items.state in migration 0004.
+// items.state in migrations 0004 and 0007.
 type State string
 
 const (
@@ -15,9 +15,11 @@ const (
 	StateAwaitingApproval     State = "awaiting-approval"
 	StateNeedsHuman           State = "needs-human"
 	StateReady                State = "ready"
+	StateUnstaffed            State = "unstaffed" // approved, but the repo names no builder
 	StateBuilding             State = "building"
 	StateInPR                 State = "in-pr"
 	StateReview               State = "review"
+	StateChangesRequested     State = "changes-requested" // a review found something; waiting for the builder
 	StateSweep                State = "sweep"
 	StateAwaitingMerge        State = "awaiting-merge"
 	StateMerging              State = "merging"
@@ -31,15 +33,15 @@ const (
 
 // States lists every state.
 var States = []State{
-	StateIntake, StateAwaitingApproval, StateNeedsHuman, StateReady, StateBuilding, StateInPR,
-	StateReview, StateSweep, StateAwaitingMerge, StateMerging, StateMerged, StateValidating,
+	StateIntake, StateAwaitingApproval, StateNeedsHuman, StateReady, StateUnstaffed, StateBuilding, StateInPR,
+	StateReview, StateChangesRequested, StateSweep, StateAwaitingMerge, StateMerging, StateMerged, StateValidating,
 	StateAwaitingProdApproval, StatePromoting, StateDone, StateClosed,
 }
 
 // Active reports whether a state counts against wip_limit.
 func (s State) Active() bool {
 	switch s {
-	case StateBuilding, StateReview, StateSweep, StateMerging, StateMerged, StateValidating, StatePromoting:
+	case StateBuilding, StateReview, StateChangesRequested, StateSweep, StateMerging, StateMerged, StateValidating, StatePromoting:
 		return true
 	}
 	return false

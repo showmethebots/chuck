@@ -115,6 +115,9 @@ type Item struct {
 	StateSince    time.Time
 	EscalatedFrom string
 	PendingStage  string
+	Builder       string    // the builder chuck assigned; "" if none
+	NudgedAt      time.Time // when chuck nudged the builder in this state; zero if not
+	Criteria      string    // the issue body as approved; "" before approval
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -233,9 +236,10 @@ func applyChange(ctx context.Context, tx *sql.Tx, at time.Time, c Change) (itemI
 	res, err := tx.ExecContext(ctx, `UPDATE items SET
 		state = ?,
 		state_since = CASE WHEN state = ? THEN state_since ELSE ? END,
-		escalated_from = ?, pending_stage = ?, updated_at = ?
+		escalated_from = ?, pending_stage = ?, updated_at = ?,
+		nudged_at = CASE WHEN state = ? THEN nudged_at ELSE NULL END
 		WHERE id = ? AND state = ?`,
-		c.To, c.To, ts(at), nullStr(c.EscalatedFrom), nullStr(c.PendingStage), ts(at), c.ItemID, c.From)
+		c.To, c.To, ts(at), nullStr(c.EscalatedFrom), nullStr(c.PendingStage), ts(at), c.To, c.ItemID, c.From)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -265,15 +269,15 @@ func (s *Store) RecordEffects(ctx context.Context, transitionID int64, effectsJS
 }
 
 const itemCols = `id, repo_id, kind, number, title, issue_number, ratchet_of, state, state_since,
-	escalated_from, pending_stage, created_at, updated_at`
+	escalated_from, pending_stage, created_at, updated_at, builder, nudged_at, criteria`
 
 func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 	var it Item
 	var issue, ratchet sql.NullInt64
-	var esc, pending sql.NullString
+	var esc, pending, builder, nudged, criteria sql.NullString
 	var since, created, updated string
 	if err := row.Scan(&it.ID, &it.RepoID, &it.Kind, &it.Number, &it.Title, &issue, &ratchet,
-		&it.State, &since, &esc, &pending, &created, &updated); err != nil {
+		&it.State, &since, &esc, &pending, &created, &updated, &builder, &nudged, &criteria); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return it, ErrNotFound
 		}
@@ -281,7 +285,11 @@ func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 	}
 	it.IssueNumber, it.RatchetOf = int(issue.Int64), int(ratchet.Int64)
 	it.EscalatedFrom, it.PendingStage = esc.String, pending.String
+	it.Builder, it.Criteria = builder.String, criteria.String
 	var err error
+	if it.NudgedAt, err = scanTS(nudged); err != nil {
+		return it, err
+	}
 	if it.StateSince, err = parseTS(since); err != nil {
 		return it, err
 	}
