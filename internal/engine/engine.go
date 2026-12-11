@@ -210,6 +210,7 @@ func toLoop(it *memory.Item) *loop.Item {
 		ID: it.ID, Kind: it.Kind, Number: it.Number, IssueNumber: it.IssueNumber, RatchetOf: it.RatchetOf,
 		State: loop.State(it.State), StateSince: it.StateSince,
 		EscalatedFrom: loop.State(it.EscalatedFrom), PendingStage: config.Stage(it.PendingStage),
+		Builder: it.Builder,
 	}
 }
 
@@ -277,6 +278,7 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 			EscalatedFrom: string(c.EscalatedFrom), PendingStage: string(c.PendingStage),
 			InputKind: m.kind, InputRef: m.ref, Reason: c.Reason, Actor: m.actor,
 			ConfigSHA: rc.row.ConfigSHA, Effects: encodeRecords(rows[i]),
+			Builder: c.Builder,
 		}
 		id := c.Item.ID
 		if id == 0 {

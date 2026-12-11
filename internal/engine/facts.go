@@ -29,6 +29,12 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 		s := loop.State(it.State)
 		if s.Active() {
 			f.ActiveCount++
+			if it.Builder != "" {
+				if f.BuilderActive == nil {
+					f.BuilderActive = map[string]int{}
+				}
+				f.BuilderActive[it.Builder]++
+			}
 		}
 		if s == loop.StateReady {
 			f.Ready = append(f.Ready, *toLoop(it))

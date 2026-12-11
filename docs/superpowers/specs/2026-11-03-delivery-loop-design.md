@@ -252,8 +252,8 @@ them. Every row below applies to every repo.
 | `issues.labeled loop:ready` by a human, or dashboard Approve | `awaiting-approval` | → `ready`, `items.criteria` set to the issue body at approval (from the webhook payload, or read by the dashboard action) |
 | tick, or any transition into `ready` | `ready`, the repo's `loop.json` names no builder | → `unstaffed`; the dashboard names the repo as needing a builder |
 | tick | `unstaffed`, the repo's `loop.json` now names a builder | → `ready` |
-| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, the chosen builder's App passes the permission check in "Builders" | → `building`, `items.builder` set, `builder:<name>` label; no launch |
-| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, the chosen builder's App fails the permission check, or chuck cannot read its permissions | → `needs-human` with the permissions it holds, or the failed read |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, at least one builder in `loop.json` whose App passes the permission check in "Builders" | → `building` with the least-busy of those builders, `items.builder` set, `builder:<name>` label; no launch |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, no builder in `loop.json` passes the permission check (each fails it, or chuck cannot read its permissions) | → `needs-human` with each builder's reason: the permissions it holds, or the failed read |
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
@@ -387,8 +387,10 @@ cleanly there.
    today. `awaiting-approval` stays a human gate.
 2. When WIP allows, chuck assigns a builder: the issue → `building` with
    `items.builder` set, and chuck's App adds `builder:<name>`. With more
-   than one builder, chuck picks the one with the fewest active items in
-   that repo, ties going to the first in `loop.json`.
+   than one builder, chuck picks, of those whose permissions it has read
+   and passed (see "Builders"), the one with the fewest active items in
+   that repo, ties going to the first in `loop.json`. When none passes,
+   the issue escalates with each builder's reason.
 3. The builder opens a PR from a branch under its `branch_prefix`, says
    `Closes #<issue>` in the body, and makes it ready for review: a
    `ready_for_review` event, or `opened` when it was never a draft. That
@@ -471,10 +473,11 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     would let it push a workflow that runs with the repo's secrets. Before
     it assigns a builder, chuck reads that App's permissions from GitHub's
     public App endpoint (by the login of its `bot_id`) and refuses one
-    that asks for any of them, escalating the issue with the reason. A
-    read that fails, including the 404 GitHub returns for a private App,
-    is a refusal too: chuck assigns only a builder whose permissions it
-    has seen.
+    that asks for any of them, passing over it for another listed builder
+    that passed; when none passes, it escalates the issue with each
+    builder's reason. A read that fails, including the 404 GitHub returns
+    for a private App, is a refusal too: chuck assigns only a builder
+    whose permissions it has seen.
 - **No App approval counts.** chuck and its workers never post an
   `APPROVE` review, and a builder's approval is not a human's (its
   `bot_id` may not be in `humans`). A ruleset cannot say whose approval

@@ -26,7 +26,7 @@ var repo = Repo{FullName: "showmethebots/demos", AppUserID: app, Humans: []int64
 
 func loopCfg(mods ...func(*config.Loop)) *config.Loop {
 	c := &config.Loop{
-		DefaultBranch: "main", WIPLimit: 1, MergeMethod: "SQUASH",
+		DefaultBranch: "main", WIPLimit: 1, MergeMethod: "SQUASH", Builders: []string{"tinker"},
 		AutoAdvance: true, AutoMerge: true, AutoPromote: true, Ratchet: true,
 		Limits:    config.Limits{BuildAttempts: 2, ReviewRounds: 3, StaleHours: 6},
 		RiskPaths: []string{"db/migrations/**"},
@@ -81,6 +81,9 @@ func dash(a DashboardAction, mod func(*DashboardInput)) Input {
 
 // withFacts sets the facts. A verdict keeps its open run unless f names
 // another.
+// checked is the permission check passing for every builder in loopCfg.
+var checked = map[string]string{"tinker": "", "forge": ""}
+
 func withFacts(in Input, f Facts) Input {
 	if f.OpenRun == nil {
 		f.OpenRun = in.Facts.OpenRun
@@ -142,6 +145,11 @@ func (r row) run(t *testing.T) Result {
 	cfg := r.cfg
 	if cfg == nil {
 		cfg = loopCfg()
+	}
+	// Rows that do not test the permission check see it passing; a non-nil
+	// empty map means chuck read nothing.
+	if r.in.Facts.BuilderPermissions == nil {
+		r.in.Facts.BuilderPermissions = checked
 	}
 	res := Transition(r.item, repo, cfg, r.in, now)
 	if got := moves(res); !slices.Equal(got, r.moves) {
@@ -209,7 +217,7 @@ func TestTransitionTable(t *testing.T) {
 
 		{name: "tick starts the oldest ready", item: issue(12, StateReady),
 			in:    withFacts(Input{Kind: InputTick}, Facts{Ready: []Item{*issue(12, StateReady), *issue(14, StateReady)}}),
-			moves: []string{"issue#12:building"}, effects: []string{"launch:build"}},
+			moves: []string{"issue#12:building"}, effects: []string{"builder_label"}},
 		{name: "tick with WIP full", item: issue(12, StateReady),
 			in: withFacts(Input{Kind: InputTick}, Facts{ActiveCount: 1, Ready: []Item{*issue(12, StateReady)}}), reason: "nothing to do"},
 
@@ -220,7 +228,7 @@ func TestTransitionTable(t *testing.T) {
 			in: Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: config.StageBuild, Err: "timeout"},
 				Facts: Facts{ActiveCount: 1, Attempts: map[config.Stage]int{config.StageBuild: 1}, OpenRun: &OpenRun{ID: 1}}},
 			// It leaves building, freeing its own slot, and is the next ready.
-			moves: []string{"issue#12:building"}, effects: []string{"launch:build"}},
+			moves: []string{"issue#12:building"}, effects: []string{"builder_label"}},
 		{name: "build error at the cap", item: issue(12, StateBuilding),
 			in: Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: config.StageBuild, Err: "timeout"},
 				Facts: Facts{ActiveCount: 1, Attempts: map[config.Stage]int{config.StageBuild: 2}, OpenRun: &OpenRun{ID: 1}}},
@@ -455,11 +463,11 @@ func TestWIPReleaseStartsOldestReady(t *testing.T) {
 			w.Conclusion = "success"
 		}),
 			Facts{ActiveCount: 1, PR: mergedPR(), Linked: issue(12, StateInPR), Ready: []Item{*issue(20, StateReady), *issue(21, StateReady)}}),
-		moves: []string{"pr#13:done", "issue#12:done", "issue#20:building"}, effects: []string{"open_ratchet_issue", "launch:build"}}
+		moves: []string{"pr#13:done", "issue#12:done", "issue#20:building"}, effects: []string{"open_ratchet_issue", "builder_label"}}
 	r.run(t)
 	// Approving with a free slot and nothing older waiting starts at once.
 	res := row{name: "approve into a free slot", item: issue(12, StateAwaitingApproval), in: dash(ActionApprove, nil),
-		moves: []string{"issue#12:building"}, effects: []string{"launch:build"}}.run(t)
+		moves: []string{"issue#12:building"}, effects: []string{"builder_label"}}.run(t)
 	// The change carries the state the store still has, so the commit's
 	// state check holds.
 	if from := res.Changes[0].Item.State; from != StateAwaitingApproval {
@@ -468,7 +476,7 @@ func TestWIPReleaseStartsOldestReady(t *testing.T) {
 	// With an older ready item, the older one goes first.
 	row{name: "approve behind an older ready item", item: issue(12, StateAwaitingApproval),
 		in:    withFacts(dash(ActionApprove, nil), Facts{Ready: []Item{*issue(9, StateReady)}}),
-		moves: []string{"issue#12:ready", "issue#9:building"}, effects: []string{"launch:build"}}.run(t)
+		moves: []string{"issue#12:ready", "issue#9:building"}, effects: []string{"builder_label"}}.run(t)
 }
 
 func TestSameAttemptRelaunchIgnoresCaps(t *testing.T) {
@@ -734,4 +742,76 @@ func TestEscalate(t *testing.T) {
 			t.Errorf("%s escalated: %v", s, moves(res))
 		}
 	}
+}
+
+// Issue #73: chuck assigns a builder instead of launching a build, and a
+// repo that names none holds approved work in unstaffed.
+func TestBuilderAssignment(t *testing.T) {
+	none := loopCfg(func(c *config.Loop) { c.Builders = nil })
+	two := loopCfg(func(c *config.Loop) { c.Builders = []string{"tinker", "forge"}; c.WIPLimit = 3 })
+	tick := Input{Kind: InputTick}
+	runRows(t, []row{
+		{name: "approve with no builder named", item: issue(12, StateAwaitingApproval), cfg: none, in: dash(ActionApprove, nil),
+			moves: []string{"issue#12:unstaffed"}, reason: "names no builder"},
+		{name: "unstaffed needs no WIP slot", item: issue(12, StateReady), cfg: none,
+			in:    withFacts(tick, Facts{ActiveCount: 1, Ready: []Item{*issue(12, StateReady)}}),
+			moves: []string{"issue#12:unstaffed"}},
+		{name: "unstaffed waits while none is named", item: issue(12, StateUnstaffed), cfg: none, in: tick, reason: "waiting for a builder"},
+		{name: "unstaffed comes back once one is named", item: issue(12, StateUnstaffed), in: tick,
+			moves: []string{"issue#12:building"}, effects: []string{"builder_label"}},
+		{name: "unstaffed comes back but WIP is full", item: issue(12, StateUnstaffed), in: withFacts(tick, Facts{ActiveCount: 1}),
+			moves: []string{"issue#12:ready"}},
+		{name: "unchecked permissions escalate", item: issue(12, StateReady),
+			in:    withFacts(tick, Facts{BuilderPermissions: map[string]string{}}),
+			moves: []string{"issue#12:needs-human"}, reason: "has not read its App's permissions"},
+		{name: "a refused builder escalates", item: issue(12, StateReady),
+			in:    withFacts(tick, Facts{BuilderPermissions: map[string]string{"tinker": "it holds statuses: write"}}),
+			moves: []string{"issue#12:needs-human"}, reason: "holds statuses: write"},
+		{name: "a refused builder is passed over for one that passed", item: issue(12, StateReady), cfg: two,
+			in:    withFacts(tick, Facts{BuilderActive: map[string]int{"forge": 2}, BuilderPermissions: map[string]string{"tinker": "it holds statuses: write", "forge": ""}}),
+			moves: []string{"issue#12:building"}, effects: []string{"builder_label"}, reason: "assigned builder forge"},
+		{name: "an unchecked builder is passed over for one that passed", item: issue(12, StateReady), cfg: two,
+			in:    withFacts(tick, Facts{BuilderPermissions: map[string]string{"forge": ""}}),
+			moves: []string{"issue#12:building"}, effects: []string{"builder_label"}, reason: "assigned builder forge"},
+		{name: "escalates with every builder's reason when none passes", item: issue(12, StateReady), cfg: two,
+			in:    withFacts(tick, Facts{BuilderPermissions: map[string]string{"forge": "its App holds workflows: write"}}),
+			moves: []string{"issue#12:needs-human"}, reason: "builder tinker not assigned: chuck has not read its App's permissions; builder forge not assigned: its App holds workflows: write"},
+		{name: "re-queue to building launches nothing", item: func() *Item { i := issue(12, StateNeedsHuman); i.EscalatedFrom = StateBuilding; return i }(),
+			in: dash(ActionRequeue, nil), moves: []string{"issue#12:building"}},
+	})
+
+	// Fewest active first, ties to the first listed, counting this
+	// result's own assignments.
+	res := row{name: "spread over two builders", item: issue(12, StateReady), cfg: two,
+		in: withFacts(tick, Facts{BuilderActive: map[string]int{"tinker": 1},
+			Ready: []Item{*issue(12, StateReady), *issue(14, StateReady), *issue(16, StateReady)}}),
+		moves:   []string{"issue#12:building", "issue#14:building", "issue#16:building"},
+		effects: []string{"builder_label", "builder_label", "builder_label"}}.run(t)
+	var got []string
+	for _, c := range res.Changes {
+		got = append(got, c.Builder)
+	}
+	if want := []string{"forge", "tinker", "forge"}; !slices.Equal(got, want) {
+		t.Errorf("builders %v; want %v", got, want)
+	}
+	for i, e := range res.Effects {
+		if e.Kind == EffectBuilderLabel && e.Text == "" {
+			t.Errorf("effect %d labels no builder", i)
+		}
+	}
+}
+
+// An escalation at assignment keeps the approval: re-queue goes to ready,
+// not back to awaiting-approval.
+func TestRefusedAssignmentKeepsTheApproval(t *testing.T) {
+	res := row{name: "approve with an unchecked builder", item: issue(12, StateAwaitingApproval),
+		in:    withFacts(dash(ActionApprove, nil), Facts{BuilderPermissions: map[string]string{}}),
+		moves: []string{"issue#12:needs-human"}}.run(t)
+	if got := res.Changes[0].EscalatedFrom; got != StateReady {
+		t.Fatalf("escalated_from %q; want ready", got)
+	}
+	i := issue(12, StateNeedsHuman)
+	i.EscalatedFrom = res.Changes[0].EscalatedFrom
+	row{name: "re-queue after the refusal", item: i, in: withFacts(dash(ActionRequeue, nil), Facts{BuilderPermissions: map[string]string{}}),
+		moves: []string{"issue#12:needs-human"}, reason: "has not read"}.run(t)
 }
