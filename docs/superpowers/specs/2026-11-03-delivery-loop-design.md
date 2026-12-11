@@ -473,10 +473,11 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     would let it push a workflow that runs with the repo's secrets. Before
     it assigns a builder, chuck reads that App's permissions from GitHub's
     public App endpoint (by the login of its `bot_id`) and refuses one
-    that asks for any of them, escalating the issue with the reason. A
-    read that fails, including the 404 GitHub returns for a private App,
-    is a refusal too: chuck assigns only a builder whose permissions it
-    has seen.
+    that asks for any of them, passing over it for another listed builder
+    that passed; when none passes, it escalates the issue with each
+    builder's reason. A read that fails, including the 404 GitHub returns
+    for a private App, is a refusal too: chuck assigns only a builder
+    whose permissions it has seen.
 - **No App approval counts.** chuck and its workers never post an
   `APPROVE` review, and a builder's approval is not a human's (its
   `bot_id` may not be in `humans`). A ruleset cannot say whose approval
