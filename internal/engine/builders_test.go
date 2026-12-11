@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -268,7 +269,7 @@ func TestTransientRead(t *testing.T) {
 		{apiErr(422), false},
 		{errBoom, true},
 		{context.Canceled, false},
-		{context.DeadlineExceeded, false},
+		{context.DeadlineExceeded, true}, // a timeout: no answer, trusted briefly
 		{errors.Join(errBoom, context.Canceled), false},
 	}
 	for _, c := range cases {
@@ -312,6 +313,10 @@ func (timeoutErr) Error() string   { return "Client.Timeout exceeded" }
 func (timeoutErr) Timeout() bool   { return true }
 func (timeoutErr) Temporary() bool { return true }
 
+// Unwrap is what makes a real http.Client timeout match
+// context.DeadlineExceeded too.
+func (timeoutErr) Unwrap() error { return context.DeadlineExceeded }
+
 func TestBuilderReadDoesNotRetryATimeout(t *testing.T) {
 	fx := builderFixture(t, map[string]string{"contents": "write"})
 	fx.e.sleepFn = func(context.Context, time.Duration) error {
@@ -335,5 +340,21 @@ func TestBuilderReadDoesNotRetryATimeout(t *testing.T) {
 	// It is cached only briefly.
 	if c := fx.e.builderChecks[42]; c.ttl != builderRetryTTL {
 		t.Errorf("cached for %v; want %v", c.ttl, builderRetryTTL)
+	}
+}
+
+// A real client timeout, from a server that never answers, is transient.
+func TestTransientReadOfARealClientTimeout(t *testing.T) {
+	hang := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-hang }))
+	defer srv.Close()
+	defer close(hang)
+	c := &http.Client{Timeout: 50 * time.Millisecond}
+	_, err := c.Get(srv.URL)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err %v; want a client timeout", err)
+	}
+	if !timedOut(err) || !transientRead(err) {
+		t.Errorf("timedOut %v, transientRead %v; want both true", timedOut(err), transientRead(err))
 	}
 }

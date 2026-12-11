@@ -186,6 +186,11 @@ func timedOut(err error) bool {
 // again: a 5xx, a rate limit (403 or 429), or no answer at all. Any other
 // status, above all the 404 of a private App, is GitHub's answer.
 func transientRead(err error) bool {
+	// http.Client's own timeout also matches DeadlineExceeded; it is a
+	// read that got no answer, so it is checked first.
+	if timedOut(err) {
+		return true
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
