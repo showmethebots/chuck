@@ -252,8 +252,8 @@ them. Every row below applies to every repo.
 | `issues.labeled loop:ready` by a human, or dashboard Approve | `awaiting-approval` | → `ready`, `items.criteria` set to the issue body at approval (from the webhook payload, or read by the dashboard action) |
 | tick, or any transition into `ready` | `ready`, the repo's `loop.json` names no builder | → `unstaffed`; the dashboard names the repo as needing a builder |
 | tick | `unstaffed`, the repo's `loop.json` now names a builder | → `ready` |
-| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, the chosen builder's App passes the permission check in "Builders" | → `building`, `items.builder` set, `builder:<name>` label; no launch |
-| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, the chosen builder's App fails the permission check, or chuck cannot read its permissions | → `needs-human` with the permissions it holds, or the failed read |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, at least one builder in `loop.json` whose App passes the permission check in "Builders" | → `building` with the least-busy of those builders, `items.builder` set, `builder:<name>` label; no launch |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, no builder in `loop.json` passes the permission check (each fails it, or chuck cannot read its permissions) | → `needs-human` with each builder's reason: the permissions it holds, or the failed read |
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
