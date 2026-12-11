@@ -199,3 +199,18 @@ func TestOpenIssuesLeavesOutPRs(t *testing.T) {
 		t.Fatalf("full page: %d issues, more=%v, %v", len(is), more, err)
 	}
 }
+
+func TestAppBySlug(t *testing.T) {
+	f, c := newClient(t)
+	ctx := context.Background()
+	f.ok("GET /apps/tinker-minion", `{"id":42,"slug":"tinker-minion","permissions":{"contents":"write","pull_requests":"write"}}`)
+	a, err := c.AppBySlug(ctx, "tinker-minion")
+	if err != nil || a.ID != 42 || a.Slug != "tinker-minion" || a.Permissions["contents"] != "write" || len(a.Permissions) != 2 {
+		t.Errorf("AppBySlug = %+v, %v", a, err)
+	}
+	for _, bad := range []string{"", ".", ".."} {
+		if _, err := c.AppBySlug(ctx, bad); err == nil {
+			t.Errorf("AppBySlug(%q) succeeded", bad)
+		}
+	}
+}

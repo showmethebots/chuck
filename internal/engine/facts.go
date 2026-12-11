@@ -40,6 +40,11 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 			f.Ready = append(f.Ready, *toLoop(it))
 		}
 	}
+	// Read only when an assignment could follow: a ready or unstaffed
+	// item, or an approval or re-queue that makes one ready.
+	if needsBuilderCheck(items) {
+		f.BuilderPermissions = e.builderPermissions(ctx, rc)
+	}
 	if item == nil {
 		return f, items, nil
 	}
@@ -59,6 +64,19 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 	}
 	f.Linked = linked(items, item)
 	return f, items, nil
+}
+
+// needsBuilderCheck says whether any item could be assigned a builder by
+// this input: one that is ready or unstaffed, or awaiting approval or
+// escalated (an approval or re-queue makes it ready).
+func needsBuilderCheck(items []memory.Item) bool {
+	for i := range items {
+		switch loop.State(items[i].State) {
+		case loop.StateReady, loop.StateUnstaffed, loop.StateAwaitingApproval, loop.StateNeedsHuman:
+			return true
+		}
+	}
+	return false
 }
 
 // linked is the issue a PR serves, or the newest PR an issue follows.

@@ -80,3 +80,13 @@ In a repo with no builders, approved issues wait in `unstaffed` until one
 is named. Otherwise chuck assigns each ready issue, of the builders whose
 App permissions it has checked and passed, the one with the fewest active
 items; when none passes, the issue escalates with each builder's reason.
+chuck reads them from GitHub's public App endpoint, using the login of
+`bot_id`. It refuses a builder when that App is not `app_id`, when the
+read fails (a private App is a 404), or when it holds `statuses`,
+`checks: write`, `actions: write`, `workflows`, `administration`,
+`organization_administration: write` (it manages org rulesets),
+`repository_custom_properties: write` or `organization_custom_properties`
+(org rulesets can target a repo by custom property). A read that fails
+with a 5xx, a rate limit or no answer (a timeout, a refused connection)
+is trusted for 2 minutes, after two more tries unless it timed out. Any
+other read is trusted for 15 minutes. So a builder App must be public.

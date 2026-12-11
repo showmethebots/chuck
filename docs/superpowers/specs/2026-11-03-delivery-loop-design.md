@@ -467,17 +467,24 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     as its expected source, so a status or check run named `chuck/loop`
     from any other App or user does not satisfy it.
   - A builder App holds no `statuses`, no `checks` write, no `actions`
-    write, no `workflows` and no `administration`, and is not a bypass
+    write, no `workflows`, no `administration`, no
+    `organization_administration` write, no `repository_custom_properties`
+    write and no `organization_custom_properties`, and is not a bypass
     actor on any ruleset. `actions` write would let it dispatch
-    `deploy-prod` with its own unreviewed head as `sha`, and `workflows`
-    would let it push a workflow that runs with the repo's secrets. Before
+    `deploy-prod` with its own unreviewed head as `sha`, `workflows` would
+    let it push a workflow that runs with the repo's secrets,
+    `organization_administration` write would let it edit the org rulesets
+    that guard the repo, and the custom-property permissions would let it
+    change the property an org ruleset targets the repo by. Before
     it assigns a builder, chuck reads that App's permissions from GitHub's
     public App endpoint (by the login of its `bot_id`) and refuses one
     that asks for any of them, passing over it for another listed builder
     that passed; when none passes, it escalates the issue with each
     builder's reason. A read that fails, including the 404 GitHub returns
     for a private App, is a refusal too: chuck assigns only a builder
-    whose permissions it has seen.
+    whose permissions it has seen. A read that fails with a 5xx, a rate
+    limit or no answer is retried twice within the input (a timeout is
+    not), and one that still fails is trusted for 2 minutes, not 15.
 - **No App approval counts.** chuck and its workers never post an
   `APPROVE` review, and a builder's approval is not a human's (its
   `bot_id` may not be in `humans`). A ruleset cannot say whose approval
@@ -960,8 +967,9 @@ GitHub drives one issue from intake to done.
   its builders; skills vendored and profile current.
 - Each builder: listed in `config/chuck.yaml`, and its App installed on
   the repo with no `statuses`, `checks` write, `actions` write,
-  `workflows` or `administration` and as no bypass actor (see
-  "Builders").
+  `workflows`, `administration`, `organization_administration` write,
+  `repository_custom_properties` write or `organization_custom_properties`
+  and as no bypass actor (see "Builders").
 - Manual steps in `docs/phase-0-human-steps.md` (replacing the Phase 1
   document) in the order they become possible.
 
