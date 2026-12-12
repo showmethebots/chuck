@@ -155,6 +155,8 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitio
 			return failed(err)
 		}
 		return ok("ratchet issue opened")
+	case loop.EffectNudge:
+		return e.nudgeBuilder(ctx, rc, ef, transitionID, idx)
 	case loop.EffectBuilderLabel:
 		// The label only shows the assignment; items.builder is the record.
 		// Adding a label the issue already has is a no-op, so a retry is safe.
@@ -219,15 +221,10 @@ func isStateLabel(name string) bool {
 // bot counts: anyone can type a marker.
 func (e *Engine) mention(ctx context.Context, rc *repoCtx, ef loop.Effect, transitionID int64, idx int) outcome {
 	marker := fmt.Sprintf("transition=%d effect=%d", transitionID, idx)
-	cs, err := rc.api.IssueComments(ctx, ef.Item.Number)
-	if err != nil {
+	if posted, err := e.posted(ctx, rc, ef.Item.Number, marker); err != nil {
 		return failed(err)
-	}
-	want := github.MarkerText(marker)
-	for _, c := range cs {
-		if c.User.ID == rc.bot && strings.Contains(c.Body, want) {
-			return ok("already posted")
-		}
+	} else if posted {
+		return ok("already posted")
 	}
 	var at []string
 	for _, h := range e.Humans {
@@ -242,6 +239,53 @@ func (e *Engine) mention(ctx context.Context, rc *repoCtx, ef loop.Effect, trans
 		return failed(err)
 	}
 	return ok("posted")
+}
+
+// posted reports whether chuck's App already posted the comment carrying
+// marker on issue or PR n, so a retried comment effect posts once.
+func (e *Engine) posted(ctx context.Context, rc *repoCtx, n int, marker string) (bool, error) {
+	cs, err := rc.api.IssueComments(ctx, n)
+	if err != nil {
+		return false, err
+	}
+	want := github.MarkerText(marker)
+	for _, c := range cs {
+		if c.User.ID == rc.bot && strings.Contains(c.Body, want) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// nudgeBuilder posts chuck's one reminder to a quiet builder, on the issue before
+// its handoff or on the PR after a review sent it back. It names the
+// builder:<name> label rather than mentioning anyone: the builder reads
+// its own label, and the humans hear only if it escalates. The name is
+// config/chuck.yaml's, never text from GitHub.
+func (e *Engine) nudgeBuilder(ctx context.Context, rc *repoCtx, ef loop.Effect, transitionID int64, idx int) outcome {
+	if ef.Text == "" {
+		return outcome{status: statusAbandoned, detail: "no builder to nudge"}
+	}
+	marker := fmt.Sprintf("transition=%d effect=%d", transitionID, idx)
+	if posted, err := e.posted(ctx, rc, ef.Item.Number, marker); err != nil {
+		return failed(err)
+	} else if posted {
+		return ok("already posted")
+	}
+	hours := 0
+	if rc.cfg != nil {
+		hours = rc.cfg.Limits.StaleHours
+	}
+	next := "open a pull request for it and mark it ready for review"
+	if ef.State == loop.StateChangesRequested {
+		next = "push fixes for the review's findings and mark this pull request ready for review"
+	}
+	body := fmt.Sprintf("`builder:%s` this has been **%s** for more than %dh. Please %s. "+
+		"If nothing changes in another %dh, chuck hands it to a human.", ef.Text, ef.State, hours, next, hours)
+	if _, err := rc.api.Comment(ctx, ef.Item.Number, body, marker); err != nil {
+		return failed(err)
+	}
+	return ok("nudged " + ef.Text)
 }
 
 func (e *Engine) login(ctx context.Context, rc *repoCtx, id int64) (string, error) {
