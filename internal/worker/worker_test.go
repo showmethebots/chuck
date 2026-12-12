@@ -26,6 +26,7 @@ func mergedPR(n int) github.PR {
 func openPR(n int) github.PR {
 	pr := github.PR{Number: n, State: "open"}
 	pr.Head.Ref, pr.Head.SHA = "loop/issue-12", "1111111111111111111111111111111111111111"
+	pr.Base.Ref = "trunk" // not the default branch, so a test sees which one a run records
 	return pr
 }
 
@@ -94,6 +95,15 @@ func TestSpecPerStage(t *testing.T) {
 				s.Model != c.model || s.MaxTurns != c.maxTurns || s.Issue != c.issue || s.PR != c.pr ||
 				s.Base != "main" || s.Repo != "showmethebots/demos" || s.Attempt != 1 {
 				t.Errorf("spec %+v", s)
+			}
+			// A review records the PR's base as it launched, so approval can
+			// refuse a PR retargeted since; other stages record none.
+			wantBase := ""
+			if c.stage == config.StageReview {
+				wantBase = "trunk"
+			}
+			if got := fx.run(run.ID).BaseRef; got != wantBase {
+				t.Errorf("%s: runs.base_ref = %q, want %q", c.stage, got, wantBase)
 			}
 			if s.Prompt != run.Prompt || !strings.Contains(s.Prompt, "## Context") || len(s.Schema) == 0 {
 				t.Error("spec must carry the stored prompt and the stage schema")

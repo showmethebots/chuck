@@ -139,13 +139,13 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 	if f.PR, err = e.prFacts(ctx, rc, item.Number, item.IssueNumber); err != nil {
 		return f, err
 	}
-	switch v, err := e.Store.LatestVerdict(ctx, item.ID, string(config.StageReview)); {
+	switch run, err := e.Store.LatestVerdict(ctx, item.ID, string(config.StageReview)); {
 	case err == nil:
-		rv, perr := loop.ParseVerdict(config.StageReview, []byte(v))
+		rv, perr := loop.ParseVerdict(config.StageReview, []byte(run.VerdictJSON))
 		if perr != nil {
 			return f, fmt.Errorf("stored review verdict: %w", perr)
 		}
-		f.ReviewedSHA = rv.Review.ReviewedSHA
+		f.ReviewedSHA, f.ReviewedBase = rv.Review.ReviewedSHA, run.BaseRef
 	case !errors.Is(err, memory.ErrNotFound):
 		return f, err
 	}

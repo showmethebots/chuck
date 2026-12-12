@@ -132,7 +132,7 @@ func TestEffectFailingThreeTicksEscalates(t *testing.T) {
 func reviewRun(t *testing.T, fx *fixture, itemID int64, sha string) {
 	t.Helper()
 	r, err := fx.store.InsertRun(fx.ctx, memory.Run{ItemID: itemID, Stage: "review", Image: "i", Model: "m",
-		Credential: "api_key", Prompt: "p", SchemaName: "review", Ref: "r", TokenHash: strings.Repeat("a", 64),
+		Credential: "api_key", Prompt: "p", SchemaName: "review", Ref: "r", BaseRef: "main", TokenHash: strings.Repeat("a", 64),
 		DeadlineAt: fx.now.Add(time.Hour)}, fx.now)
 	if err != nil {
 		t.Fatal(err)
@@ -148,8 +148,12 @@ func reviewRun(t *testing.T, fx *fixture, itemID int64, sha string) {
 
 func openRun(t *testing.T, fx *fixture, itemID int64, stage string) memory.Run {
 	t.Helper()
+	base := ""
+	if stage == "review" {
+		base = "main" // as Launch records it for a PR based on main
+	}
 	r, err := fx.store.InsertRun(fx.ctx, memory.Run{ItemID: itemID, Stage: stage, Image: "i", Model: "m",
-		Credential: "api_key", Prompt: "p", SchemaName: stage, Ref: "r", TokenHash: strings.Repeat("b", 64),
+		Credential: "api_key", Prompt: "p", SchemaName: stage, Ref: "r", BaseRef: base, TokenHash: strings.Repeat("b", 64),
 		DeadlineAt: fx.now.Add(time.Hour)}, fx.now)
 	if err != nil {
 		t.Fatal(err)

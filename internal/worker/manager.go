@@ -139,7 +139,7 @@ func (m *Manager) Launch(ctx context.Context, req engine.LaunchRequest) error {
 	}
 	run, err := m.Store.InsertRun(ctx, memory.Run{
 		ItemID: req.Item.ID, Stage: string(stage), Image: m.Image, Model: req.Config.ModelFor(stage),
-		Credential: cred, Prompt: prompt, SchemaName: loop.SchemaName(stage), Ref: p.ref,
+		Credential: cred, Prompt: prompt, SchemaName: loop.SchemaName(stage), Ref: p.ref, BaseRef: p.baseRef,
 		TokenHash: memory.HashToken(token), DeadlineAt: now.Add(req.Config.WallClockFor(stage, m.WallClockCeiling)),
 	}, now)
 	if err != nil {
@@ -289,6 +289,7 @@ func (m *Manager) checkSpend(ctx context.Context, repoID int64, now time.Time) e
 type prepared struct {
 	context loop.Context
 	ref     string
+	baseRef string // review: the PR's base branch, recorded as runs.base_ref
 }
 
 // prepare builds the prompt's Context and the ref the worker checks out.
@@ -316,6 +317,9 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 			return p, err
 		}
 		p.ref = pr.Head.Ref
+		if req.Stage == config.StageReview {
+			p.baseRef = pr.Base.Ref
+		}
 		if req.Stage == config.StageValidate {
 			if !pr.Merged || pr.MergeSHA == "" {
 				return p, fmt.Errorf("validate: PR #%d has no merge commit", it.Number)

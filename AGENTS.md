@@ -44,7 +44,8 @@ true, not before.
   clean review of GitHub's head (no findings, `reviewed_sha` equal to the
   head) sets it pending and waits in `awaiting-merge`, naming any risk
   paths; only an approval from `humans` of that exact head, with the PR
-  based on `default_branch`, turns it green and moves to `merging`. A
+  based on `default_branch` and on the base that review ran against
+  (`runs.base_ref`), turns it green and moves to `merging`. A
   review with findings sets no status, so the builder fixes them and
   marks the PR ready for the next review. A failure status (findings a
   sweep left before #73) cannot be approved past. The gate exists because

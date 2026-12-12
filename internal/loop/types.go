@@ -247,6 +247,9 @@ type Facts struct {
 	PR     *PRFacts
 	// The head the last review verdict reported.
 	ReviewedSHA string
+	// The PR's base branch when that review launched (runs.base_ref),
+	// empty for a review recorded before chuck wrote it.
+	ReviewedBase string
 	// The run still open on this item, if any. For a verdict input it is
 	// the run the verdict is for: the caller ends that run in the same
 	// commit as the result, so a verdict whose run has already ended (a

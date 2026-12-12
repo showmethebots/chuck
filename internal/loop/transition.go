@@ -310,10 +310,15 @@ func (t *txn) approveMerge(item *Item, sha string) {
 		t.skip("approval is for %s, which was not reviewed", short(sha))
 	case pr.LoopStatus != StatusPending:
 		t.skip("PR is not waiting for approval (chuck/loop is %q)", pr.LoopStatus)
-	case t.cfg.DefaultBranch == "" || pr.BaseRef != t.cfg.DefaultBranch:
+	case t.cfg.DefaultBranch == "" || pr.BaseRef != t.cfg.DefaultBranch || pr.BaseRef != t.f.ReviewedBase:
 		// A retarget whose edited delivery was missed: never merge
-		// anywhere but the default branch.
+		// anywhere but the default branch, and never a diff the review
+		// did not see (a review against another base, or one recorded
+		// before chuck wrote the reviewed base).
 		reason := fmt.Sprintf("approved, but the PR's base %q is not %q", truncate(pr.BaseRef, 100), t.cfg.DefaultBranch)
+		if pr.BaseRef == t.cfg.DefaultBranch {
+			reason = fmt.Sprintf("approved, but the review was against base %q, not %q", truncate(t.f.ReviewedBase, 100), pr.BaseRef)
+		}
 		if item.Builder == "" {
 			t.move(*item, StateNeedsHuman, reason, false)
 			return

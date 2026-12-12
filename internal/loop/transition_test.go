@@ -497,7 +497,7 @@ func TestRiskPathHold(t *testing.T) {
 	held := func() Facts {
 		p := risky()
 		p.LoopStatus = StatusPending
-		return Facts{PR: p, ReviewedSHA: head}
+		return Facts{PR: p, ReviewedSHA: head, ReviewedBase: "main"}
 	}
 	// Held for findings: chuck/loop is failure, whether or not risk paths
 	// are touched too.
@@ -505,7 +505,7 @@ func TestRiskPathHold(t *testing.T) {
 		p := openPR()
 		p.ChangedFiles = files
 		p.LoopStatus = StatusFailure
-		return Facts{PR: p, ReviewedSHA: head}
+		return Facts{PR: p, ReviewedSHA: head, ReviewedBase: "main"}
 	}
 	runRows(t, []row{
 		{name: "risk-path clean review holds pending", item: pr(13, 12, StateReview),
@@ -541,12 +541,23 @@ func TestRiskPathHold(t *testing.T) {
 			reason: "not waiting for approval"},
 		{name: "approval with no risk path, pending status", item: pr(13, 12, StateAwaitingMerge),
 			in: withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }),
-				Facts{PR: func() *PRFacts { p := openPR(); p.LoopStatus = StatusPending; return p }(), ReviewedSHA: head}),
+				Facts{PR: func() *PRFacts { p := openPR(); p.LoopStatus = StatusPending; return p }(), ReviewedSHA: head, ReviewedBase: "main"}),
 			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}},
 		{name: "approval of a PR retargeted off the default branch", item: pr(13, 12, StateAwaitingMerge),
 			in: withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }),
-				Facts{PR: func() *PRFacts { p := openPR(); p.LoopStatus = StatusPending; p.BaseRef = "release"; return p }(), ReviewedSHA: head}),
+				Facts{PR: func() *PRFacts { p := openPR(); p.LoopStatus = StatusPending; p.BaseRef = "release"; return p }(), ReviewedSHA: head, ReviewedBase: "main"}),
 			moves: []string{"pr#13:needs-human"}, reason: "is not \"main\""},
+		// A builder that retargets to a branch of its own before the
+		// review, then back: the review saw only the diff against that
+		// branch, so its approval must not merge into main.
+		{name: "approval of a PR reviewed against another base", item: pr(13, 12, StateAwaitingMerge),
+			in: withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }),
+				Facts{PR: func() *PRFacts { p := openPR(); p.LoopStatus = StatusPending; return p }(), ReviewedSHA: head, ReviewedBase: "builder-stash"}),
+			moves: []string{"pr#13:needs-human"}, reason: "review was against base \"builder-stash\""},
+		{name: "approval of a review that recorded no base", item: pr(13, 12, StateAwaitingMerge),
+			in: withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }),
+				Facts{PR: func() *PRFacts { p := openPR(); p.LoopStatus = StatusPending; return p }(), ReviewedSHA: head}),
+			moves: []string{"pr#13:needs-human"}, reason: "review was against base \"\""},
 		{name: "approval by a non-human", item: pr(13, 12, StateAwaitingMerge),
 			in:     withFacts(webhook("pull_request_review", "submitted", func(w *WebhookInput) { w.ReviewState = "approved"; w.SHA = head; w.SenderID = app }), held()),
 			reason: "non-human"},
@@ -555,7 +566,7 @@ func TestRiskPathHold(t *testing.T) {
 			reason: "not the head"},
 		{name: "approval of an unreviewed head", item: pr(13, 12, StateAwaitingMerge),
 			in: withFacts(webhook("pull_request_review", "submitted", func(w *WebhookInput) { w.ReviewState = "approved"; w.SHA = newHead }),
-				Facts{PR: func() *PRFacts { p := risky(); p.HeadSHA = newHead; return p }(), ReviewedSHA: head}),
+				Facts{PR: func() *PRFacts { p := risky(); p.HeadSHA = newHead; return p }(), ReviewedSHA: head, ReviewedBase: "main"}),
 			reason: "not reviewed"},
 		{name: "changes requested is not approval", item: pr(13, 12, StateAwaitingMerge),
 			in:     withFacts(webhook("pull_request_review", "submitted", func(w *WebhookInput) { w.ReviewState = "changes_requested"; w.SHA = head }), held()),
