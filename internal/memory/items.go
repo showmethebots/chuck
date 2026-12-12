@@ -226,10 +226,10 @@ func applyChange(ctx context.Context, tx *sql.Tx, at time.Time, c Change) (itemI
 		n := c.New
 		err = tx.QueryRowContext(ctx, `INSERT INTO items
 			(repo_id, kind, number, title, issue_number, ratchet_of, state, state_since,
-			 escalated_from, pending_stage, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			 escalated_from, pending_stage, created_at, updated_at, builder)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			n.RepoID, n.Kind, n.Number, n.Title, nullInt(n.IssueNumber), nullInt(n.RatchetOf),
-			c.To, ts(at), nullStr(c.EscalatedFrom), nullStr(c.PendingStage), ts(at), ts(at),
+			c.To, ts(at), nullStr(c.EscalatedFrom), nullStr(c.PendingStage), ts(at), ts(at), nullStr(c.Builder),
 		).Scan(&itemID)
 		return itemID, nil, err
 	}

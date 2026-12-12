@@ -251,6 +251,8 @@ func (t *txn) webhook(item *Item, w WebhookInput) {
 			return
 		}
 		t.approveMerge(item, w.SHA)
+	case w.Event == "pull_request" && (w.Action == "ready_for_review" || w.Action == "opened"):
+		t.handoff(item, w)
 	case w.Event == "pull_request" && w.Action == "synchronize":
 		t.synchronize(item, w, human)
 	case w.Event == "pull_request" && w.Action == "closed":
@@ -313,6 +315,81 @@ func (t *txn) approveMerge(item *Item, sha string) {
 			Text: "approved by a human"})
 		t.res.Reason = "merge approved for " + short(sha)
 	}
+}
+
+// handoff is a builder's PR made ready for review: a ready_for_review
+// event, or opened when it was never a draft. It counts only when every
+// check in the spec's "Trust, by author only" holds, decided by ids,
+// branch names and chuck's own record, never by what the PR says. The
+// Closes line only names the issue the PR claims.
+//
+// Later rounds (a PR in changes-requested made ready again) come with
+// the review verdict that sends a PR there; until then a PR already in
+// the loop is left as it is.
+func (t *txn) handoff(item *Item, w WebhookInput) {
+	if item != nil {
+		t.skip("PR is already in the loop (%s)", item.State)
+		return
+	}
+	if w.Action == "opened" && w.Draft {
+		t.skip("opened as a draft; ready for review is the handoff")
+		return
+	}
+	b, ok := t.repo.builderByBot(w.SenderID)
+	if !ok {
+		t.skip("not sent by a builder")
+		return
+	}
+	switch n := len(t.f.Claims); {
+	case n == 0:
+		t.skip("the PR closes no issue in the loop")
+		return
+	case n > 1:
+		t.skip("the PR closes more than one issue in the loop: %v", t.f.Claims)
+		return
+	}
+	is, pr := t.f.Linked, t.f.PR
+	if is == nil || is.Kind != KindIssue || pr == nil || pr.Number != w.Number {
+		t.skip("the claimed issue or the PR could not be read")
+		return
+	}
+	if is.State == StateInPR {
+		t.skip("#%d already has a PR in the loop", is.Number)
+		return
+	}
+	var why []string
+	if is.State != StateBuilding {
+		why = append(why, fmt.Sprintf("#%d is %s, not building", is.Number, is.State))
+	}
+	if is.Builder != b.Name {
+		why = append(why, fmt.Sprintf("#%d is not assigned to %s", is.Number, b.Name))
+	}
+	if !pr.Open || pr.Draft {
+		why = append(why, "the PR is not open and ready")
+	}
+	if pr.AuthorID != b.BotID {
+		why = append(why, "the PR's author is not "+b.Name)
+	}
+	if !pr.SameRepo {
+		why = append(why, "the PR's head is in a fork")
+	}
+	if b.BranchPrefix == "" || !strings.HasPrefix(pr.HeadRef, b.BranchPrefix) || pr.HeadRef == b.BranchPrefix {
+		why = append(why, fmt.Sprintf("the PR's branch %q is not under %q", truncate(pr.HeadRef, 100), b.BranchPrefix))
+	}
+	if t.cfg.DefaultBranch == "" || pr.BaseRef != t.cfg.DefaultBranch {
+		why = append(why, fmt.Sprintf("the PR's base %q is not %q", truncate(pr.BaseRef, 100), t.cfg.DefaultBranch))
+	}
+	if !pr.ClosesIssue {
+		why = append(why, fmt.Sprintf("the PR does not close #%d", is.Number))
+	}
+	if len(why) > 0 {
+		t.skip("not a handoff: %s", strings.Join(why, "; "))
+		return
+	}
+	t.move(*is, StateInPR, fmt.Sprintf("PR #%d handed off by %s", pr.Number, b.Name), false)
+	t.move(Item{Kind: KindPR, Number: pr.Number, IssueNumber: is.Number}, StateReview,
+		"ready for review from "+b.Name, true)
+	t.res.Changes[len(t.res.Changes)-1].Builder = b.Name
 }
 
 func (t *txn) synchronize(item *Item, w WebhookInput, human bool) {

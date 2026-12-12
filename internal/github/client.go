@@ -116,13 +116,22 @@ type PR struct {
 	MergeSHA string `json:"merge_commit_sha"`
 	Body     string `json:"body"`
 	User     User   `json:"user"`
+	Draft    bool   `json:"draft"`
 	Head     struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
+		// Repo is nil when the head repository was deleted.
+		Repo *RepoRef `json:"repo"`
 	} `json:"head"`
 	Base struct {
-		Ref string `json:"ref"`
+		Ref  string   `json:"ref"`
+		Repo *RepoRef `json:"repo"`
 	} `json:"base"`
+}
+
+// RepoRef is the repository a PR's head or base lives in.
+type RepoRef struct {
+	ID int64 `json:"id"`
 }
 
 // User is a GitHub account. ID is the identity; logins can change.

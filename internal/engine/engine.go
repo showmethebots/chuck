@@ -169,6 +169,17 @@ type repoCtx struct {
 	bot  int64
 }
 
+// isBuilder says whether id is the bot user of a builder in
+// config/chuck.yaml.
+func (rc *repoCtx) isBuilder(id int64) bool {
+	for _, b := range rc.loop.Builders {
+		if id > 0 && b.BotID == id {
+			return true
+		}
+	}
+	return false
+}
+
 var errRepoOff = errors.New("repo is not in the loop")
 
 // openRepo loads an enabled repo's config and client. A repo that is
@@ -195,7 +206,7 @@ func (e *Engine) openRepo(ctx context.Context, row memory.Repo) (*repoCtx, error
 	}
 	return &repoCtx{
 		row: row, cfg: cfg, api: api, bot: bot,
-		loop: loop.Repo{FullName: row.Owner + "/" + row.Name, AppUserID: bot, Humans: e.Humans},
+		loop: loop.Repo{FullName: row.Owner + "/" + row.Name, AppUserID: bot, Humans: e.Humans, Builders: e.Builders},
 	}, nil
 }
 

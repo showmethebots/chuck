@@ -197,7 +197,20 @@ is untrusted input. The loop acts on a delivery only through the
 transition table, which trusts a label, push or approval only from a user
 in `humans` (by numeric id, from the signed payload or, for a delivery the
 tick replays, from GitHub's own event and review records), and reads
-`chuck/loop` only from statuses chuck's App set. Comments chuck posts can
+`chuck/loop` only from statuses chuck's App set. It also trusts one
+non-human sender by id: a builder handing off its PR (#73). A PR `opened`
+(not as a draft) or `ready_for_review` moves its issue from `building` to
+`in-pr` and puts the PR in `review`, whose review stage then starts (from
+a dashboard button while `auto_advance` is off). It counts only when the
+PR is not yet in the loop, its body closes exactly one loop issue, that
+issue is still `building`, the sender and the PR's author are the `bot_id`
+of the builder that chuck's own record (`items.builder`) assigned to that
+issue, the PR is open and not a draft as GitHub returns it then, its head
+is in this repository (not a fork) under that builder's `branch_prefix`,
+and its base is `loop.json`'s `default_branch`. The PR's `Closes #n` line
+only names which issue it claims; chuck's assignment record is what makes
+it count. Later parts of #73 (changes-requested rounds, builder pushes)
+extend this as they land. Comments chuck posts can
 quote a worker's words, so it defuses `@` mentions and escapes the
 hidden-marker opener in them. Feedback reaches a build or sweep prompt only
 from `humans` and chuck's App, decided by numeric user id in

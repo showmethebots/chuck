@@ -37,6 +37,7 @@ type payload struct {
 	PullRequest *struct {
 		Number int  `json:"number"`
 		Merged bool `json:"merged"`
+		Draft  bool `json:"draft"`
 		Head   struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
@@ -55,6 +56,8 @@ var loopActions = map[string]bool{
 	"issues.labeled":                true,
 	"pull_request.labeled":          true,
 	"pull_request.synchronize":      true,
+	"pull_request.opened":           true,
+	"pull_request.ready_for_review": true,
 	"pull_request.closed":           true,
 	"pull_request_review.submitted": true,
 	"workflow_run.completed":        true,
@@ -235,6 +238,11 @@ func (e *Engine) mapWebhook(ctx context.Context, rc *repoCtx, event string, p pa
 			return nil, "no pull request", 0, nil
 		}
 		wi.Number, wi.SHA, wi.Merged = p.PullRequest.Number, p.PullRequest.Head.SHA, p.PullRequest.Merged
+		wi.Draft = p.PullRequest.Draft
+		if (p.Action == "opened" || p.Action == "ready_for_review") && !rc.isBuilder(p.Sender.ID) {
+			// Most PRs are not handoffs; say so before spending a GitHub read.
+			return nil, "not sent by a builder", 0, nil
+		}
 		return &loop.Input{Kind: loop.InputWebhook, Webhook: wi}, memory.KindPR, wi.Number, nil
 	case "pull_request_review":
 		if p.PullRequest == nil || p.Review == nil {

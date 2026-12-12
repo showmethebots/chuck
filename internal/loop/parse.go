@@ -3,6 +3,8 @@ package loop
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -37,6 +39,23 @@ func SupersedesTargets(body string) []string {
 func ClosesIssue(body string, issue int) bool {
 	re := regexp.MustCompile(fmt.Sprintf(`(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)[ \t]*:?[ \t]+#%d\b`, issue))
 	return re.MatchString(body)
+}
+
+// closingRef matches a closing keyword on an issue number in this repo.
+var closingRef = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]*:?[ \t]+#([0-9]{1,9})\b`)
+
+// ClosedIssues lists the issue numbers a PR body closes, in order, each
+// once.
+func ClosedIssues(body string) []int {
+	var out []int
+	for _, m := range closingRef.FindAllStringSubmatch(body, -1) {
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n <= 0 || slices.Contains(out, n) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 func appendOnce(xs []string, x string) []string {
