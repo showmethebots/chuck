@@ -173,3 +173,37 @@ func TestCommitAssignsABuilder(t *testing.T) {
 		t.Errorf("builder = %q after a change naming none; want tinker kept", it.Builder)
 	}
 }
+
+// Nudged sets nudged_at on a row that keeps the state, and is ignored on
+// a change of state, which clears it as any change of state does.
+func TestCommitNudged(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	repo := seedRepo(t, s)
+	pr := seedIssue(t, s, repo, 6, "changes-requested")
+	at := t0.Add(7 * time.Hour)
+	if _, err := s.Commit(ctx, at, Change{ItemID: pr, From: "changes-requested", To: "changes-requested",
+		Nudged: true, InputKind: "tick", Actor: "chuck", Reason: "nudge"}); err != nil {
+		t.Fatal(err)
+	}
+	it, err := s.ItemByID(ctx, pr)
+	if err != nil || !it.NudgedAt.Equal(at) || it.State != "changes-requested" {
+		t.Fatalf("after a nudge: %+v, %v; want nudged_at %v", it, err, at)
+	}
+	since := it.StateSince
+	// A plain same-state row keeps the nudge and the stale clock.
+	if _, err := s.Commit(ctx, at.Add(time.Hour), Change{ItemID: pr, From: "changes-requested", To: "changes-requested",
+		InputKind: "tick", Actor: "chuck"}); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ = s.ItemByID(ctx, pr); !it.NudgedAt.Equal(at) || !it.StateSince.Equal(since) {
+		t.Errorf("after a same-state row: nudged_at %v, state_since %v; want %v, %v", it.NudgedAt, it.StateSince, at, since)
+	}
+	if _, err := s.Commit(ctx, at.Add(2*time.Hour), Change{ItemID: pr, From: "changes-requested", To: "needs-human",
+		EscalatedFrom: "changes-requested", Nudged: true, InputKind: "tick", Actor: "chuck"}); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ = s.ItemByID(ctx, pr); !it.NudgedAt.IsZero() {
+		t.Errorf("Nudged on a change of state set nudged_at = %v; want it cleared", it.NudgedAt)
+	}
+}

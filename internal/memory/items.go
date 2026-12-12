@@ -149,6 +149,9 @@ type Change struct {
 	Effects   string // JSON effect list; "" is []
 	// Builder assigns items.builder; "" leaves it as it is.
 	Builder string
+	// Nudged sets items.nudged_at to the commit's time. It counts only on
+	// a change that keeps the state; any change of state clears nudged_at.
+	Nudged bool
 }
 
 // Committed is what Commit wrote for one Change.
@@ -239,10 +242,11 @@ func applyChange(ctx context.Context, tx *sql.Tx, at time.Time, c Change) (itemI
 		state = ?,
 		state_since = CASE WHEN state = ? THEN state_since ELSE ? END,
 		escalated_from = ?, pending_stage = ?, updated_at = ?,
-		nudged_at = CASE WHEN state = ? THEN nudged_at ELSE NULL END,
+		nudged_at = CASE WHEN ? THEN ? WHEN state = ? THEN nudged_at ELSE NULL END,
 		builder = COALESCE(?, builder)
 		WHERE id = ? AND state = ?`,
-		c.To, c.To, ts(at), nullStr(c.EscalatedFrom), nullStr(c.PendingStage), ts(at), c.To, nullStr(c.Builder), c.ItemID, c.From)
+		c.To, c.To, ts(at), nullStr(c.EscalatedFrom), nullStr(c.PendingStage), ts(at),
+		c.Nudged && c.To == c.From, ts(at), c.To, nullStr(c.Builder), c.ItemID, c.From)
 	if err != nil {
 		return 0, nil, err
 	}
