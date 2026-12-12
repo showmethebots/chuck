@@ -8,7 +8,8 @@ import (
 )
 
 // IgnoredFeedback is one comment the trusted-text filter kept out of a
-// run's prompt.
+// run's prompt. Nothing records these since build and sweep were removed
+// (#73); the table stays because shipped migrations are immutable.
 type IgnoredFeedback struct {
 	ID          int64
 	RunID       int64

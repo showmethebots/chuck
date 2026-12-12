@@ -35,9 +35,9 @@ of the model's hands:
 - A worker can only *report*. It never changes labels, merges or deploys.
 - The merge gate is a commit status (`chuck/loop`) that only chuck can
   set, required by the repo's branch ruleset with no bypass actors.
-- A pull request touching a risk path (migrations, dependencies, CI, the
-  loop's own config) waits for a human approval of the exact commit that
-  was reviewed.
+- Every pull request waits for a human approval of the exact commit that
+  was reviewed; the pending status names any risk path it touches
+  (migrations, dependencies, CI, the loop's own config).
 
 ## The loop
 
@@ -107,7 +107,7 @@ internal/engine/    the I/O around Transition: webhook mapping, facts, the effec
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist
 internal/memory/    SQLite state (WAL, embedded migrations)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat
-internal/worker/    stage workers: launchers, run API, watcher, trusted text
+internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)
 config/             chuck.yaml (chuck-wide, changed by PR) and loop.schema.json (for consumers)
 deploy/             fly.toml, Litestream config, entrypoint, worker image, restore check

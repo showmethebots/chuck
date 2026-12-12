@@ -465,8 +465,9 @@ func (t *txn) synchronize(item *Item, w WebhookInput, human bool) {
 		return
 	}
 	if !human {
-		// A builder's push gets no status, so its head cannot merge until
-		// the builder marks the PR ready and a review clears that head.
+		// A builder's push gets no status, so its head cannot merge. The
+		// spec's builder-push row (back to changes-requested) comes in a
+		// later #73 PR; until then the item waits and goes stale.
 		t.skip("push by a non-human")
 		return
 	}
