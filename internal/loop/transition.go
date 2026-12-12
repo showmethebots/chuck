@@ -934,12 +934,45 @@ func (t *txn) tick() {
 		t.skip("waiting for a builder: the repo's loop.json names none")
 		return
 	}
-	if it.State.Active() && t.cfg.Limits.StaleHours > 0 &&
-		t.now.Sub(it.StateSince) > time.Duration(t.cfg.Limits.StaleHours)*time.Hour {
+	stale := time.Duration(t.cfg.Limits.StaleHours) * time.Hour
+	if waitsOnBuilder(it) && stale > 0 {
+		t.builderStale(it, stale)
+		return
+	}
+	if it.State.Active() && stale > 0 && t.now.Sub(it.StateSince) > stale {
 		t.move(it, StateNeedsHuman, fmt.Sprintf("stale: %s for more than %dh", it.State, t.cfg.Limits.StaleHours), false)
 		return
 	}
 	t.skip("nothing to do")
+}
+
+// waitsOnBuilder reports whether the item is waiting for its assigned
+// builder: an issue in building before its handoff, or a PR in
+// changes-requested before the builder marks it ready again.
+func waitsOnBuilder(it Item) bool {
+	return it.Builder != "" && (it.State == StateBuilding || it.State == StateChangesRequested)
+}
+
+// builderStale gives a quiet builder one nudge, then escalates. The nudge
+// keeps the state, so the stale clock (state_since) keeps running; it
+// records nudged_at, and needs-human follows stale_hours after the nudge.
+func (t *txn) builderStale(it Item, stale time.Duration) {
+	hours := t.cfg.Limits.StaleHours
+	switch {
+	case !it.NudgedAt.IsZero() && t.now.Sub(it.NudgedAt) > stale:
+		t.move(it, StateNeedsHuman, fmt.Sprintf("stale: %s nudged %s more than %dh ago, still %s",
+			it.Builder, it.NudgedAt.UTC().Format(time.RFC3339), hours, it.State), false)
+	case !it.NudgedAt.IsZero():
+		t.skip("waiting for %s: nudged at %s", it.Builder, it.NudgedAt.UTC().Format(time.RFC3339))
+	case t.now.Sub(it.StateSince) > stale:
+		reason := fmt.Sprintf("nudge: %s for more than %dh, waiting for %s", it.State, hours, it.Builder)
+		t.res.Changes = append(t.res.Changes, Change{Item: it, To: it.State, EscalatedFrom: it.EscalatedFrom,
+			PendingStage: it.PendingStage, Reason: reason, Nudge: true})
+		t.effect(Effect{Kind: EffectNudge, Item: it.Key(), State: it.State, Text: it.Builder})
+		t.skip("%s", reason)
+	default:
+		t.skip("waiting for %s", it.Builder)
+	}
 }
 
 // --- escalation outside the table ---

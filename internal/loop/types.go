@@ -84,7 +84,8 @@ type Item struct {
 	StateSince    time.Time
 	EscalatedFrom State
 	PendingStage  config.Stage
-	Builder       string // the builder chuck assigned; "" if none
+	Builder       string    // the builder chuck assigned; "" if none
+	NudgedAt      time.Time // when chuck nudged the builder in this state; zero if not
 }
 
 // Key names an item whether or not it has been stored yet.
@@ -307,6 +308,9 @@ type Change struct {
 	// Builder is set when the change assigns a builder; "" leaves
 	// items.builder as it is.
 	Builder string
+	// Nudge sets items.nudged_at to the change's time. Only a change
+	// that keeps the item's state sets it; any change of state clears it.
+	Nudge bool
 }
 
 // EffectKind is what the executor does.
@@ -322,6 +326,7 @@ const (
 	EffectDestroyMachine   EffectKind = "destroy_machine"
 	EffectOpenRatchetIssue EffectKind = "open_ratchet_issue"
 	EffectBuilderLabel     EffectKind = "builder_label" // add builder:<Text> to the issue
+	EffectNudge            EffectKind = "nudge"         // comment naming the builder:<Text> label
 )
 
 // Status values for chuck/loop.
