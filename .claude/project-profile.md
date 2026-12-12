@@ -215,11 +215,14 @@ findings, or that reviewed a head that has since moved, sends the PR to
 PR to a draft (GraphQL `convertPullRequestToDraft`). The same builder
 marking it ready again is the only way to start the next round: the PR
 item must be in `changes-requested`, its `items.builder` must be the
-sender, and every PR check above must hold again, base and closing line
-included. Once `review_rounds` reviews have run, marking it ready again
-sends it to `needs-human` instead. Later parts of #73 (builder pushes,
-retargets, nudges) extend this as they land. Comments chuck posts can
-quote a worker's words, so it defuses `@` mentions and escapes the
+sender, and the PR checks above must hold again: open and not a draft,
+its author the builder's `bot_id`, its head in this repository under
+`branch_prefix`, its base the `default_branch`, and its body still
+closing its issue (whether the body also closes another loop issue is not
+checked again). Once `review_rounds` reviews have run, marking it ready
+again sends it to `needs-human` instead. Later parts of #73 (builder
+pushes, retargets, nudges) extend this as they land. Comments chuck posts
+can quote a worker's words, so it defuses `@` mentions and escapes the
 hidden-marker opener in them. Feedback reaches a build or sweep prompt only
 from `humans` and chuck's App, decided by numeric user id in
 `worker.Trusted` before the prompt is built. App text counts only as
