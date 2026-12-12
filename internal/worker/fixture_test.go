@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,7 +34,7 @@ var t0 = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 
 const validLoop = `{
   "default_branch": "main", "wip_limit": 1, "merge_method": "SQUASH",
-  "auto_advance": true, "auto_merge": true, "auto_promote": false, "ratchet": false,
+  "auto_advance": true, "auto_promote": false, "ratchet": false,
   "limits": {"review_rounds": 3, "stale_hours": 6, "wall_clock": {"intake": "90m"}},
   "models": {"default": "claude-sonnet-5-5", "review": "claude-opus-5-5"}, "max_turns": {"default": 60, "intake": 120},
   "machines": {"default": "shared-cpu-2x:2048", "validate": "performance-cpu-4x:8192"},
@@ -209,8 +208,7 @@ func (fx *fixture) item(kind string, number int, state string) memory.Item {
 }
 
 func (fx *fixture) req(it memory.Item, stage config.Stage) engine.LaunchRequest {
-	return engine.LaunchRequest{Repo: fx.repo, Config: fx.cfg, Item: it, Stage: stage, API: fx.api,
-		BotID: bot, Humans: []int64{human}}
+	return engine.LaunchRequest{Repo: fx.repo, Config: fx.cfg, Item: it, Stage: stage, API: fx.api}
 }
 
 // launch runs a launch and returns its run and Machine.
@@ -320,15 +318,6 @@ func tarOf(t *testing.T, files map[string][]byte, order ...string) []byte {
 	}
 	_ = tw.Close()
 	return buf.Bytes()
-}
-
-func contains(s string, subs ...string) bool {
-	for _, x := range subs {
-		if !strings.Contains(s, x) {
-			return false
-		}
-	}
-	return true
 }
 
 var intakeOK = map[string]any{"structured_output": map[string]any{

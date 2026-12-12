@@ -27,7 +27,7 @@ var repo = Repo{FullName: "showmethebots/demos", Humans: []int64{human}}
 func loopCfg(mods ...func(*config.Loop)) *config.Loop {
 	c := &config.Loop{
 		DefaultBranch: "main", WIPLimit: 1, MergeMethod: "SQUASH", Builders: []string{"tinker"},
-		AutoAdvance: true, AutoMerge: true, AutoPromote: true, Ratchet: true,
+		AutoAdvance: true, AutoPromote: true, Ratchet: true,
 		Limits:    config.Limits{ReviewRounds: 3, StaleHours: 6},
 		RiskPaths: []string{"db/migrations/**"},
 		Deploy:    config.Deploy{DevURL: "https://dev.example.com", DevWorkflow: "deploy-dev", ProdWorkflow: "deploy-prod"},
@@ -48,7 +48,7 @@ func pr(n, issueN int, s State) *Item {
 }
 
 func openPR() *PRFacts {
-	return &PRFacts{Number: 13, Open: true, HeadSHA: head, HeadRef: "loop/issue-12", AuthorID: app, ClosesIssue: true,
+	return &PRFacts{Number: 13, Open: true, HeadSHA: head, HeadRef: "tinker/12", BaseRef: "main", AuthorID: app, ClosesIssue: true,
 		ChangedFiles: []string{"src/app.ts"}}
 }
 
@@ -227,12 +227,9 @@ func TestTransitionTable(t *testing.T) {
 		{name: "review failed", item: pr(13, 12, StateReview),
 			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "failed"}}), Facts{ActiveCount: 1}),
 			moves: []string{"pr#13:needs-human"}},
-		{name: "review clean, auto_merge", item: pr(13, 12, StateReview),
+		{name: "review clean waits for a human", item: pr(13, 12, StateReview),
 			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
-			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}},
-		{name: "review clean, auto_merge off", item: pr(13, 12, StateReview), cfg: loopCfg(func(c *config.Loop) { c.AutoMerge = false }),
-			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
-			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:success"}},
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "waiting for human approval"},
 		{name: "review clean, risk path", item: pr(13, 12, StateReview),
 			in: withFacts(verdict(config.StageReview, reviewClean()),
 				Facts{ActiveCount: 1, PR: func() *PRFacts { p := openPR(); p.ChangedFiles = []string{"db/migrations/1.sql"}; return p }()}),
@@ -412,8 +409,6 @@ func TestTransitionTable(t *testing.T) {
 	})
 }
 
-func ptr(n int) *int { return &n }
-
 // A freed slot starts the oldest ready item in the same result.
 func TestWIPReleaseStartsOldestReady(t *testing.T) {
 	r := row{name: "deploy-prod frees a slot", item: pr(13, 12, StatePromoting),
@@ -529,25 +524,29 @@ func TestRiskPathHold(t *testing.T) {
 			in: withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1,
 				PR: func() *PRFacts { p := openPR(); p.ChangedFiles = []string{".claude/loop.json"}; return p }()}),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}},
-		{name: "human approval sets success and stays", item: pr(13, 12, StateAwaitingMerge),
-			in:      withFacts(webhook("pull_request_review", "submitted", func(w *WebhookInput) { w.ReviewState = "approved"; w.SHA = head }), held()),
-			effects: []string{"set_status:success"}, reason: "merge approved"},
+		{name: "human approval merges the reviewed head", item: pr(13, 12, StateAwaitingMerge),
+			in:    withFacts(webhook("pull_request_review", "submitted", func(w *WebhookInput) { w.ReviewState = "approved"; w.SHA = head }), held()),
+			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}, reason: "merge approved"},
 		{name: "approve-merge label by a human", item: pr(13, 12, StateAwaitingMerge),
-			in:      withFacts(webhook("pull_request", "labeled", func(w *WebhookInput) { w.Label = LabelApproveMerge; w.SHA = head }), held()),
-			effects: []string{"set_status:success"}},
+			in:    withFacts(webhook("pull_request", "labeled", func(w *WebhookInput) { w.Label = LabelApproveMerge; w.SHA = head }), held()),
+			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}},
 		{name: "dashboard approve merge", item: pr(13, 12, StateAwaitingMerge),
-			in:      withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }), held()),
-			effects: []string{"set_status:success"}},
+			in:    withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }), held()),
+			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}},
 		{name: "approval of a PR held for findings", item: pr(13, 12, StateAwaitingMerge),
 			in:     withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }), findings("db/migrations/0002.sql")),
-			reason: "not held for risk paths"},
+			reason: "not waiting for approval"},
 		{name: "approval of a PR held for findings, no risk path", item: pr(13, 12, StateAwaitingMerge),
 			in:     withFacts(webhook("pull_request_review", "submitted", func(w *WebhookInput) { w.ReviewState = "approved"; w.SHA = head }), findings("src/a.ts")),
-			reason: "not held for risk paths"},
+			reason: "not waiting for approval"},
 		{name: "approval with no risk path, pending status", item: pr(13, 12, StateAwaitingMerge),
 			in: withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }),
 				Facts{PR: func() *PRFacts { p := openPR(); p.LoopStatus = StatusPending; return p }(), ReviewedSHA: head}),
-			reason: "not held for risk paths"},
+			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}},
+		{name: "approval of a PR retargeted off the default branch", item: pr(13, 12, StateAwaitingMerge),
+			in: withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }),
+				Facts{PR: func() *PRFacts { p := openPR(); p.LoopStatus = StatusPending; p.BaseRef = "release"; return p }(), ReviewedSHA: head}),
+			moves: []string{"pr#13:needs-human"}, reason: "is not \"main\""},
 		{name: "approval by a non-human", item: pr(13, 12, StateAwaitingMerge),
 			in:     withFacts(webhook("pull_request_review", "submitted", func(w *WebhookInput) { w.ReviewState = "approved"; w.SHA = head; w.SenderID = app }), held()),
 			reason: "non-human"},

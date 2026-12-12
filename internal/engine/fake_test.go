@@ -32,7 +32,7 @@ var t0 = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 
 const validLoop = `{
   "default_branch": "main", "wip_limit": 1, "merge_method": "SQUASH",
-  "auto_advance": true, "auto_merge": true, "auto_promote": false, "ratchet": false,
+  "auto_advance": true, "auto_promote": false, "ratchet": false,
   "limits": {"review_rounds": 3, "stale_hours": 6},
   "models": {"default": "claude-sonnet-5-5"}, "max_turns": {"default": 60},
   "machines": {"default": "shared-cpu-2x:2048"},
@@ -135,6 +135,7 @@ func (f *fakeGitHub) openPR(n, issue int) *github.PR {
 	pr := &github.PR{Number: n, NodeID: fmt.Sprintf("PR_%d", n), State: "open", Body: fmt.Sprintf("Closes #%d", issue),
 		User: github.User{ID: bot, Type: "Bot"}}
 	pr.Head.SHA, pr.Head.Ref = head, fmt.Sprintf("loop/issue-%d", issue)
+	pr.Base.Ref = "main"
 	f.prs[n] = pr
 	f.files[n] = []github.File{{Name: "src/app.ts"}}
 	f.issue(n)

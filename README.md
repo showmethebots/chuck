@@ -49,8 +49,7 @@ flowchart LR
   review -->|findings| changes[changes requested]
   changes -->|builder marks ready| review
   review -->|clean| merge{{awaiting merge}}
-  merge -->|risk path: human approves| merging
-  merge -->|no risk path| merging
+  merge -->|a human approves the reviewed head| merging
   merging --> validating --> prod{{awaiting prod approval}} --> promoting --> done
   building -.->|builder quiet| human([needs human])
   review -.-> human
@@ -67,7 +66,7 @@ escalation, is in the
 | Where | What it does | Why |
 | --- | --- | --- |
 | `internal/loop` | `Transition` is a pure function: item, config, input and gathered facts in; state changes and effects out. | Every rule is a table test. `TestPackageImportsNoIO` fails the build if the package imports a network, database or filesystem package. |
-| `internal/loop` | Risk-path hold. `chuck/loop` turns `success` only on a clean review of the head or a human approval of the reviewed head. | A later, prompt-injected stage cannot merge a migration once checks go green. Approval of any other commit is ignored. |
+| `internal/loop` | Merge gate. `chuck/loop` turns `success` only on a human approval of the reviewed head; a clean review only sets it pending, naming any risk paths. | No model's verdict alone can merge anything, however green the checks. Approval of any other commit is ignored. |
 | `internal/engine` | The new state and its transition row are committed before any GitHub call. A failed effect leaves the item where it was committed, with the error on the row, and the tick retries it; after three failing ticks the item goes to a human. | chuck is never behind its own database, and every effect is safe to run twice: labels converge, a mention looks for its own marker, a merge re-reads the PR and never merges a head that moved. |
 | `internal/engine` | GitHub does not retry a failed webhook delivery, so every tick also replays what a lost one would have done: a human's label or approval, a merge, a deploy run. | A dropped delivery costs one tick of delay, not a stuck item. |
 | `internal/github` | Webhooks are checked against GitHub's published `hooks` IP ranges before the body is read, then by HMAC signature. For the events the loop acts on, the signed payload must also match the unsigned event header. | Layers fail closed: an empty secret rejects everything, and a captured body cannot be replayed as one of the events the loop acts on. |

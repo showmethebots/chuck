@@ -291,9 +291,11 @@ func (t *txn) promote(item *Item) {
 	t.dispatchProd()
 }
 
-// approveMerge is the #24 hold's release: a human approval for the head
-// that was reviewed turns chuck/loop green. The item stays in
-// awaiting-merge; a human merges.
+// approveMerge is a human's approval of the reviewed head, the only way a
+// PR merges: chuck/loop turns green on that head and chuck merges it.
+// It counts only for a PR a clean review left pending; a PR held by a
+// failure status (findings a sweep left, from before #73) needs a new
+// review, not a human's say-so.
 func (t *txn) approveMerge(item *Item, sha string) {
 	if !t.is(item, KindPR, StateAwaitingMerge) {
 		return
@@ -306,14 +308,22 @@ func (t *txn) approveMerge(item *Item, sha string) {
 		t.skip("approval is for %s, not the head %s", short(sha), short(pr.HeadSHA))
 	case sha != t.f.ReviewedSHA:
 		t.skip("approval is for %s, which was not reviewed", short(sha))
-	// Approval clears a risk-path hold and nothing else: a PR held for
-	// unfixed findings needs a new review, not a human's say-so.
-	case pr.LoopStatus != StatusPending || len(t.riskPaths()) == 0:
-		t.skip("PR is not held for risk paths (chuck/loop is %q)", pr.LoopStatus)
+	case pr.LoopStatus != StatusPending:
+		t.skip("PR is not waiting for approval (chuck/loop is %q)", pr.LoopStatus)
+	case t.cfg.DefaultBranch == "" || pr.BaseRef != t.cfg.DefaultBranch:
+		// A retarget whose edited delivery was missed: never merge
+		// anywhere but the default branch.
+		reason := fmt.Sprintf("approved, but the PR's base %q is not %q", truncate(pr.BaseRef, 100), t.cfg.DefaultBranch)
+		if item.Builder == "" {
+			t.move(*item, StateNeedsHuman, reason, false)
+			return
+		}
+		t.changesRequested(*item, reason)
 	default:
+		t.move(*item, StateMerging, "merge approved for "+short(sha), false)
 		t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: sha, Status: StatusSuccess,
 			Text: "approved by a human"})
-		t.res.Reason = "merge approved for " + short(sha)
+		t.effect(Effect{Kind: EffectEnableAutoMerge, Item: item.Key(), SHA: sha})
 	}
 }
 
@@ -702,29 +712,20 @@ func (t *txn) reviewVerdict(v *ReviewVerdict) {
 	t.readyToMerge(it, t.f.PR)
 }
 
-// readyToMerge is a clean review of the PR's head: chuck/loop goes green
-// on that head unless a risk path holds it for a human's approval, and
-// auto_merge decides whether chuck or a human merges.
+// readyToMerge is a clean review of the PR's head. Every merge waits for a
+// human's approval of that head (approveMerge): chuck/loop goes pending
+// on it, naming any risk paths the PR changes.
 func (t *txn) readyToMerge(it Item, pr *PRFacts) {
 	if !pr.Open {
 		t.move(it, StateNeedsHuman, "review clean, but the PR is not open", false)
 		return
 	}
-	head := pr.HeadSHA
+	reason := "waiting for human approval"
 	if risk := t.riskPaths(); len(risk) > 0 {
-		reason := "waiting for human approval: risk paths " + strings.Join(risk, ", ")
-		t.move(it, StateAwaitingMerge, reason, false)
-		t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: head, Status: StatusPending, Text: truncate(reason, 140)})
-		return
+		reason += ": risk paths " + strings.Join(risk, ", ")
 	}
-	if !t.cfg.AutoMerge {
-		t.move(it, StateAwaitingMerge, "ready to merge; auto_merge is off", false)
-		t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: head, Status: StatusSuccess, Text: "reviewed; a human merges"})
-		return
-	}
-	t.move(it, StateMerging, "ready to merge", false)
-	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: head, Status: StatusSuccess, Text: "reviewed"})
-	t.effect(Effect{Kind: EffectEnableAutoMerge, Item: it.Key(), SHA: head})
+	t.move(it, StateAwaitingMerge, reason, false)
+	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, Status: StatusPending, Text: truncate(reason, 140)})
 }
 
 // reviewAgain sends the PR back to review, unless that would pass the

@@ -39,7 +39,6 @@ type Loop struct {
 	WIPLimit      int               `json:"wip_limit"`
 	MergeMethod   string            `json:"merge_method"`
 	AutoAdvance   bool              `json:"auto_advance"`
-	AutoMerge     bool              `json:"auto_merge"`
 	AutoPromote   bool              `json:"auto_promote"`
 	Ratchet       bool              `json:"ratchet"`
 	Limits        Limits            `json:"limits"`

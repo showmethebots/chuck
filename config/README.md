@@ -71,9 +71,8 @@ has a `name` (lowercase, at most 40 characters: it is the tail of the
 `builder:<name>` label), the App's `app_id`, `bot_id` (the numeric id of
 the App's `<slug>[bot]` user, the author GitHub puts on its pull requests
 and events, from `gh api '/users/<slug>%5Bbot%5D' --jq .id`), and
-`branch_prefix`, ending in `/`. No two prefixes may overlap, nor overlap
-chuck's own build branches (`loop/`), so every branch has at most one
-writer; a bot is never also in `humans`. At most 20. `builders` in a
+`branch_prefix`, ending in `/`. No two prefixes may overlap, so every branch has at most one writer
+(chuck itself never pushes); a bot is never also in `humans`. At most 20. `builders` in a
 repo's `loop.json` names which of them build there; a name chuck.yaml does
 not list makes the repo's config invalid (`chuck validate` reports it too).
 In a repo with no builders, approved issues wait in `unstaffed` until one

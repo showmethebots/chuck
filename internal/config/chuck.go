@@ -35,7 +35,7 @@ type Chuck struct {
 }
 
 // Human is a GitHub user chuck trusts: dashboard login, labels that start
-// or approve stages, feedback that reaches a prompt. The numeric id is the
+// or approve stages and merges. The numeric id is the
 // identity; logins can be renamed and reused.
 type Human struct {
 	ID int64 `yaml:"id"`

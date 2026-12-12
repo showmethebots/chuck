@@ -40,15 +40,16 @@ true, not before.
   without a replica configured. `kill_timeout` in `deploy/fly.toml` gives
   Litestream time to flush on shutdown.
 - **Workers are destroyed, not stopped.** Stopped Fly Machines still bill.
-- **`chuck/loop` turns `success` only two ways.** A clean review of the
-  PR's head (no findings, `reviewed_sha` equal to GitHub's head), and a
-  human merge approval of the reviewed head of a PR
-  held for risk paths. A PR that touches a risk path holds it pending
-  until that approval; a review with findings sets no status, so the
-  builder fixes them and marks the PR ready for the next review. The hold
-  exists because
+- **`chuck/loop` turns `success` only on a human's merge approval.** A
+  clean review of GitHub's head (no findings, `reviewed_sha` equal to the
+  head) sets it pending and waits in `awaiting-merge`, naming any risk
+  paths; only an approval from `humans` of that exact head, with the PR
+  based on `default_branch`, turns it green and moves to `merging`. A
+  review with findings sets no status, so the builder fixes them and
+  marks the PR ready for the next review. A failure status (findings a
+  sweep left before #73) cannot be approved past. The gate exists because
   a consumer repo's `CODEOWNERS` covers only `.claude/**` and `.github/**`
-  and worker tokens can call the merge API.
+  and a worker's verdict must never be enough to merge.
 - **State is committed before effects.** `internal/engine` writes every
   change and its transition row in one transaction before any GitHub
   call, with the effects on the row as pending, then runs them in order

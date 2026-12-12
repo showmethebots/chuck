@@ -258,7 +258,7 @@ one-hour TTL.
 The loop is on only when every `${VAR}` in `config/chuck.yaml` resolves;
 until then deliveries are stored as handled and nothing acts on them. The loop's own model (GitHub App tokens scoped
 per worker run, the `chuck/loop` status only chuck can set, the Claude
-proxy, the `humans` allowlist for dashboard logins and trusted feedback) is
+proxy, the `humans` allowlist for dashboard logins, labels and approvals) is
 in the spec's "Identities", "Who can merge", "The Claude proxy" and
 "Trusted text" sections, and this model is rewritten as each piece lands.
 

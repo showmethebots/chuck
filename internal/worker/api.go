@@ -53,7 +53,7 @@ type Spec struct {
 	Issue    int             `json:"issue,omitempty"`
 	PR       int             `json:"pr,omitempty"`
 	Ref      string          `json:"ref"`           // what to check out
-	Base     string          `json:"base"`          // the default branch; build branches from it when Ref does not exist yet
+	Base     string          `json:"base"`          // the default branch
 	SHA      string          `json:"sha,omitempty"` // validate: the deployed commit
 	Prompt   string          `json:"prompt"`
 	Schema   json.RawMessage `json:"schema"`

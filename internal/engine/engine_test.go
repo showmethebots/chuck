@@ -160,6 +160,11 @@ func openRun(t *testing.T, fx *fixture, itemID int64, stage string) memory.Run {
 	return r
 }
 
+// cleanReviewEnd records cleanReview as its run's verdict, so the PR's
+// reviewed sha is head.
+var cleanReviewEnd = memory.RunEnd{Status: "finished", VerdictJSON: `{"outcome":"posted","summary":"s","reviewed_sha":"` + head +
+	`","comment_url":"https://x","comment_sha256":"","findings_count":0,"skills_not_run":[]}`}
+
 // cleanReview is a review that posted no findings on head.
 func cleanReview() *loop.Verdict {
 	return &loop.Verdict{Stage: config.StageReview, Outcome: "posted",
@@ -200,27 +205,35 @@ func TestMergeNotRetriedWhenHeadMoved(t *testing.T) {
 	run := openRun(t, fx, pr.ID, "review")
 
 	fx.gh.setFail("AutoMerge", errBoom)
-	res, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}, memory.RunEnd{Status: "finished"})
+	res, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}, cleanReviewEnd)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := fx.state("pr", 13); got != "awaiting-merge" {
+		t.Fatalf("state %q (%s); want awaiting-merge: every merge waits for a human", got, res.Reason)
+	}
+	fx.now = fx.now.Add(time.Minute)
+	fx.gh.clock = func() time.Time { return fx.now }
+	fx.gh.labelBy(13, loop.LabelApproveMerge, human)
+	fx.tick()
 	if got := fx.state("pr", 13); got != "merging" {
-		t.Fatalf("state %q (%s); want merging", got, res.Reason)
+		t.Fatalf("state %q after approval; want merging", got)
 	}
 	_, rs := fx.latestEffects("pr", 13)
 	if got := statuses(rs); got != "state_label=ok set_status=ok enable_auto_merge=failed" {
 		t.Fatalf("effects %s", got)
 	}
-	if !slices.Equal(fx.gh.setStatus, []string{head + " success"}) {
+	if !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success"}) {
 		t.Errorf("statuses %v", fx.gh.setStatus)
 	}
 
 	// Someone pushes before the tick. The new head was never reviewed.
+	tried := fx.gh.count("AutoMerge")
 	fx.gh.setFail("AutoMerge", nil)
 	fx.gh.prs[13].Head.SHA = newHead
 	fx.tick()
-	if n := fx.gh.count("AutoMerge"); n != 1 {
-		t.Errorf("AutoMerge called %d times; the moved head must not be merged", n)
+	if n := fx.gh.count("AutoMerge"); n != tried {
+		t.Errorf("AutoMerge called %d times after the head moved, %d before; the moved head must not be merged", n, tried)
 	}
 	it := fx.item("pr", 13)
 	if it.State != "needs-human" {
@@ -240,9 +253,13 @@ func TestMergeRetriedWhileHeadHolds(t *testing.T) {
 	fx.gh.openPR(13, 12)
 	run := openRun(t, fx, pr.ID, "review")
 	fx.gh.setFail("AutoMerge", errBoom)
-	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}, memory.RunEnd{Status: "finished"}); err != nil {
+	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}, cleanReviewEnd); err != nil {
 		t.Fatal(err)
 	}
+	fx.now = fx.now.Add(time.Minute)
+	fx.gh.clock = func() time.Time { return fx.now }
+	fx.gh.labelBy(13, loop.LabelApproveMerge, human)
+	fx.tick() // approves; the merge fails
 	fx.gh.setFail("AutoMerge", nil)
 	fx.tick()
 	if !slices.Equal(fx.gh.merged, []string{"#13 " + head + " SQUASH"}) {

@@ -35,18 +35,13 @@ type Launcher interface {
 }
 
 // LaunchRequest is one launch effect, with what the launcher needs to build
-// the stage's prompt: the repo's client, to read the feedback that counts,
-// and who counts.
+// the stage's prompt: the repo's client, to read the PR a stage runs on.
 type LaunchRequest struct {
 	Repo   memory.Repo
 	Config *config.Loop
 	Item   memory.Item
 	Stage  config.Stage
 	API    RepoAPI
-	// BotID is chuck's App's bot user; Humans are config/chuck.yaml's
-	// humans. Feedback from anyone else never reaches a prompt.
-	BotID  int64
-	Humans []int64
 }
 
 // Escalation is an error a Launcher returns when the launch must not be

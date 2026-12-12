@@ -126,7 +126,7 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitio
 			return failed(errors.New("no worker launcher is configured"))
 		}
 		err = e.Launcher.Launch(ctx, LaunchRequest{Repo: rc.row, Config: rc.cfg, Item: it, Stage: ef.Stage,
-			API: rc.api, BotID: rc.bot, Humans: e.Humans})
+			API: rc.api})
 		var esc *Escalation
 		if errors.As(err, &esc) {
 			return outcome{status: statusAbandoned, detail: esc.Reason, escalate: esc.Reason}
@@ -306,7 +306,7 @@ func (e *Engine) login(ctx context.Context, rc *repoCtx, id int64) (string, erro
 }
 
 // quote renders a reason for a comment chuck posts as its App. Reasons
-// can carry a worker's words (intake questions, build blockers), so
+// can carry a worker's words (intake questions, review failures), so
 // mentions are defused, the hidden-marker opener is escaped (a forged
 // marker could make a later mention look already posted), and the length
 // is capped.
