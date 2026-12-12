@@ -12,7 +12,7 @@ import (
 // checkJSONKeys closes two gaps DisallowUnknownFields leaves open:
 // encoding/json matches keys to fields case-insensitively, and a repeated
 // key silently overrides the first. Either lets a loop.json diff look like
-// it keeps "auto_merge": false while a later "Auto_Merge": true wins, at
+// it keeps "auto_promote": false while a later "Auto_Promote": true wins, at
 // the one place a human's review is the control. So every object key must
 // appear once, and a key of a struct-shaped object must be its json tag
 // byte for byte.

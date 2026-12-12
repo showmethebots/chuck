@@ -108,8 +108,8 @@ func TestEveryProblemReportedTogether(t *testing.T) {
 	}
 }
 
-// encoding/json alone would let "AUTO_MERGE": true or a second
-// "auto_merge" override a visible "auto_merge": false.
+// encoding/json alone would let "AUTO_PROMOTE": true or a second
+// "auto_promote" override a visible "auto_promote": false.
 func TestKeysAreExactAndUnique(t *testing.T) {
 	for _, f := range []string{"invalid/case-variant-key.json", "invalid-go-only/duplicate-key.json"} {
 		_, err := ParseLoop(readFixture(t, filepath.Join("testdata", "loop", f)))

@@ -8,5 +8,5 @@
   "machines": { "default": "shared-cpu-1x:1024" },
   "deploy": { "dev_url": "https://dev.example.com", "dev_workflow": "d", "prod_workflow": "p" },
   "validate": { "e2e_command": "npx playwright test" },
-  "AUTO_MERGE": true
+  "AUTO_PROMOTE": true
 }
