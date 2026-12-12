@@ -53,7 +53,7 @@ func TestQuietBuilderIsNudgedThenEscalated(t *testing.T) {
 	_, effs := fx.latestEffects("pr", 13)
 	for _, e := range effs {
 		if e.Result.Status != statusOK {
-			t.Errorf("effect %s: %+v", e.Effect.Kind, e.Result)
+			t.Errorf("effect %s: %+v", e.Kind, e.Result)
 		}
 	}
 
