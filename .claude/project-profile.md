@@ -227,7 +227,7 @@ hidden-marker opener in them. No stage prompt carries comment text: with
 build and sweep gone (#73) chuck passes no feedback to a worker, and no
 worker token writes `contents`. A worker can still read any comment
 itself with its token or the public API, so the controls behind it are the fresh review of the head, the
-risk-path hold and, once its proxy enforces, the limit on where a worker
+human approval every merge waits for and, once its proxy enforces, the limit on where a worker
 can connect (report-only today; see `## Known gaps`).
 
 Workers are the second inbound path. `/api/runs/{id}/spec`, `/token`,

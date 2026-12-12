@@ -278,7 +278,8 @@ type PRFacts struct {
 	TooManyFiles bool
 	// LoopStatus is the chuck/loop status on the head: "" when there is
 	// none. Only chuck sets it, so at awaiting-merge "pending" means a
-	// clean review held the PR for risk paths.
+	// clean review is waiting for a human's approval, and "failure" that a
+	// sweep from before #73 left findings.
 	LoopStatus string
 }
 
