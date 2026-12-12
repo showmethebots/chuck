@@ -156,3 +156,135 @@ func TestClosedIssues(t *testing.T) {
 		}
 	}
 }
+
+func builderItem(s State) *Item {
+	it := pr(13, 12, s)
+	it.Builder = "tinker"
+	return it
+}
+
+func reviewIn(sha string, findings int) Input {
+	return withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: sha,
+		FindingsCount: findings}}), Facts{ActiveCount: 1, PR: builderPR()})
+}
+
+func effectKinds(res Result) []string {
+	var out []string
+	for _, e := range res.Effects {
+		k := string(e.Kind)
+		if e.Kind == EffectLaunch {
+			k += ":" + string(e.Stage)
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+func TestBuilderReviewFindingsRequestChanges(t *testing.T) {
+	cases := []struct {
+		name string
+		in   Input
+		want string
+	}{
+		{"findings on the head", reviewIn(head, 2), "2 findings; tinker fixes them"},
+		{"head moved since launch", reviewIn(newHead, 0), "mark ready when done"},
+		{"head moved, with findings", reviewIn(newHead, 3), "mark ready when done"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := Transition(builderItem(StateReview), builderRepo, loopCfg(), c.in, now)
+			if len(res.Changes) != 1 || res.Changes[0].To != StateChangesRequested {
+				t.Fatalf("changes %+v (%s)", res.Changes, res.Reason)
+			}
+			if !strings.Contains(res.Changes[0].Reason, c.want) {
+				t.Errorf("reason %q; want %q", res.Changes[0].Reason, c.want)
+			}
+			got := effectKinds(res)
+			if !slices.Equal(got, []string{"state_label", "convert_to_draft"}) {
+				t.Errorf("effects %v; want the label and convert_to_draft only (no launch, no chuck/loop status)", got)
+			}
+		})
+	}
+}
+
+func TestChuckBuiltReviewStillSweeps(t *testing.T) {
+	// A PR with no builder (chuck's own build) keeps today's flow until
+	// build and sweep are removed.
+	res := Transition(pr(13, 12, StateReview), builderRepo, loopCfg(), reviewIn(head, 2), now)
+	if len(res.Changes) != 1 || res.Changes[0].To != StateSweep {
+		t.Fatalf("changes %+v (%s)", res.Changes, res.Reason)
+	}
+	res = Transition(pr(13, 12, StateReview), builderRepo, loopCfg(), reviewIn(newHead, 0), now)
+	if len(res.Changes) != 1 || res.Changes[0].To != StateReview {
+		t.Fatalf("changes %+v (%s)", res.Changes, res.Reason)
+	}
+}
+
+func laterRoundIn(rounds int, mod func(*WebhookInput), facts func(*Facts)) Input {
+	in := handoffInput("ready_for_review", mod, func(f *Facts) {
+		f.Claims, f.Linked = nil, nil
+		f.Attempts = map[config.Stage]int{config.StageReview: rounds}
+		if facts != nil {
+			facts(f)
+		}
+	})
+	return in
+}
+
+func TestLaterRoundStartsReview(t *testing.T) {
+	res := Transition(builderItem(StateChangesRequested), builderRepo, loopCfg(), laterRoundIn(2, nil, nil), now)
+	if len(res.Changes) != 1 || res.Changes[0].To != StateReview || res.Changes[0].Item.Number != 13 {
+		t.Fatalf("changes %+v (%s)", res.Changes, res.Reason)
+	}
+	if got := effectKinds(res); !slices.Contains(got, "launch:review") {
+		t.Errorf("effects %v; want a review launch", got)
+	}
+}
+
+func TestLaterRoundAtTheCapEscalates(t *testing.T) {
+	res := Transition(builderItem(StateChangesRequested), builderRepo, loopCfg(), laterRoundIn(3, nil, nil), now)
+	if len(res.Changes) != 1 || res.Changes[0].To != StateNeedsHuman {
+		t.Fatalf("changes %+v (%s)", res.Changes, res.Reason)
+	}
+	if !strings.Contains(res.Changes[0].Reason, "3 of 3 review rounds") {
+		t.Errorf("reason %q", res.Changes[0].Reason)
+	}
+	if got := effectKinds(res); slices.Contains(got, "launch:review") {
+		t.Errorf("launched a review past the cap: %v", got)
+	}
+}
+
+func TestLaterRoundRefusals(t *testing.T) {
+	cases := []struct {
+		name  string
+		item  *Item
+		mod   func(*WebhookInput)
+		facts func(*Facts)
+		want  string
+	}{
+		{"PR in review", builderItem(StateReview), nil, nil, "already in the loop (review)"},
+		{"PR awaiting merge", builderItem(StateAwaitingMerge), nil, nil, "already in the loop (awaiting-merge)"},
+		{"sent by a human", builderItem(StateChangesRequested), func(w *WebhookInput) { w.SenderID = human }, nil, "not sent by a builder"},
+		{"sent by chuck's App", builderItem(StateChangesRequested), func(w *WebhookInput) { w.SenderID = app }, nil, "not sent by a builder"},
+		{"other builder", builderItem(StateChangesRequested), func(w *WebhookInput) { w.SenderID = 5252 }, nil,
+			"PR #13 is not assigned to other"},
+		{"no builder on the PR", pr(13, 12, StateChangesRequested), nil, nil, "PR #13 is not assigned to tinker"},
+		{"PR unread", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR = nil }, "could not be read"},
+		{"still a draft", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR.Draft = true }, "not open and ready"},
+		{"retargeted", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR.BaseRef = "tinker/base" }, `base "tinker/base" is not "main"`},
+		{"author changed", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR.AuthorID = human }, "author is not tinker"},
+		{"fork", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR.SameRepo = false }, "head is in a fork"},
+		{"closing line removed", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR.ClosesIssue = false }, "does not close #12"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := Transition(c.item, builderRepo, loopCfg(), laterRoundIn(1, c.mod, c.facts), now)
+			if len(res.Changes) != 0 || len(res.Effects) != 0 {
+				t.Fatalf("changes %+v effects %+v", res.Changes, res.Effects)
+			}
+			if !strings.Contains(res.Reason, c.want) {
+				t.Errorf("reason %q; want %q", res.Reason, c.want)
+			}
+		})
+	}
+}
