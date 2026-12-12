@@ -125,9 +125,11 @@ func TestButtonsFollowTheState(t *testing.T) {
 		{"approve merge", memory.Item{Kind: memory.KindPR, State: "awaiting-merge"}, nil, "abc123", "approve_merge"},
 		{"no reviewed head, no merge", memory.Item{Kind: memory.KindPR, State: "awaiting-merge"}, nil, "", ""},
 		{"promote", memory.Item{Kind: memory.KindPR, State: "awaiting-prod-approval"}, nil, "", "promote"},
-		{"re-queue and close out", memory.Item{Kind: memory.KindPR, State: "needs-human", EscalatedFrom: "sweep"}, nil, "", "requeue,close_out"},
-		{"no re-queue while a run is open", memory.Item{Kind: memory.KindPR, State: "needs-human", EscalatedFrom: "sweep"}, open, "", "close_out"},
-		{"run next stage", memory.Item{Kind: memory.KindPR, State: "review", PendingStage: "sweep"}, nil, "", "run_stage"},
+		{"re-queue and close out", memory.Item{Kind: memory.KindPR, State: "needs-human", EscalatedFrom: "review"}, nil, "", "requeue,close_out"},
+		{"no re-queue while a run is open", memory.Item{Kind: memory.KindPR, State: "needs-human", EscalatedFrom: "review"}, open, "", "close_out"},
+		{"no re-queue to a removed state", memory.Item{Kind: memory.KindPR, State: "needs-human", EscalatedFrom: "sweep"}, nil, "", "close_out"},
+		{"run next stage", memory.Item{Kind: memory.KindPR, State: "review", PendingStage: "review"}, nil, "", "run_stage"},
+		{"no run for a removed stage", memory.Item{Kind: memory.KindPR, State: "review", PendingStage: "sweep"}, nil, "", ""},
 		{"nothing for ready", memory.Item{Kind: memory.KindIssue, State: "ready"}, nil, "", ""},
 	} {
 		if got := names(itemButtons(rp, tc.it, tc.open, tc.sha)); got != tc.want {
@@ -138,7 +140,7 @@ func TestButtonsFollowTheState(t *testing.T) {
 		t.Errorf("read-only repo: %v", bs)
 	}
 	bs := itemButtons(rp, memory.Item{Kind: memory.KindPR, State: "awaiting-merge"}, nil, "abc123")
-	if bs[0].SHA != "abc123" || bs[0].Confirm == "" {
+	if bs[0].SHA != "abc123" || !strings.Contains(bs[0].Confirm, "merges the PR") {
 		t.Errorf("approve merge button: %+v", bs[0])
 	}
 }
@@ -334,17 +336,17 @@ func TestRepoPageRowsCarryTheirButtons(t *testing.T) {
 	ctx := context.Background()
 	at := f.clock()
 	repo := f.repoID("demos")
-	// Two items escalated from sweep, one with a run still open: only the
+	// Two items escalated from review, one with a run still open: only the
 	// other may be re-queued.
 	c, err := f.store.Commit(ctx, at,
-		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 20, Title: "Escalated"}, EscalatedFrom: "sweep", To: "needs-human", InputKind: "tick", Actor: "chuck"},
-		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 21, Title: "Escalated, running"}, EscalatedFrom: "sweep", To: "needs-human", InputKind: "tick", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 20, Title: "Escalated"}, EscalatedFrom: "review", To: "needs-human", InputKind: "tick", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 21, Title: "Escalated, running"}, EscalatedFrom: "review", To: "needs-human", InputKind: "tick", Actor: "chuck"},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.InsertRun(ctx, memory.Run{ItemID: c[1].ItemID, Stage: "sweep", Image: "img", Model: "claude-x", Credential: memory.CredentialAPIKey,
-		Prompt: "p", SchemaName: "sweep", Ref: "abc", TokenHash: memory.HashToken("t21"), DeadlineAt: at.Add(time.Hour)}, at); err != nil {
+	if _, err := f.store.InsertRun(ctx, memory.Run{ItemID: c[1].ItemID, Stage: "review", Image: "img", Model: "claude-x", Credential: memory.CredentialAPIKey,
+		Prompt: "p", SchemaName: "review", Ref: "abc", TokenHash: memory.HashToken("t21"), DeadlineAt: at.Add(time.Hour)}, at); err != nil {
 		t.Fatal(err)
 	}
 	body := f.get("/r/showmethebots/demos").Body.String()
