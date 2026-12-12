@@ -321,7 +321,8 @@ const (
 	EffectDispatchWorkflow EffectKind = "dispatch_workflow"
 	EffectDestroyMachine   EffectKind = "destroy_machine"
 	EffectOpenRatchetIssue EffectKind = "open_ratchet_issue"
-	EffectBuilderLabel     EffectKind = "builder_label" // add builder:<Text> to the issue
+	EffectBuilderLabel     EffectKind = "builder_label"    // add builder:<Text> to the issue
+	EffectConvertToDraft   EffectKind = "convert_to_draft" // so the builder's next ready for review is a fresh signal
 )
 
 // Status values for chuck/loop.
