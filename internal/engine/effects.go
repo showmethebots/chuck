@@ -166,6 +166,8 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitio
 			return failed(err)
 		}
 		return ok(label)
+	case loop.EffectConvertToDraft:
+		return e.toDraft(ctx, rc, ef)
 	}
 	return outcome{status: statusAbandoned, detail: "unknown effect " + string(ef.Kind)}
 }
@@ -302,6 +304,27 @@ func (e *Engine) merge(ctx context.Context, rc *repoCtx, ef loop.Effect) outcome
 		return ok("merged " + short(ef.SHA))
 	}
 	return ok("auto-merge enabled at " + short(ef.SHA))
+}
+
+// toDraft converts a builder's PR back to a draft. It reads the PR first,
+// so a retry of a PR already a draft, closed or merged changes nothing.
+func (e *Engine) toDraft(ctx context.Context, rc *repoCtx, ef loop.Effect) outcome {
+	pr, err := rc.api.PullRequest(ctx, ef.Item.Number)
+	if err != nil {
+		return failed(err)
+	}
+	switch {
+	case pr.State != "open":
+		return skipped("PR is not open")
+	case pr.Draft:
+		return ok("already a draft")
+	case pr.NodeID == "":
+		return outcome{status: statusAbandoned, detail: "PR has no node id", escalate: "could not convert the PR to a draft: no node id"}
+	}
+	if err := rc.api.ConvertToDraft(ctx, pr.NodeID); err != nil {
+		return failed(err)
+	}
+	return ok("converted to draft")
 }
 
 // supersede marks a transition's unfinished effects superseded: its item

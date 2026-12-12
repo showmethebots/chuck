@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/showmethebots/chuck/internal/github"
+	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
@@ -101,5 +102,56 @@ func TestNonBuilderPRCostsNoRead(t *testing.T) {
 	fx.deliver("pull_request", "opened", prEvent(13, stranger, false))
 	if n := fx.gh.count("PullRequest") - before; n != 0 {
 		t.Errorf("read the PR %d times for a non-builder", n)
+	}
+}
+
+func reviewWithFindings(sha string, n int) *loop.Verdict {
+	return &loop.Verdict{Review: &loop.ReviewVerdict{Outcome: "posted", Summary: "s", ReviewedSHA: sha,
+		CommentURL: "https://x", FindingsCount: n, SkillsNotRun: []string{}}}
+}
+
+// TestBuilderRound runs one full round: handoff, a review with findings
+// sends the PR back to the builder as a draft, and the builder marking it
+// ready again starts the next review.
+func TestBuilderRound(t *testing.T) {
+	fx, pr := handoffFixture(t)
+	fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	p := fx.item("pr", 13)
+	run := openRun(t, fx, p.ID, "review")
+	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: reviewWithFindings(head, 2)},
+		memory.RunEnd{Status: "finished"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.state("pr", 13); got != "changes-requested" {
+		t.Fatalf("PR %q; want changes-requested", got)
+	}
+	if !pr.Draft || fx.gh.count("ConvertToDraft") != 1 {
+		t.Errorf("draft %v after %d conversions; want a draft after one", pr.Draft, fx.gh.count("ConvertToDraft"))
+	}
+	if got := fx.gh.count("SetStatus"); got != 0 {
+		t.Errorf("set chuck/loop %d times; a PR with findings gets no status", got)
+	}
+	if !slices.Equal(fx.lnch.launched, []string{"pr#13:review"}) {
+		t.Errorf("launched %v; want only the first review", fx.lnch.launched)
+	}
+	// Running the effect again leaves the draft alone.
+	fx.tick()
+	if n := fx.gh.count("ConvertToDraft"); n != 1 {
+		t.Errorf("converted %d times", n)
+	}
+
+	// Someone else marking it ready does nothing.
+	pr.Draft = false
+	w := fx.deliver("pull_request", "ready_for_review", prEvent(13, human, false))
+	if !strings.Contains(w.Result, "not sent by a builder") || fx.state("pr", 13) != "changes-requested" {
+		t.Errorf("human ready: result %q, PR %q", w.Result, fx.state("pr", 13))
+	}
+
+	w = fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	if !strings.Contains(w.Result, "pr#13 → review") {
+		t.Fatalf("webhook result %q", w.Result)
+	}
+	if !slices.Equal(fx.lnch.launched, []string{"pr#13:review", "pr#13:review"}) {
+		t.Errorf("launched %v; want a second review", fx.lnch.launched)
 	}
 }

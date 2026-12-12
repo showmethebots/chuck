@@ -201,17 +201,28 @@ tick replays, from GitHub's own event and review records), and reads
 non-human sender by id: a builder handing off its PR (#73). A PR `opened`
 (not as a draft) or `ready_for_review` moves its issue from `building` to
 `in-pr` and puts the PR in `review`, whose review stage then starts (from
-a dashboard button while `auto_advance` is off). It counts only when the
-PR is not yet in the loop, its body closes exactly one loop issue, that
-issue is still `building`, the sender and the PR's author are the `bot_id`
-of the builder that chuck's own record (`items.builder`) assigned to that
-issue, the PR is open and not a draft as GitHub returns it then, its head
-is in this repository (not a fork) under that builder's `branch_prefix`,
-and its base is `loop.json`'s `default_branch`. The PR's `Closes #n` line
-only names which issue it claims; chuck's assignment record is what makes
-it count. Later parts of #73 (changes-requested rounds, builder pushes)
-extend this as they land. Comments chuck posts can
-quote a worker's words, so it defuses `@` mentions and escapes the
+a dashboard button while `auto_advance` is off). A first handoff counts
+only when the PR is not yet in the loop, its body closes exactly one loop
+issue, that issue is still `building`, the sender and the PR's author are
+the `bot_id` of the builder that chuck's own record (`items.builder`)
+assigned to that issue, the PR is open and not a draft as GitHub returns
+it then, its head is in this repository (not a fork) under that builder's
+`branch_prefix`, and its base is `loop.json`'s `default_branch`. The PR's
+`Closes #n` line only names which issue it claims; chuck's assignment
+record is what makes it count. A review of a builder's PR that reports
+findings, or that reviewed a head that has since moved, sends the PR to
+`changes-requested` with no `chuck/loop` status, and chuck converts the
+PR to a draft (GraphQL `convertPullRequestToDraft`). The same builder
+marking it ready again is the only way to start the next round: the PR
+item must be in `changes-requested`, its `items.builder` must be the
+sender, and the PR checks above must hold again: open and not a draft,
+its author the builder's `bot_id`, its head in this repository under
+`branch_prefix`, its base the `default_branch`, and its body still
+closing its issue (whether the body also closes another loop issue is not
+checked again). Once `review_rounds` reviews have run, marking it ready
+again sends it to `needs-human` instead. Later parts of #73 (builder
+pushes, retargets, nudges) extend this as they land. Comments chuck posts
+can quote a worker's words, so it defuses `@` mentions and escapes the
 hidden-marker opener in them. Feedback reaches a build or sweep prompt only
 from `humans` and chuck's App, decided by numeric user id in
 `worker.Trusted` before the prompt is built. App text counts only as
