@@ -405,6 +405,21 @@ func (f *fakeGitHub) AutoMerge(_ context.Context, pr github.PR, sha, method stri
 	return false, nil
 }
 
+func (f *fakeGitHub) ConvertToDraft(_ context.Context, nodeID string) error {
+	if err := f.enter("ConvertToDraft"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, pr := range f.prs {
+		if pr.NodeID == nodeID {
+			pr.Draft = true
+			return nil
+		}
+	}
+	return fmt.Errorf("no PR with node id %q", nodeID)
+}
+
 // fakeLauncher records launches; with no open-run bookkeeping of its own,
 // a test that needs the run inserts it.
 type fakeLauncher struct {

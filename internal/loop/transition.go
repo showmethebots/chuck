@@ -323,12 +323,11 @@ func (t *txn) approveMerge(item *Item, sha string) {
 // branch names and chuck's own record, never by what the PR says. The
 // Closes line only names the issue the PR claims.
 //
-// Later rounds (a PR in changes-requested made ready again) come with
-// the review verdict that sends a PR there; until then a PR already in
-// the loop is left as it is.
+// A PR already in the loop is handed off again only from
+// changes-requested (laterRound).
 func (t *txn) handoff(item *Item, w WebhookInput) {
 	if item != nil {
-		t.skip("PR is already in the loop (%s)", item.State)
+		t.laterRound(item, w)
 		return
 	}
 	if w.Action == "opened" && w.Draft {
@@ -364,6 +363,21 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 	if is.Builder != b.Name {
 		why = append(why, fmt.Sprintf("#%d is not assigned to %s", is.Number, b.Name))
 	}
+	why = append(why, t.prChecks(b, pr, is.Number)...)
+	if len(why) > 0 {
+		t.skip("not a handoff: %s", strings.Join(why, "; "))
+		return
+	}
+	t.move(*is, StateInPR, fmt.Sprintf("PR #%d handed off by %s", pr.Number, b.Name), false)
+	t.move(Item{Kind: KindPR, Number: pr.Number, IssueNumber: is.Number}, StateReview,
+		"ready for review from "+b.Name, true)
+	t.res.Changes[len(t.res.Changes)-1].Builder = b.Name
+}
+
+// prChecks are the handoff checks on the PR itself, the same for the
+// first handoff and every later round: what is wrong, or nothing.
+func (t *txn) prChecks(b config.Builder, pr *PRFacts, issue int) []string {
+	var why []string
 	if !pr.Open || pr.Draft {
 		why = append(why, "the PR is not open and ready")
 	}
@@ -380,16 +394,53 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 		why = append(why, fmt.Sprintf("the PR's base %q is not %q", truncate(pr.BaseRef, 100), t.cfg.DefaultBranch))
 	}
 	if !pr.ClosesIssue {
-		why = append(why, fmt.Sprintf("the PR does not close #%d", is.Number))
+		why = append(why, fmt.Sprintf("the PR does not close #%d", issue))
 	}
+	return why
+}
+
+// laterRound is a builder marking its PR ready again after a review
+// found something: the same checks as the first handoff, against the PR
+// item's own record, then the next review, unless review_rounds reviews
+// have already run.
+func (t *txn) laterRound(item *Item, w WebhookInput) {
+	if item.Kind != KindPR || item.State != StateChangesRequested {
+		t.skip("PR is already in the loop (%s)", item.State)
+		return
+	}
+	b, ok := t.repo.builderByBot(w.SenderID)
+	if !ok {
+		t.skip("not sent by a builder")
+		return
+	}
+	pr := t.f.PR
+	if pr == nil || pr.Number != item.Number {
+		t.skip("the PR could not be read")
+		return
+	}
+	var why []string
+	if item.Builder == "" || item.Builder != b.Name {
+		why = append(why, fmt.Sprintf("PR #%d is not assigned to %s", item.Number, b.Name))
+	}
+	why = append(why, t.prChecks(b, pr, item.IssueNumber)...)
 	if len(why) > 0 {
 		t.skip("not a handoff: %s", strings.Join(why, "; "))
 		return
 	}
-	t.move(*is, StateInPR, fmt.Sprintf("PR #%d handed off by %s", pr.Number, b.Name), false)
-	t.move(Item{Kind: KindPR, Number: pr.Number, IssueNumber: is.Number}, StateReview,
-		"ready for review from "+b.Name, true)
-	t.res.Changes[len(t.res.Changes)-1].Builder = b.Name
+	if rounds := t.f.Attempts[config.StageReview]; rounds >= t.cfg.Limits.ReviewRounds {
+		t.move(*item, StateNeedsHuman, fmt.Sprintf("ready again from %s, but %d of %d review rounds are used",
+			b.Name, rounds, t.cfg.Limits.ReviewRounds), false)
+		return
+	}
+	t.move(*item, StateReview, "ready again from "+b.Name, true)
+}
+
+// changesRequested sends a builder's PR back to its builder. The PR goes
+// to draft, so only the builder marking it ready again starts the next
+// round. No chuck/loop status is set, so the head cannot merge.
+func (t *txn) changesRequested(it Item, reason string) {
+	t.move(it, StateChangesRequested, reason, false)
+	t.effect(Effect{Kind: EffectConvertToDraft, Item: it.Key()})
 }
 
 func (t *txn) synchronize(item *Item, w WebhookInput, human bool) {
@@ -678,7 +729,21 @@ func (t *txn) reviewVerdict(v *ReviewVerdict) {
 		if pr != nil {
 			head = pr.HeadSHA
 		}
-		t.reviewAgain(fmt.Sprintf("review was of %s, but the head is %s", short(v.ReviewedSHA), short(head)))
+		reason := fmt.Sprintf("review was of %s, but the head is %s", short(v.ReviewedSHA), short(head))
+		if it.Builder != "" {
+			// chuck never starts a review of a builder's PR on its own:
+			// the builder marks it ready when its head is done.
+			t.changesRequested(it, reason+"; mark ready when done")
+			return
+		}
+		t.reviewAgain(reason)
+		return
+	}
+	if it.Builder != "" && v.FindingsCount > 0 {
+		// The review run has posted its findings and the builder fixes
+		// them. chuck never pushes to a builder's branch, so no sweep.
+		t.changesRequested(it, fmt.Sprintf("review posted, %d findings; %s fixes them and marks the PR ready",
+			v.FindingsCount, it.Builder))
 		return
 	}
 	t.move(it, StateSweep, fmt.Sprintf("review posted, %d findings", v.FindingsCount), true)

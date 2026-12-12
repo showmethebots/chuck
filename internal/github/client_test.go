@@ -463,3 +463,26 @@ func TestRevokeToken(t *testing.T) {
 		t.Error("a 502 was taken as revoked")
 	}
 }
+
+func TestConvertToDraft(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name, graphql string
+		wantErr       bool
+	}{
+		{"converted", `{"data":{"convertPullRequestToDraft":{"clientMutationId":null}}}`, false},
+		{"refused", `{"errors":[{"message":"Resource not accessible by integration"}]}`, true},
+	} {
+		f, cl := newClient(t)
+		f.ok("POST /graphql", c.graphql)
+		err := cl.ConvertToDraft(ctx, "PR_1")
+		if (err != nil) != c.wantErr {
+			t.Errorf("%s: err %v", c.name, err)
+		}
+		last := f.calls[len(f.calls)-1]
+		if last.Path != "/graphql" || last.Body["variables"].(map[string]any)["id"] != "PR_1" ||
+			!strings.Contains(last.Body["query"].(string), "convertPullRequestToDraft") {
+			t.Errorf("%s: calls %+v", c.name, f.calls)
+		}
+	}
+}

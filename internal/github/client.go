@@ -270,6 +270,29 @@ func (c *Client) EnableAutoMerge(ctx context.Context, nodeID, method string) err
 	return nil
 }
 
+// ConvertToDraft turns an open PR back into a draft, so that marking it
+// ready for review again is a fresh event. GitHub leaves a PR that is
+// already a draft as it is.
+func (c *Client) ConvertToDraft(ctx context.Context, nodeID string) error {
+	q := `mutation($id: ID!) {
+  convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId }
+}`
+	var out struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := c.call(ctx, http.MethodPost, "/graphql", map[string]any{
+		"query": q, "variables": map[string]string{"id": nodeID},
+	}, &out); err != nil {
+		return err
+	}
+	if len(out.Errors) > 0 {
+		return fmt.Errorf("convert to draft: %s", out.Errors[0].Message)
+	}
+	return nil
+}
+
 // AutoMerge enables auto-merge on the PR, or merges it directly at sha when
 // GitHub refuses auto-merge because the PR is already mergeable. It
 // reports whether it merged.
