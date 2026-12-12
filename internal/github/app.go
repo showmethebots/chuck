@@ -60,12 +60,11 @@ func (p Permissions) key() string {
 // StagePermissions is the one permission set a worker token may carry for
 // each stage, from the spec's "Identities". No set names `statuses`, so no
 // worker can set `chuck/loop`, nor `workflows`, `administration` or
-// `actions`. Intake edits the issue and opens sub-issues.
+// `actions`, and none writes `contents`: no worker pushes code (#73).
+// Intake edits the issue and opens sub-issues; review comments on the PR.
 var StagePermissions = map[config.Stage]Permissions{
 	config.StageIntake:   {"issues": "write", "contents": "read", "metadata": "read"},
-	config.StageBuild:    {"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"},
 	config.StageReview:   {"pull_requests": "write", "contents": "read", "metadata": "read"},
-	config.StageSweep:    {"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read"},
 	config.StageValidate: {"contents": "read", "pull_requests": "read", "issues": "read", "metadata": "read"},
 }
 

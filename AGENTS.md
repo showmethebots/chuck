@@ -40,11 +40,13 @@ true, not before.
   without a replica configured. `kill_timeout` in `deploy/fly.toml` gives
   Litestream time to flush on shutdown.
 - **Workers are destroyed, not stopped.** Stopped Fly Machines still bill.
-- **`chuck/loop` turns `success` only two ways.** The sweep-ready
-  transitions, and a human merge approval of the reviewed head of a PR
+- **`chuck/loop` turns `success` only two ways.** A clean review of the
+  PR's head (no findings, `reviewed_sha` equal to GitHub's head), and a
+  human merge approval of the reviewed head of a PR
   held for risk paths. A PR that touches a risk path holds it pending
-  until that approval; a PR held for findings cannot be approved past
-  them. The hold exists because
+  until that approval; a review with findings sets no status, so the
+  builder fixes them and marks the PR ready for the next review. The hold
+  exists because
   a consumer repo's `CODEOWNERS` covers only `.claude/**` and `.github/**`
   and worker tokens can call the merge API.
 - **State is committed before effects.** `internal/engine` writes every
@@ -54,7 +56,7 @@ true, not before.
   effect never rolls the state back; the tick retries the item's newest
   row, abandons an effect after three failing ticks and escalates the
   item. So every effect must be safe to run twice: a merge re-reads the
-  PR and is never retried once the head has moved from the swept sha.
+  PR and is never retried once the head has moved from the reviewed sha.
 - **A worker's commands run confined, never as root.** `chuck-worker`
   starts as root only to build the egress namespace and proxy
   (`confineRoot`), then drops every thread to `worker` before it starts
@@ -90,23 +92,24 @@ true, not before.
   decided only in `worker.exhaustedUntil`: out of credit balance retries
   after a day (`CreditsResetAt`), a spend limit on the 1st of the next
   month (`SpendLimitResetAt`).
-- **No worker token carries `statuses`, and validate's is read-only.**
+- **No worker token carries `statuses` or writes `contents`, and
+  validate's is read-only.**
   `github.StagePermissions` is the only source of a worker's permission
   set, `WorkerToken` refuses a token GitHub widened, and the run API
-  checks again before serving one. So no worker can set `chuck/loop`.
-- **Prompts carry feedback only from `humans` and chuck's App.**
-  `worker.Trusted` decides by numeric user id, in code, before a prompt is
-  built; everything else is recorded in `ignored_feedback` and is never
-  placed in a prompt by chuck. App text counts only where the spec names
-  it: sweep gets the review run's own findings comment (the App comment at
-  the review verdict's `comment_url`, when `reviewed_sha` is the head being
-  swept and its body still hashes to the verdict's `comment_sha256`, the
-  hash of the body as posted; otherwise the sweep escalates), and build
-  gets none. Every other App comment or review
-  (mentions, a worker's comments or reviews) is left out, since every
-  worker posts as the App and could carry one worker's text into the
-  next. This governs chuck's prompt, not what a worker can read: its token
-  and the public API reach every comment.
+  checks again before serving one. So no worker can set `chuck/loop` or
+  push a commit.
+- **chuck never pushes to a builder's branch.** Builders build, chuck
+  delivers (#73): a builder App is the only writer on its branch, so the
+  reviewer never grades its own fix. chuck reviews, labels, comments,
+  nudges and merges. No stage writes code: there is no build or sweep,
+  no worker token writes `contents`, and `chuck-worker` checks out
+  detached and never pushes. A review with findings goes back to the
+  builder (`changes-requested`); with no builder assigned it goes to a
+  human.
+- **Prompts carry no comment text.** No stage's prompt includes an
+  issue's or PR's comments; chuck fences what it does pass (the suite's
+  test names for intake) as data. This governs chuck's prompt, not what a
+  worker can read: its token and the public API reach every comment.
 - **Evidence is served by its bytes, never by its claimed type.**
   `web.ServeEvidence` is the only way evidence reaches a browser.
   `web.EvidenceType` sniffs the content and allows inline only

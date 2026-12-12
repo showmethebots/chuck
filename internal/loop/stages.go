@@ -22,14 +22,13 @@ import (
 var stageFS embed.FS
 
 // Context is what chuck knows about a run and appends to the stage prompt.
-// Feedback and SuiteTests hold text chuck does not control; they are
-// fenced as data when rendered.
+// SuiteTests holds text chuck does not control; it is fenced as data
+// when rendered.
 type Context struct {
 	Repo    string // owner/name
 	Issue   int
 	PR      int
-	Attempt int    // attempt, or review round for review and sweep
-	Branch  string // build: the branch chuck names for the PR
+	Attempt int    // attempt, or review round for review
 	SHA     string // validate: the deployed commit
 
 	// Validate.
@@ -40,20 +39,6 @@ type Context struct {
 
 	// Intake: the e2e suite's test names, for the Supersedes check.
 	SuiteTests []string
-
-	// Build and sweep: the feedback chuck decided counts. Comments from
-	// anyone else never reach the prompt.
-	Feedback []Feedback
-
-	// Build: what earlier attempts reported, from their runs' verdicts.
-	EarlierAttempts []string
-}
-
-// Feedback is one comment from a trusted author.
-type Feedback struct {
-	Author string
-	URL    string
-	Body   string
 }
 
 // Prompt is the stage's prompt with the Context block appended.
@@ -77,15 +62,12 @@ func Prompt(s config.Stage, c Context) (string, error) {
 	if attempt < 1 {
 		attempt = 1
 	}
-	if s == config.StageReview || s == config.StageSweep {
+	if s == config.StageReview {
 		line("Review round", fmt.Sprint(attempt))
 	} else {
 		line("Attempt", fmt.Sprint(attempt))
 	}
-	switch s {
-	case config.StageBuild:
-		line("Branch", "`"+c.Branch+"`")
-	case config.StageValidate:
+	if s == config.StageValidate {
 		line("Dev deployment", fmt.Sprintf("%s (commit %s)", c.DevURL, c.SHA))
 	}
 	b.WriteString("- You are running in loop mode: no human is watching this session. " +
@@ -111,23 +93,6 @@ func Prompt(s config.Stage, c Context) (string, error) {
 			b.WriteString("None.\n")
 		} else {
 			b.WriteString(fence(strings.Join(c.Smoke, "\n")))
-		}
-	case config.StageBuild, config.StageSweep:
-		if s == config.StageBuild {
-			b.WriteString("\n### Earlier attempts\n\n")
-			if len(c.EarlierAttempts) == 0 {
-				b.WriteString("None.\n")
-			}
-			for i, a := range c.EarlierAttempts {
-				fmt.Fprintf(&b, "Attempt %d:\n\n%s\n", i+1, fence(a))
-			}
-		}
-		b.WriteString("\n### Feedback to act on\n\n")
-		if len(c.Feedback) == 0 {
-			b.WriteString("None.\n")
-		}
-		for _, f := range c.Feedback {
-			fmt.Fprintf(&b, "From @%s, %s:\n\n%s\n", f.Author, f.URL, fence(f.Body))
 		}
 	}
 	return b.String(), nil

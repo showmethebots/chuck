@@ -113,8 +113,7 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 	state := loop.State(item.State)
 
 	if item.Kind == memory.KindIssue {
-		switch state {
-		case loop.StateIntake:
+		if state == loop.StateIntake {
 			is, err := rc.api.GetIssue(ctx, item.Number)
 			if err != nil {
 				return f, err
@@ -130,16 +129,6 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 			for _, it := range items {
 				if it.Kind == memory.KindIssue && containsInt(f.SubIssues, it.Number) {
 					f.SubIssuesKnown = append(f.SubIssuesKnown, it.Number)
-				}
-			}
-		case loop.StateBuilding:
-			f.Branch = loop.BuildBranch(item.Number)
-			if v := in.Verdict; v != nil && v.Verdict != nil && v.Verdict.Build != nil && v.Verdict.Build.PRNumber != nil {
-				n := *v.Verdict.Build.PRNumber
-				if n > 0 {
-					if f.PR, err = e.prFacts(ctx, rc, n, item.Number); err != nil {
-						return f, err
-					}
 				}
 			}
 		}

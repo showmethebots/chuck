@@ -88,7 +88,7 @@ func TestSchemaAgreesWithValidator(t *testing.T) {
 func TestEveryProblemReportedTogether(t *testing.T) {
 	b := []byte(`{
 		"default_branch": "", "wip_limit": 0, "merge_method": "nope",
-		"limits": {"build_attempts": 0, "review_rounds": 0, "stale_hours": 0},
+		"limits": {"review_rounds": 0, "stale_hours": 0},
 		"models": {}, "max_turns": {}, "machines": {},
 		"deploy": {"dev_url": "", "dev_workflow": "", "prod_workflow": ""},
 		"validate": {"e2e_command": ""}
@@ -98,7 +98,7 @@ func TestEveryProblemReportedTogether(t *testing.T) {
 		t.Fatal("no error")
 	}
 	for _, want := range []string{
-		"default_branch", "wip_limit", "merge_method", "build_attempts", "review_rounds",
+		"default_branch", "wip_limit", "merge_method", "review_rounds",
 		"stale_hours", "models.default", "max_turns.default", "machines.default",
 		"dev_url", "dev_workflow", "prod_workflow", "e2e_command",
 	} {
@@ -117,9 +117,9 @@ func TestKeysAreExactAndUnique(t *testing.T) {
 			t.Errorf("%s: parsed", f)
 		}
 	}
-	nested := `{"limits": {"build_attempts": 1, "Build_Attempts": 9}, "models": {"default": "claude-a", "default": "claude-b"}}`
+	nested := `{"limits": {"review_rounds": 1, "Review_Rounds": 9}, "models": {"default": "claude-a", "default": "claude-b"}}`
 	err := checkJSONKeys([]byte(nested), reflect.TypeOf(Loop{}))
-	if err == nil || !strings.Contains(err.Error(), "limits.Build_Attempts: unknown field") ||
+	if err == nil || !strings.Contains(err.Error(), "limits.Review_Rounds: unknown field") ||
 		!strings.Contains(err.Error(), "models.default: key appears more than once") {
 		t.Fatalf("nested: %v", err)
 	}
@@ -134,14 +134,14 @@ func TestTrailingDataRejected(t *testing.T) {
 
 func TestPerStageLookups(t *testing.T) {
 	l := mustLoop(t, "spec-example.json")
-	if got := l.ModelFor(StageBuild); got != "claude-opus-5-5" {
-		t.Errorf("build model = %s", got)
+	if got := l.ModelFor(StageReview); got != "claude-opus-5-5" {
+		t.Errorf("review model = %s", got)
 	}
-	if got := l.ModelFor(StageReview); got != "claude-sonnet-5-5" {
-		t.Errorf("review model = %s, want the default", got)
+	if got := l.ModelFor(StageIntake); got != "claude-sonnet-5-5" {
+		t.Errorf("intake model = %s, want the default", got)
 	}
-	if got := l.MaxTurnsFor(StageSweep); got != 60 {
-		t.Errorf("sweep max turns = %d", got)
+	if got := l.MaxTurnsFor(StageIntake); got != 60 {
+		t.Errorf("intake max turns = %d", got)
 	}
 	if got := l.MachineFor(StageValidate); got != "shared-cpu-2x:4096" {
 		t.Errorf("validate machine = %s", got)
@@ -154,16 +154,15 @@ func TestPerStageLookups(t *testing.T) {
 func TestWallClockDefaultsAndCeiling(t *testing.T) {
 	l := mustLoop(t, "minimal.json") // no wall_clock at all
 	for s, want := range map[Stage]time.Duration{
-		StageBuild: 90 * time.Minute, StageValidate: 60 * time.Minute,
-		StageIntake: 30 * time.Minute, StageReview: 30 * time.Minute, StageSweep: 30 * time.Minute,
+		StageValidate: 60 * time.Minute, StageIntake: 30 * time.Minute, StageReview: 30 * time.Minute,
 	} {
 		if got := l.WallClockFor(s, 4*time.Hour); got != want {
 			t.Errorf("%s = %v, want %v", s, got, want)
 		}
 	}
-	l.Limits.WallClock = map[string]Duration{"default": Duration(45 * time.Minute), "build": Duration(5 * time.Hour)}
-	if got := l.WallClockFor(StageBuild, 4*time.Hour); got != 4*time.Hour {
-		t.Errorf("build above ceiling = %v, want clamped to 4h", got)
+	l.Limits.WallClock = map[string]Duration{"default": Duration(45 * time.Minute), "review": Duration(5 * time.Hour)}
+	if got := l.WallClockFor(StageReview, 4*time.Hour); got != 4*time.Hour {
+		t.Errorf("review above ceiling = %v, want clamped to 4h", got)
 	}
 	if got := l.WallClockFor(StageValidate, 4*time.Hour); got != 45*time.Minute {
 		t.Errorf("validate = %v, want loop.json default 45m", got)

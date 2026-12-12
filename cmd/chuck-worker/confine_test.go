@@ -91,7 +91,7 @@ func TestConfinedRunStartsEveryCommandThroughStart(t *testing.T) {
 // TestConfineFailurePostsErrorWithoutRunning checks that a run whose
 // egress cannot be confined starts nothing and says why.
 func TestConfineFailurePostsErrorWithoutRunning(t *testing.T) {
-	f := newFakeChuck(t, baseSpec("build"))
+	f := newFakeChuck(t, baseSpec("review"))
 	w, home := newTestRunner(t, f, origin(t), fakeClaude(t, "echo '"+okResult+"'"))
 	w.confine = func(worker.Spec) (func(), error) { return nil, errors.New("no namespace") }
 	if err := w.Run(context.Background()); err != nil {
@@ -110,7 +110,7 @@ func TestConfineFailurePostsErrorWithoutRunning(t *testing.T) {
 }
 
 func TestUnconfinedRunSaysSo(t *testing.T) {
-	f := newFakeChuck(t, baseSpec("build"))
+	f := newFakeChuck(t, baseSpec("review"))
 	w, _ := newTestRunner(t, f, origin(t), fakeClaude(t, "echo '"+okResult+"'"))
 	if err := w.Run(context.Background()); err != nil {
 		t.Fatal(err)

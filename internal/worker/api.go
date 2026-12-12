@@ -52,10 +52,9 @@ type Spec struct {
 	Attempt  int             `json:"attempt"`
 	Issue    int             `json:"issue,omitempty"`
 	PR       int             `json:"pr,omitempty"`
-	Ref      string          `json:"ref"`            // what to check out
-	Base     string          `json:"base"`           // the default branch; build branches from it when Ref does not exist yet
-	Push     string          `json:"push,omitempty"` // build and sweep: the branch to push to, also on timeout
-	SHA      string          `json:"sha,omitempty"`  // validate: the deployed commit
+	Ref      string          `json:"ref"`           // what to check out
+	Base     string          `json:"base"`          // the default branch; build branches from it when Ref does not exist yet
+	SHA      string          `json:"sha,omitempty"` // validate: the deployed commit
 	Prompt   string          `json:"prompt"`
 	Schema   json.RawMessage `json:"schema"`
 	Model    string          `json:"model"`
@@ -213,8 +212,6 @@ func (m *Manager) spec(ctx context.Context, run memory.Run) (Spec, error) {
 		s.PR, s.Issue = it.Number, it.IssueNumber
 	}
 	switch stage {
-	case config.StageBuild, config.StageSweep:
-		s.Push = run.Ref
 	case config.StageValidate:
 		s.SHA, s.DevURL, s.Setup = run.Ref, cfg.Deploy.DevURL, cfg.Validate.Setup
 		if s.Env, err = m.validateEnv(repo); err != nil {
@@ -334,10 +331,6 @@ func (m *Manager) serveVerdict(w http.ResponseWriter, r *http.Request) {
 	// A worker that hangs up mid-commit must not cut the effects list
 	// short; the commit and its effects run to the end either way.
 	ctx := context.WithoutCancel(r.Context())
-	if v.Verdict != nil && v.Verdict.Review != nil && v.Verdict.Review.Outcome == "posted" {
-		// Before the verdict commits, so the sweep it leads to finds it.
-		m.snapshotFindings(ctx, run, v.Verdict.Review)
-	}
 	if _, err := m.Verdicts.Verdict(ctx, v, end); err != nil {
 		if errors.Is(err, memory.ErrStale) {
 			refuse(w, http.StatusConflict, "the run has already ended")

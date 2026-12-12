@@ -22,7 +22,6 @@ const LoopFile = ".claude/loop.json"
 
 // Default wall clocks from the spec, used when loop.json leaves a stage out.
 var defaultWallClock = map[Stage]time.Duration{
-	StageBuild:    90 * time.Minute,
 	StageValidate: 60 * time.Minute,
 }
 
@@ -57,7 +56,7 @@ type Loop struct {
 	// either with ":port"; without a port it allows 80 and 443.
 	Egress []string `json:"egress"`
 	// Builders names the builder Apps in config/chuck.yaml that build in
-	// this repo (#73). A repo with none keeps chuck's own build stage.
+	// this repo (#73). A repo with none holds approved work unstaffed.
 	Builders []string `json:"builders"`
 
 	risk []*regexp.Regexp
@@ -65,10 +64,9 @@ type Loop struct {
 
 // Limits caps attempts, rounds and time.
 type Limits struct {
-	BuildAttempts int                 `json:"build_attempts"`
-	ReviewRounds  int                 `json:"review_rounds"`
-	StaleHours    int                 `json:"stale_hours"`
-	WallClock     map[string]Duration `json:"wall_clock"`
+	ReviewRounds int                 `json:"review_rounds"`
+	StaleHours   int                 `json:"stale_hours"`
+	WallClock    map[string]Duration `json:"wall_clock"`
 }
 
 // Deploy names the repo's deploy workflows and dev environment.
@@ -133,9 +131,6 @@ func (l *Loop) validate() error {
 	}
 	if !mergeMethods[l.MergeMethod] {
 		p.add("merge_method: want MERGE, SQUASH or REBASE, got %q", l.MergeMethod)
-	}
-	if l.Limits.BuildAttempts < 1 {
-		p.add("limits.build_attempts: at least 1")
 	}
 	if l.Limits.ReviewRounds < 1 {
 		p.add("limits.review_rounds: at least 1")
@@ -262,7 +257,7 @@ func keys[V any](m map[string]V) []string {
 
 func checkStageKey(p *problems, field, k string) {
 	if k != "default" && !validStage(Stage(k)) {
-		p.add("%s.%s: not a stage; want default, intake, build, review, sweep or validate", field, k)
+		p.add("%s.%s: not a stage; want default, intake, review or validate", field, k)
 	}
 }
 

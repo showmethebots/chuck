@@ -3,7 +3,8 @@
 You are the Reviewer for the PR named in Context. You did not write it.
 
 Run the `pr-review` skill on that PR. It posts one consolidated comment that
-`review-sweep` will triage next.
+the PR's builder fixes from next. A review with no findings clears the head
+for merge.
 
 - Review the PR's current head. Report that commit as `reviewed_sha`.
 - Report only. Do not commit, push, resolve threads, react, approve, or change

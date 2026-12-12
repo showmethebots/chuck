@@ -4,8 +4,9 @@
 # chuck
 
 chuck is a delivery loop for AI coding agents. It takes a GitHub issue and
-moves it through intake, build, review, sweep, merge, validate and promote.
-Each stage runs as a fresh Claude Code session on its own short-lived Fly
+moves it through intake, a builder's pull request, review, merge, validate and
+promote. Builders (separate agent Apps) write the code; chuck never pushes to
+their branches. Each stage chuck runs as a fresh Claude Code session on its own short-lived Fly
 Machine, which reports a schema-checked verdict and is destroyed. Every
 transition between stages is decided by ordinary Go code, never by a model.
 
@@ -43,13 +44,15 @@ of the model's hands:
 ```mermaid
 flowchart LR
   intake --> approval{{awaiting approval}}
-  approval --> ready --> building --> review --> sweep
-  sweep -->|fixes pushed| review
-  sweep -->|clean| merge{{awaiting merge}}
+  approval --> ready --> building --> review
+  ready -->|no builder| unstaffed
+  review -->|findings| changes[changes requested]
+  changes -->|builder marks ready| review
+  review -->|clean| merge{{awaiting merge}}
   merge -->|risk path: human approves| merging
   merge -->|no risk path| merging
   merging --> validating --> prod{{awaiting prod approval}} --> promoting --> done
-  building -.->|blocked| human([needs human])
+  building -.->|builder quiet| human([needs human])
   review -.-> human
   validating -.->|fail| human
 ```
@@ -64,7 +67,7 @@ escalation, is in the
 | Where | What it does | Why |
 | --- | --- | --- |
 | `internal/loop` | `Transition` is a pure function: item, config, input and gathered facts in; state changes and effects out. | Every rule is a table test. `TestPackageImportsNoIO` fails the build if the package imports a network, database or filesystem package. |
-| `internal/loop` | Risk-path hold. `chuck/loop` turns `success` only on a clean sweep or a human approval of the reviewed head. | A later, prompt-injected stage cannot merge a migration once checks go green. Approval of any other commit is ignored. |
+| `internal/loop` | Risk-path hold. `chuck/loop` turns `success` only on a clean review of the head or a human approval of the reviewed head. | A later, prompt-injected stage cannot merge a migration once checks go green. Approval of any other commit is ignored. |
 | `internal/engine` | The new state and its transition row are committed before any GitHub call. A failed effect leaves the item where it was committed, with the error on the row, and the tick retries it; after three failing ticks the item goes to a human. | chuck is never behind its own database, and every effect is safe to run twice: labels converge, a mention looks for its own marker, a merge re-reads the PR and never merges a head that moved. |
 | `internal/engine` | GitHub does not retry a failed webhook delivery, so every tick also replays what a lost one would have done: a human's label or approval, a merge, a deploy run. | A dropped delivery costs one tick of delay, not a stuck item. |
 | `internal/github` | Webhooks are checked against GitHub's published `hooks` IP ranges before the body is read, then by HMAC signature. For the events the loop acts on, the signed payload must also match the unsigned event header. | Layers fail closed: an empty secret rejects everything, and a captured body cannot be replayed as one of the events the loop acts on. |

@@ -206,7 +206,7 @@ func (e *Engine) openRepo(ctx context.Context, row memory.Repo) (*repoCtx, error
 	}
 	return &repoCtx{
 		row: row, cfg: cfg, api: api, bot: bot,
-		loop: loop.Repo{FullName: row.Owner + "/" + row.Name, AppUserID: bot, Humans: e.Humans, Builders: e.Builders},
+		loop: loop.Repo{FullName: row.Owner + "/" + row.Name, Humans: e.Humans, Builders: e.Builders},
 	}, nil
 }
 

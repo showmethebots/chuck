@@ -33,7 +33,7 @@ var t0 = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 const validLoop = `{
   "default_branch": "main", "wip_limit": 1, "merge_method": "SQUASH",
   "auto_advance": true, "auto_merge": true, "auto_promote": false, "ratchet": false,
-  "limits": {"build_attempts": 2, "review_rounds": 3, "stale_hours": 6},
+  "limits": {"review_rounds": 3, "stale_hours": 6},
   "models": {"default": "claude-sonnet-5-5"}, "max_turns": {"default": 60},
   "machines": {"default": "shared-cpu-2x:2048"},
   "risk_paths": ["db/migrations/**"],

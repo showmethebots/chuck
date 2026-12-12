@@ -306,8 +306,8 @@ func (a *App) mintAll(ctx context.Context, installationID int64, perms Permissio
 	return t, nil
 }
 
-// Bot is the App's bot account: the author of every PR a build opens and
-// of chuck's own comments and statuses.
+// Bot is the App's bot account: the author of chuck's own comments and
+// statuses.
 func (a *App) Bot(ctx context.Context) (User, error) {
 	jwt, err := a.JWT()
 	if err != nil {

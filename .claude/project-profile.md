@@ -223,20 +223,10 @@ checked again). Once `review_rounds` reviews have run, marking it ready
 again sends it to `needs-human` instead. Later parts of #73 (builder
 pushes, retargets, nudges) extend this as they land. Comments chuck posts
 can quote a worker's words, so it defuses `@` mentions and escapes the
-hidden-marker opener in them. Feedback reaches a build or sweep prompt only
-from `humans` and chuck's App, decided by numeric user id in
-`worker.Trusted` before the prompt is built. App text counts only as
-sweep's review findings: the one App comment at the review verdict's
-`comment_url`, when `reviewed_sha` is the head being swept. Any worker's
-token can edit an App comment, so the review verdict reports the sha256
-of the body as posted, chuck records it only if the comment still matches
-when it accepts the verdict, and a missing, edited or unrecorded findings
-comment escalates the sweep. Build gets no
-App text, and every other App comment or review, including chuck's
-mentions, is left out because every worker posts as the App. Everything left out is recorded
-in `ignored_feedback`. The filter governs only the prompt chuck builds: a
-worker can still read any comment itself with its token or the public
-API, so the controls behind it are the fresh review of the head, the
+hidden-marker opener in them. No stage prompt carries comment text: with
+build and sweep gone (#73) chuck passes no feedback to a worker, and no
+worker token writes `contents`. A worker can still read any comment
+itself with its token or the public API, so the controls behind it are the fresh review of the head, the
 risk-path hold and, once its proxy enforces, the limit on where a worker
 can connect (report-only today; see `## Known gaps`).
 

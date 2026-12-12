@@ -36,8 +36,8 @@ var t0 = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 const validLoop = `{
   "default_branch": "main", "wip_limit": 1, "merge_method": "SQUASH",
   "auto_advance": true, "auto_merge": true, "auto_promote": false, "ratchet": false,
-  "limits": {"build_attempts": 2, "review_rounds": 3, "stale_hours": 6, "wall_clock": {"build": "90m"}},
-  "models": {"default": "claude-sonnet-5-5", "review": "claude-opus-5-5"}, "max_turns": {"default": 60, "build": 120},
+  "limits": {"review_rounds": 3, "stale_hours": 6, "wall_clock": {"intake": "90m"}},
+  "models": {"default": "claude-sonnet-5-5", "review": "claude-opus-5-5"}, "max_turns": {"default": 60, "intake": 120},
   "machines": {"default": "shared-cpu-2x:2048", "validate": "performance-cpu-4x:8192"},
   "risk_paths": [],
   "deploy": {"dev_url": "https://dev.example.com", "dev_workflow": "deploy-dev", "prod_workflow": "deploy-prod.yml"},
@@ -54,12 +54,6 @@ type fakeAPI struct {
 	prs            map[int]github.PR
 	err            error
 }
-
-// fakeRepos hands out fakeAPI as chuck's App's view of the repo.
-type fakeRepos struct{ api *fakeAPI }
-
-func (f fakeRepos) Repo(memory.Repo) (engine.RepoAPI, error)     { return f.api, nil }
-func (f fakeRepos) BotID(context.Context, string) (int64, error) { return bot, nil }
 
 func (f *fakeAPI) IssueComments(_ context.Context, n int) ([]github.IssueComment, error) {
 	return f.issueComments[n], f.err
@@ -163,7 +157,6 @@ func newFixture(t *testing.T) *fixture {
 		Claude: Claude{APIKey: "sk-test-console-key", OAuthToken: "oauth-test-token"},
 		Getenv: func(k string) string { return fx.env[k] },
 		Log:    slog.New(slog.DiscardHandler), Now: clock}
-	fx.m.Repos = fakeRepos{fx.api}
 	// Never reach api.github.com from a test.
 	fx.m.Revoke = func(_ context.Context, tok string) error {
 		fx.revMu.Lock()
@@ -213,42 +206,6 @@ func (fx *fixture) item(kind string, number int, state string) memory.Item {
 		fx.t.Fatal(err)
 	}
 	return it
-}
-
-// reviewed records a finished review run on a PR item that reported sha,
-// with its findings posted at url, reporting the hash of the comment's
-// body as it is now in fx.api.
-func (fx *fixture) reviewed(it memory.Item, sha, url string) {
-	fx.t.Helper()
-	posted := ""
-	for _, c := range fx.api.issueComments[it.Number] {
-		if c.HTMLURL == url {
-			posted = c.Body
-		}
-	}
-	fx.reviewedAs(it, sha, url, posted)
-}
-
-// reviewedAs is reviewed with the body the review worker says it posted.
-func (fx *fixture) reviewedAs(it memory.Item, sha, url, posted string) {
-	fx.t.Helper()
-	r, err := fx.store.InsertRun(fx.ctx, memory.Run{ItemID: it.ID, Stage: "review", Image: "i", Model: "m",
-		Credential: memory.CredentialAPIKey, Prompt: "p", SchemaName: "review", Ref: "r",
-		TokenHash: memory.HashToken(fmt.Sprint("review-", it.ID)), DeadlineAt: fx.now.Add(time.Hour)}, fx.now)
-	if err != nil {
-		fx.t.Fatal(err)
-	}
-	_ = fx.store.MarkRunRunning(fx.ctx, r.ID, fx.now)
-	v := `{"outcome":"posted","summary":"s","reviewed_sha":"` + sha + `","comment_url":"` + url + `","comment_sha256":"` + bodySHA(posted) + `","findings_count":1,"skills_not_run":[]}`
-	// As the run API does on accepting the verdict.
-	rv, err := loop.ParseVerdict(config.StageReview, []byte(v))
-	if err != nil {
-		fx.t.Fatal(err)
-	}
-	fx.m.snapshotFindings(fx.ctx, r, rv.Review)
-	if err := fx.store.EndRun(fx.ctx, r.ID, memory.RunEnd{Status: memory.RunFinished, VerdictJSON: v}, fx.now); err != nil {
-		fx.t.Fatal(err)
-	}
 }
 
 func (fx *fixture) req(it memory.Item, stage config.Stage) engine.LaunchRequest {
@@ -374,9 +331,9 @@ func contains(s string, subs ...string) bool {
 	return true
 }
 
-var buildOK = map[string]any{"structured_output": map[string]any{
-	"outcome": "pr_opened", "summary": "did it", "pr_number": 13, "tests_added": []string{},
-	"tests_retired": []string{}, "blockers": []string{}, "skills_not_run": []string{},
+var intakeOK = map[string]any{"structured_output": map[string]any{
+	"outcome": "ready_for_approval", "summary": "did it", "criteria_ids": []string{"AC-1"}, "sub_issues": []int{},
+	"supersedes": []any{}, "questions": []string{},
 }, "exit_code": 0, "duration_ms": 1234, "log_tail": "done"}
 
 // testPrices are made-up round numbers for arithmetic, not Anthropic's.

@@ -3,16 +3,12 @@ package worker
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -29,13 +25,6 @@ type Tokens interface {
 	WorkerToken(ctx context.Context, repo memory.Repo, stage config.Stage) (github.Token, error)
 }
 
-// Repos reads a repository as chuck's App, for what chuck checks itself
-// when it accepts a verdict. engine.AppSource implements it.
-type Repos interface {
-	Repo(r memory.Repo) (engine.RepoAPI, error)
-	BotID(ctx context.Context, appOwner string) (int64, error)
-}
-
 // Verdicts applies a run's verdict. *engine.Engine implements it.
 type Verdicts interface {
 	Verdict(ctx context.Context, v loop.VerdictInput, end memory.RunEnd) (loop.Result, error)
@@ -47,7 +36,6 @@ type Manager struct {
 	Store    *memory.Store
 	Launcher Launcher
 	Tokens   Tokens
-	Repos    Repos
 	Verdicts Verdicts // set once the engine exists
 	// URL is chuck as a worker reaches it: the base of the run API and the
 	// Claude proxy.
@@ -162,9 +150,6 @@ func (m *Manager) Launch(ctx context.Context, req engine.LaunchRequest) error {
 		// rather than run a prompt that names the wrong attempt.
 		_ = m.Store.EndRun(ctx, run.ID, memory.RunEnd{Status: memory.RunFailed, Reason: "attempt_moved"}, now)
 		return fmt.Errorf("run %d is attempt %d, but its prompt was built for %d", run.ID, run.Attempt, attempt)
-	}
-	if err := m.Store.InsertIgnoredFeedback(ctx, run.ID, p.ignored, now); err != nil {
-		m.log().Error("record ignored feedback", "run", run.ID, "err", err.Error())
 	}
 	id, region, err := m.Launcher.Start(ctx, Machine{
 		RunID: run.ID, Image: m.Image, Size: req.Config.MachineFor(stage),
@@ -304,12 +289,9 @@ func (m *Manager) checkSpend(ctx context.Context, repoID int64, now time.Time) e
 type prepared struct {
 	context loop.Context
 	ref     string
-	ignored []memory.IgnoredFeedback
 }
 
 // prepare builds the prompt's Context and the ref the worker checks out.
-// Build and sweep read the feedback that counts; everything else on the
-// item is listed as ignored.
 func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt int) (prepared, error) {
 	it, cfg := req.Item, req.Config
 	p := prepared{context: loop.Context{Repo: req.Repo.Owner + "/" + req.Repo.Name, Attempt: attempt}}
@@ -322,19 +304,10 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 	if base == "" {
 		base = req.Repo.DefaultBranch
 	}
-	head := ""
 	switch req.Stage {
 	case config.StageIntake:
 		p.ref = base
-	case config.StageBuild:
-		p.context.Branch = loop.BuildBranch(it.Number)
-		p.ref = p.context.Branch
-		earlier, err := m.earlierAttempts(ctx, it.ID, attempt)
-		if err != nil {
-			return p, err
-		}
-		p.context.EarlierAttempts = earlier
-	case config.StageReview, config.StageSweep, config.StageValidate:
+	case config.StageReview, config.StageValidate:
 		if it.Kind != memory.KindPR {
 			return p, fmt.Errorf("%s runs on a PR, not %s #%d", req.Stage, it.Kind, it.Number)
 		}
@@ -342,7 +315,7 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 		if err != nil {
 			return p, err
 		}
-		p.ref, head = pr.Head.Ref, pr.Head.SHA
+		p.ref = pr.Head.Ref
 		if req.Stage == config.StageValidate {
 			if !pr.Merged || pr.MergeSHA == "" {
 				return p, fmt.Errorf("validate: PR #%d has no merge commit", it.Number)
@@ -358,180 +331,5 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 	if p.ref == "" {
 		return p, fmt.Errorf("%s: no ref to check out", req.Stage)
 	}
-	if req.Stage == config.StageBuild || req.Stage == config.StageSweep {
-		cs, err := comments(ctx, req.API, it.Kind, it.Number)
-		if err != nil {
-			return p, fmt.Errorf("read feedback: %w", err)
-		}
-		findings := ""
-		if req.Stage == config.StageSweep {
-			if findings, err = m.findingsURL(ctx, it.ID, head); err != nil {
-				return p, err
-			}
-		}
-		if findings != "" {
-			if err := m.checkFindings(ctx, it.ID, findings, req.BotID, cs); err != nil {
-				return p, err
-			}
-		}
-		p.context.Feedback, p.ignored = Trusted(cs, req.Humans, req.BotID, findings)
-	}
 	return p, nil
-}
-
-// checkFindings fails closed on the review's findings comment: a sweep
-// without the real findings would triage nothing and report the PR ready.
-// The comment must be chuck's App's, at the URL the review verdict
-// reported, and its body must still hash to what chuck recorded when it
-// accepted that verdict, since every worker's token can edit any comment
-// the App wrote.
-func (m *Manager) checkFindings(ctx context.Context, itemID int64, url string, bot int64, cs []Comment) error {
-	i := slices.IndexFunc(cs, func(c Comment) bool {
-		return c.AuthorID == bot && c.Source == SourceConversation && c.URL == url
-	})
-	if i < 0 {
-		return &engine.Escalation{Reason: "review findings: the review verdict's comment_url is not a comment of chuck's App on this PR"}
-	}
-	want, err := m.Store.ReviewFindingsSHA(ctx, itemID, url)
-	if errors.Is(err, memory.ErrNotFound) {
-		return &engine.Escalation{Reason: "review findings: chuck recorded no copy of the review's comment when it accepted the verdict"}
-	}
-	if err != nil {
-		return err
-	}
-	if cs[i].Edited || bodySHA(cs[i].Body) != want {
-		return &engine.Escalation{Reason: "review findings: the review's comment was edited after chuck accepted the verdict"}
-	}
-	return nil
-}
-
-// snapshotFindings records the hash of a posted review's findings comment
-// for checkFindings. The hash is the review worker's: its verdict's
-// comment_sha256, of the body the create-comment call returned. chuck
-// records it only when the comment it reads now, as the App, still hashes
-// to that, so an edit at any time after posting (even inside the second
-// GitHub's timestamps resolve) leaves nothing recorded. It is
-// best-effort: with nothing recorded, the sweep escalates instead.
-func (m *Manager) snapshotFindings(ctx context.Context, run memory.Run, rv *loop.ReviewVerdict) {
-	if rv == nil || rv.CommentURL == "" || m.Repos == nil {
-		return
-	}
-	if rv.CommentSHA256 == "" {
-		m.log().Warn("review findings not recorded; the sweep will escalate", "run", run.ID, "err", "verdict has no comment_sha256")
-		return
-	}
-	err := func() error {
-		it, err := m.Store.ItemByID(ctx, run.ItemID)
-		if err != nil {
-			return err
-		}
-		repo, err := m.repoByID(ctx, it.RepoID)
-		if err != nil {
-			return err
-		}
-		api, err := m.Repos.Repo(repo)
-		if err != nil {
-			return err
-		}
-		bot, err := m.Repos.BotID(ctx, repo.AppOwner)
-		if err != nil {
-			return err
-		}
-		cs, err := api.IssueComments(ctx, it.Number)
-		if err != nil {
-			return err
-		}
-		for _, c := range cs {
-			if c.User.ID != bot || c.HTMLURL != rv.CommentURL {
-				continue
-			}
-			if c.UpdatedAt.After(c.CreatedAt) || bodySHA(c.Body) != rv.CommentSHA256 {
-				return errors.New("the findings comment was edited after the review posted it")
-			}
-			return m.Store.InsertReviewFindings(ctx, run.ID, it.ID, c.HTMLURL, rv.CommentSHA256, m.now())
-		}
-		return errors.New("no comment of chuck's App at the reported comment_url")
-	}()
-	if err != nil {
-		m.log().Warn("review findings not recorded; the sweep will escalate", "run", run.ID, "err", err.Error())
-	}
-}
-
-func (m *Manager) repoByID(ctx context.Context, id int64) (memory.Repo, error) {
-	rs, err := m.Store.Repos(ctx)
-	if err != nil {
-		return memory.Repo{}, err
-	}
-	for _, r := range rs {
-		if r.ID == id {
-			return r, nil
-		}
-	}
-	return memory.Repo{}, fmt.Errorf("repo %d: %w", id, memory.ErrNotFound)
-}
-
-func bodySHA(body string) string {
-	h := sha256.Sum256([]byte(body))
-	return hex.EncodeToString(h[:])
-}
-
-// findingsURL is the comment the item's last review verdict reported its
-// findings in, or "" when there is no review verdict or it was of a head
-// other than head.
-func (m *Manager) findingsURL(ctx context.Context, itemID int64, head string) (string, error) {
-	v, err := m.Store.LatestVerdict(ctx, itemID, string(config.StageReview))
-	if errors.Is(err, memory.ErrNotFound) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	rv, err := loop.ParseVerdict(config.StageReview, []byte(v))
-	if err != nil {
-		return "", fmt.Errorf("stored review verdict: %w", err)
-	}
-	if head == "" || rv.Review.ReviewedSHA != head {
-		return "", nil
-	}
-	return rv.Review.CommentURL, nil
-}
-
-// earlierAttempts is what each earlier build attempt reported, from its
-// runs. A same-attempt relaunch's failed run is left out: it never ran.
-func (m *Manager) earlierAttempts(ctx context.Context, itemID int64, attempt int) ([]string, error) {
-	runs, err := m.Store.RunsForItem(ctx, itemID, string(config.StageBuild))
-	if err != nil {
-		return nil, err
-	}
-	byAttempt := map[int]string{}
-	for _, r := range runs {
-		if r.Attempt >= attempt || r.StartedAt.IsZero() {
-			continue
-		}
-		byAttempt[r.Attempt] = attemptSummary(r)
-	}
-	var out []string
-	for a := 1; a < attempt; a++ {
-		if s, ok := byAttempt[a]; ok {
-			out = append(out, s)
-		}
-	}
-	return out, nil
-}
-
-func attemptSummary(r memory.Run) string {
-	if r.VerdictJSON != "" {
-		if v, err := loop.ParseVerdict(config.StageBuild, []byte(r.VerdictJSON)); err == nil {
-			s := v.Build.Outcome + ": " + v.Build.Summary
-			if len(v.Build.Blockers) > 0 {
-				s += "\nBlockers: " + strings.Join(v.Build.Blockers, "; ")
-			}
-			return s
-		}
-	}
-	s := r.Status
-	if r.Reason != "" {
-		s += ": " + r.Reason
-	}
-	return s
 }

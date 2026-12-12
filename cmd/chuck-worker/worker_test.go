@@ -155,8 +155,6 @@ func baseSpec(stage string) worker.Spec {
 		Model: "claude-sonnet-5-5", MaxTurns: 40, Deadline: time.Now().Add(time.Hour),
 	}
 	switch stage {
-	case "build":
-		s.Ref, s.Push = "chuck/issue-12", "chuck/issue-12"
 	case "validate":
 		s.PR, s.DevURL, s.Env = 30, "https://dev.example.com", map[string]string{"TEST_USER": "demo", "CHUCK_RUN_TOKEN": "x", "PATH": "/evil"}
 	}
@@ -183,8 +181,8 @@ func readFile(t *testing.T, p string) string {
 
 const okResult = `{"type":"result","subtype":"success","is_error":false,"structured_output":{"outcome":"done"},"usage":{"input_tokens":10,"output_tokens":5}}`
 
-func TestBuildPostsStructuredOutput(t *testing.T) {
-	f := newFakeChuck(t, baseSpec("build"))
+func TestReviewPostsStructuredOutput(t *testing.T) {
+	f := newFakeChuck(t, baseSpec("review"))
 	w, home := newTestRunner(t, f, origin(t), fakeClaude(t, "echo '"+okResult+"'"))
 	if err := w.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -200,7 +198,7 @@ func TestBuildPostsStructuredOutput(t *testing.T) {
 		t.Errorf("log tail %q lacks claude's output", v.LogTail)
 	}
 	if ev != nil {
-		t.Error("build posted evidence")
+		t.Error("review posted evidence")
 	}
 	args := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(home, "claude.args"))), "\n")
 	for _, want := range [][2]string{{"--json-schema", `{"type":"object"}`}, {"--model", "claude-sonnet-5-5"}, {"--max-turns", "40"}, {"--output-format", "json"}} {
@@ -210,7 +208,7 @@ func TestBuildPostsStructuredOutput(t *testing.T) {
 		}
 	}
 	if args[0] != "-p" || !slices.Contains(args, "--dangerously-skip-permissions") || slices.Contains(args, "--allowedTools") {
-		t.Errorf("build args %q", args)
+		t.Errorf("review args %q", args)
 	}
 	if p := readFile(t, filepath.Join(home, "claude.prompt")); p != "do the thing" {
 		t.Errorf("prompt on stdin %q", p)
@@ -223,9 +221,9 @@ func TestBuildPostsStructuredOutput(t *testing.T) {
 	if strings.Contains(env, "CHUCK_") || strings.Contains(env, "ghs_token") {
 		t.Errorf("claude env carries chuck's variables or the GitHub token:\n%s", env)
 	}
-	// A build branch that does not exist yet starts from main.
-	if br := gitT(t, filepath.Join(home, "work", "repo"), "branch", "--show-current"); br != "chuck/issue-12" {
-		t.Errorf("branch %q", br)
+	// No stage pushes, so the checkout is detached at the ref.
+	if br := gitT(t, filepath.Join(home, "work", "repo"), "branch", "--show-current"); br != "" {
+		t.Errorf("on branch %q, want detached", br)
 	}
 	ex := readFile(t, filepath.Join(home, "work", "repo", ".git", "info", "exclude"))
 	for _, want := range []string{"/evidence/", "git-credentials", "hosts.yml"} {
@@ -265,8 +263,9 @@ func TestTokenRefresh(t *testing.T) {
 	}
 }
 
-func TestDeadlinePushesAndPostsTimeout(t *testing.T) {
-	spec := baseSpec("build")
+// No stage pushes at its deadline: what claude left stays on the Machine.
+func TestDeadlineStopsClaudeAndPushesNothing(t *testing.T) {
+	spec := baseSpec("review")
 	f := newFakeChuck(t, spec)
 	base := origin(t)
 	w, _ := newTestRunner(t, f, base, fakeClaude(t, `echo wip > feature.txt
@@ -283,25 +282,8 @@ sleep 60 & wait`))
 	if !strings.Contains(v.LogTail, "got TERM") {
 		t.Errorf("claude was not sent SIGTERM; log:\n%s", v.LogTail)
 	}
-	got := gitT(t, filepath.Join(base, "acme", "shop.git"), "show", "chuck/issue-12:feature.txt")
-	if got != "wip" {
-		t.Errorf("pushed feature.txt = %q", got)
-	}
-}
-
-func TestReviewTimeoutDoesNotPush(t *testing.T) {
-	f := newFakeChuck(t, baseSpec("review"))
-	base := origin(t)
-	w, _ := newTestRunner(t, f, base, fakeClaude(t, "echo x > stray.txt\nexec sleep 60"))
-	f.spec.Deadline = time.Now().Add(w.grace + 300*time.Millisecond)
-	if err := w.Run(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if v, _, _ := f.posted(); v == nil || v.Error != "timeout" {
-		t.Fatalf("verdict %+v", v)
-	}
 	if n := gitT(t, filepath.Join(base, "acme", "shop.git"), "rev-list", "--count", "--all"); n != "1" {
-		t.Errorf("review pushed: %s commits", n)
+		t.Errorf("the run pushed: %s commits", n)
 	}
 }
 
@@ -400,8 +382,8 @@ func TestErrorResultWithoutStructuredOutputPosts(t *testing.T) {
 }
 
 func TestCheckoutFailurePostsError(t *testing.T) {
-	spec := baseSpec("sweep")
-	spec.Ref, spec.Push = "no-such-branch", "no-such-branch"
+	spec := baseSpec("review")
+	spec.Ref = "no-such-branch"
 	f := newFakeChuck(t, spec)
 	w, home := newTestRunner(t, f, origin(t), fakeClaude(t, "echo '"+okResult+"'"))
 	if err := w.Run(context.Background()); err != nil {

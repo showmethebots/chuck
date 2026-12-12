@@ -449,19 +449,19 @@ func (t *txn) synchronize(item *Item, w WebhookInput, human bool) {
 		return
 	}
 	switch item.State {
-	case StateReview, StateSweep, StateAwaitingMerge:
+	case StateReview, StateAwaitingMerge:
 	default:
 		t.skip("push in %s", item.State)
 		return
 	}
 	if !human {
-		// The sweep worker's own pushes arrive here; its verdict moves the
-		// item. Anyone else's push gets no status, so it cannot merge.
+		// A builder's push gets no status, so its head cannot merge until
+		// the builder marks the PR ready and a review clears that head.
 		t.skip("push by a non-human")
 		return
 	}
-	// A review or sweep worker still running would act on the old head.
-	if (item.State == StateReview || item.State == StateSweep) && t.f.OpenRun != nil {
+	// A review worker still running would act on the old head.
+	if item.State == StateReview && t.f.OpenRun != nil {
 		t.effect(Effect{Kind: EffectDestroyMachine, Item: item.Key(), RunID: t.f.OpenRun.ID})
 	}
 	t.move(*item, StateReview, "pushed by a human", true)
@@ -605,12 +605,8 @@ func (t *txn) verdict(v VerdictInput) {
 	switch v.Stage {
 	case config.StageIntake:
 		t.intakeVerdict(v.Verdict.Intake)
-	case config.StageBuild:
-		t.buildVerdict(v.Verdict.Build)
 	case config.StageReview:
 		t.reviewVerdict(v.Verdict.Review)
-	case config.StageSweep:
-		t.sweepVerdict(v.Verdict.Sweep)
 	case config.StageValidate:
 		t.validateVerdict(v.Verdict.Validate)
 	}
@@ -618,15 +614,6 @@ func (t *txn) verdict(v VerdictInput) {
 
 func (t *txn) stageError(v VerdictInput) {
 	it := t.item
-	if v.Stage == config.StageBuild && !v.Escalate {
-		used, limit := t.f.Attempts[config.StageBuild], t.cfg.Limits.BuildAttempts
-		if used < limit {
-			t.move(it, StateReady, fmt.Sprintf("build attempt %d of %d failed: %s", used, limit, v.Err), false)
-			return
-		}
-		t.move(it, StateNeedsHuman, fmt.Sprintf("build failed on its last attempt (%d of %d): %s", used, limit, v.Err), false)
-		return
-	}
 	t.move(it, StateNeedsHuman, fmt.Sprintf("%s failed: %s", v.Stage, v.Err), false)
 }
 
@@ -675,46 +662,6 @@ func (t *txn) intakeVerdict(v *IntakeVerdict) {
 	}
 }
 
-func (t *txn) buildVerdict(v *BuildVerdict) {
-	it := t.item
-	if v == nil || v.Outcome != "pr_opened" {
-		reason := "build blocked"
-		if v != nil && len(v.Blockers) > 0 {
-			reason += ": " + strings.Join(v.Blockers, "; ")
-		}
-		t.move(it, StateNeedsHuman, reason, false)
-		return
-	}
-	pr := t.f.PR
-	var why []string
-	switch {
-	case v.PRNumber == nil || pr == nil || pr.Number != *v.PRNumber:
-		why = append(why, "the reported PR was not found")
-	default:
-		if !pr.Open {
-			why = append(why, "the PR is not open")
-		}
-		if t.f.Branch == "" || pr.HeadRef != t.f.Branch {
-			why = append(why, fmt.Sprintf("the PR is on %q, not %q", pr.HeadRef, t.f.Branch))
-		}
-		if t.repo.AppUserID == 0 || pr.AuthorID != t.repo.AppUserID {
-			why = append(why, "the PR was not opened by chuck's App")
-		}
-		if !pr.ClosesIssue {
-			why = append(why, fmt.Sprintf("the PR does not reference #%d", it.Number))
-		}
-		if pr.ChecksFailed {
-			why = append(why, "the PR's checks failed")
-		}
-	}
-	if len(why) > 0 {
-		t.move(it, StateNeedsHuman, "build reported pr_opened, but "+strings.Join(why, "; "), false)
-		return
-	}
-	t.move(it, StateInPR, fmt.Sprintf("PR #%d opened", pr.Number), false)
-	t.move(Item{Kind: KindPR, Number: pr.Number, IssueNumber: it.Number}, StateReview, "PR opened", true)
-}
-
 func (t *txn) reviewVerdict(v *ReviewVerdict) {
 	it := t.item
 	if v == nil || v.Outcome != "posted" {
@@ -739,57 +686,31 @@ func (t *txn) reviewVerdict(v *ReviewVerdict) {
 		t.reviewAgain(reason)
 		return
 	}
-	if it.Builder != "" && v.FindingsCount > 0 {
+	if v.FindingsCount > 0 {
+		if it.Builder == "" {
+			// Only a builder writes code; chuck never pushes to a PR.
+			t.move(it, StateNeedsHuman, fmt.Sprintf("review posted, %d findings, and no builder is assigned to fix them",
+				v.FindingsCount), false)
+			return
+		}
 		// The review run has posted its findings and the builder fixes
-		// them. chuck never pushes to a builder's branch, so no sweep.
+		// them. chuck never pushes to a builder's branch.
 		t.changesRequested(it, fmt.Sprintf("review posted, %d findings; %s fixes them and marks the PR ready",
 			v.FindingsCount, it.Builder))
 		return
 	}
-	t.move(it, StateSweep, fmt.Sprintf("review posted, %d findings", v.FindingsCount), true)
+	t.readyToMerge(it, t.f.PR)
 }
 
-func (t *txn) sweepVerdict(v *SweepVerdict) {
-	it := t.item
-	if v == nil {
-		t.move(it, StateNeedsHuman, "sweep verdict missing", false)
+// readyToMerge is a clean review of the PR's head: chuck/loop goes green
+// on that head unless a risk path holds it for a human's approval, and
+// auto_merge decides whether chuck or a human merges.
+func (t *txn) readyToMerge(it Item, pr *PRFacts) {
+	if !pr.Open {
+		t.move(it, StateNeedsHuman, "review clean, but the PR is not open", false)
 		return
-	}
-	switch v.Outcome {
-	case "changes_pushed":
-		t.reviewAgain("sweep pushed fixes")
-		return
-	case "cap_reached", "blocked":
-		reason := "sweep " + strings.ReplaceAll(v.Outcome, "_", " ")
-		if len(v.Blockers) > 0 {
-			reason += ": " + strings.Join(v.Blockers, "; ")
-		}
-		t.move(it, StateNeedsHuman, reason, false)
-		return
-	}
-	// ready
-	pr := t.f.PR
-	if pr == nil || !pr.Open {
-		t.move(it, StateNeedsHuman, "sweep ready, but the PR is not open", false)
-		return
-	}
-	if pr.HeadSHA != t.f.ReviewedSHA || v.HeadSHA != pr.HeadSHA {
-		t.reviewAgain(fmt.Sprintf("head moved to %s since review of %s", short(pr.HeadSHA), short(t.f.ReviewedSHA)))
-		return
-	}
-	var open []string
-	for _, f := range v.Findings {
-		if f.Status == "open" || (f.Category == "security" && f.Status != "fixed") {
-			open = append(open, fmt.Sprintf("%s %s %s: %s", f.Severity, f.Category, f.Status, f.Summary))
-		}
 	}
 	head := pr.HeadSHA
-	if len(open) > 0 {
-		reason := "findings left: " + strings.Join(open, "; ")
-		t.move(it, StateAwaitingMerge, reason, false)
-		t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: head, Status: StatusFailure, Text: "findings left"})
-		return
-	}
 	if risk := t.riskPaths(); len(risk) > 0 {
 		reason := "waiting for human approval: risk paths " + strings.Join(risk, ", ")
 		t.move(it, StateAwaitingMerge, reason, false)
@@ -972,6 +893,14 @@ func (t *txn) requeue(item *Item) {
 		t.skip("nothing to re-queue to")
 		return
 	}
+	if !slices.Contains(States, to) {
+		t.skip("nothing to re-queue to: %s is no longer a loop state", to)
+		return
+	}
+	if to == StateBuilding && item.Builder == "" {
+		// chuck no longer builds: the item waits for a builder instead.
+		to = StateReady
+	}
 	// A stale tick escalates without stopping the Machine, so a worker can
 	// still be running. Re-queueing then would start a second one on the
 	// same branch; cancel the run first.
@@ -999,6 +928,10 @@ func (t *txn) tick() {
 		t.skip("waiting for a builder: the repo's loop.json names none")
 		return
 	}
+	if why := retired(it); why != "" {
+		t.move(it, StateNeedsHuman, why, false)
+		return
+	}
 	stale := time.Duration(t.cfg.Limits.StaleHours) * time.Hour
 	if waitsOnBuilder(it) && stale > 0 {
 		t.builderStale(it, stale)
@@ -1009,6 +942,19 @@ func (t *txn) tick() {
 		return
 	}
 	t.skip("nothing to do")
+}
+
+// retired is why an item sits where the loop no longer goes, or "": a
+// state chuck dropped (sweep, #73), or building with no builder, which was
+// chuck's own build stage. Items stored before #73 can be there.
+func retired(it Item) string {
+	if !slices.Contains(States, it.State) {
+		return fmt.Sprintf("%s is no longer a loop state", it.State)
+	}
+	if it.State == StateBuilding && it.Builder == "" {
+		return "building with no builder: chuck no longer builds"
+	}
+	return ""
 }
 
 // waitsOnBuilder reports whether the item is waiting for its assigned
@@ -1053,12 +999,6 @@ func Escalate(item Item, cfg *config.Loop, reason string) Result {
 	t := &txn{cfg: cfg, item: item}
 	t.move(item, StateNeedsHuman, reason, false)
 	return t.res
-}
-
-// BuildBranch is the branch chuck names for an issue's build: the PR the
-// build reports must be on it.
-func BuildBranch(issue int) string {
-	return fmt.Sprintf("%sissue-%d", config.BuildBranchPrefix, issue)
 }
 
 // StateLabel is the loop:* label that mirrors a state on GitHub.

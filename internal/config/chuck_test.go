@@ -339,7 +339,6 @@ builders:
 		`builders[0].bot_id: want the numeric id`,
 		`builders[0].branch_prefix: want a branch path`,
 		`builders[1].bot_id: 1234567 is also in humans`,
-		`builders[1].branch_prefix: "loop/twin/" overlaps chuck's own build branches`,
 		`builders[2].name: "twin" is listed twice`,
 		`builders[2].app_id: 5 is listed twice`,
 		`builders[3].branch_prefix: "a/b/" overlaps builders[2]'s "a/"`,
@@ -351,21 +350,6 @@ builders:
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not mention %s:\n%v", want, err)
 		}
-	}
-}
-
-// A prefix that is not itself a directory ("l" without a "/") would hold
-// chuck's own loop/ branches too.
-func TestBuilderPrefixUnderChucksOwnIsRefused(t *testing.T) {
-	_, err := ParseChuck([]byte(validChuck + `
-builders:
-  - name: a
-    app_id: 1
-    bot_id: 2
-    branch_prefix: loop/
-`))
-	if err == nil || !strings.Contains(err.Error(), "overlaps chuck's own build branches") {
-		t.Errorf("err = %v", err)
 	}
 }
 

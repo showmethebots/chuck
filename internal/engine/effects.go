@@ -324,7 +324,7 @@ func quote(s string) string {
 }
 
 // merge enables auto-merge, or merges, but only while the PR is still open
-// and unmerged at the sha the sweep cleared. A head that moved is never
+// and unmerged at the sha the review cleared. A head that moved is never
 // merged: the item escalates instead, since the new head was not reviewed.
 func (e *Engine) merge(ctx context.Context, rc *repoCtx, ef loop.Effect) outcome {
 	pr, err := rc.api.PullRequest(ctx, ef.Item.Number)
@@ -337,7 +337,7 @@ func (e *Engine) merge(ctx context.Context, rc *repoCtx, ef loop.Effect) outcome
 	case pr.State != "open":
 		return outcome{status: statusAbandoned, detail: "PR is closed"}
 	case ef.SHA == "" || pr.Head.SHA != ef.SHA:
-		reason := fmt.Sprintf("not merged: the head moved from %s to %s after the sweep cleared it", short(ef.SHA), short(pr.Head.SHA))
+		reason := fmt.Sprintf("not merged: the head moved from %s to %s after the review cleared it", short(ef.SHA), short(pr.Head.SHA))
 		return outcome{status: statusAbandoned, detail: reason, escalate: reason}
 	}
 	merged, err := rc.api.AutoMerge(ctx, pr, ef.SHA, rc.cfg.MergeMethod)

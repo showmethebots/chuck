@@ -160,9 +160,10 @@ func openRun(t *testing.T, fx *fixture, itemID int64, stage string) memory.Run {
 	return r
 }
 
-func sweepReady() *loop.Verdict {
-	return &loop.Verdict{Stage: config.StageSweep, Outcome: "ready",
-		Sweep: &loop.SweepVerdict{Outcome: "ready", HeadSHA: head}}
+// cleanReview is a review that posted no findings on head.
+func cleanReview() *loop.Verdict {
+	return &loop.Verdict{Stage: config.StageReview, Outcome: "posted",
+		Review: &loop.ReviewVerdict{Outcome: "posted", ReviewedSHA: head, CommentURL: "https://x"}}
 }
 
 // Issue #26: "merge not retried when the head moved".
@@ -194,13 +195,12 @@ func TestMergeNotRetriedWhenHeadMoved(t *testing.T) {
 	fx := newFixture(t)
 	fx.discover()
 	fx.seed("issue", 12, 0, "in-pr")
-	pr := fx.seed("pr", 13, 12, "sweep")
+	pr := fx.seed("pr", 13, 12, "review")
 	fx.gh.openPR(13, 12)
-	reviewRun(t, fx, pr.ID, head)
-	run := openRun(t, fx, pr.ID, "sweep")
+	run := openRun(t, fx, pr.ID, "review")
 
 	fx.gh.setFail("AutoMerge", errBoom)
-	res, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: sweepReady()}, memory.RunEnd{Status: "finished"})
+	res, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}, memory.RunEnd{Status: "finished"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,12 +236,11 @@ func TestMergeRetriedWhileHeadHolds(t *testing.T) {
 	fx := newFixture(t)
 	fx.discover()
 	fx.seed("issue", 12, 0, "in-pr")
-	pr := fx.seed("pr", 13, 12, "sweep")
+	pr := fx.seed("pr", 13, 12, "review")
 	fx.gh.openPR(13, 12)
-	reviewRun(t, fx, pr.ID, head)
-	run := openRun(t, fx, pr.ID, "sweep")
+	run := openRun(t, fx, pr.ID, "review")
 	fx.gh.setFail("AutoMerge", errBoom)
-	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: sweepReady()}, memory.RunEnd{Status: "finished"}); err != nil {
+	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}, memory.RunEnd{Status: "finished"}); err != nil {
 		t.Fatal(err)
 	}
 	fx.gh.setFail("AutoMerge", nil)
@@ -258,11 +257,10 @@ func TestSecondVerdictChangesNothing(t *testing.T) {
 	fx := newFixture(t)
 	fx.discover()
 	fx.seed("issue", 12, 0, "in-pr")
-	pr := fx.seed("pr", 13, 12, "sweep")
+	pr := fx.seed("pr", 13, 12, "review")
 	fx.gh.openPR(13, 12)
-	reviewRun(t, fx, pr.ID, head)
-	run := openRun(t, fx, pr.ID, "sweep")
-	in := loop.VerdictInput{RunID: run.ID, Verdict: sweepReady()}
+	run := openRun(t, fx, pr.ID, "review")
+	in := loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}
 	if _, err := fx.e.Verdict(fx.ctx, in, memory.RunEnd{Status: "finished"}); err != nil {
 		t.Fatal(err)
 	}

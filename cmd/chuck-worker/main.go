@@ -26,8 +26,8 @@
 //  4. Run claude -p with the stage's schema, model and max turns, the
 //     Claude proxy as ANTHROPIC_BASE_URL and the run token as
 //     ANTHROPIC_API_KEY. Validate gets a restricted --allowedTools.
-//  5. Five minutes before the deadline, SIGTERM claude; build and sweep
-//     commit and push the tree, and the verdict is error "timeout".
+//  5. Five minutes before the deadline, SIGTERM claude; the verdict is error
+//     "timeout".
 //  6. POST /api/runs/{id}/verdict, retrying for ten minutes.
 package main
 

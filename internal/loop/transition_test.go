@@ -22,13 +22,13 @@ const (
 
 var now = time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 
-var repo = Repo{FullName: "showmethebots/demos", AppUserID: app, Humans: []int64{human}}
+var repo = Repo{FullName: "showmethebots/demos", Humans: []int64{human}}
 
 func loopCfg(mods ...func(*config.Loop)) *config.Loop {
 	c := &config.Loop{
 		DefaultBranch: "main", WIPLimit: 1, MergeMethod: "SQUASH", Builders: []string{"tinker"},
 		AutoAdvance: true, AutoMerge: true, AutoPromote: true, Ratchet: true,
-		Limits:    config.Limits{BuildAttempts: 2, ReviewRounds: 3, StaleHours: 6},
+		Limits:    config.Limits{ReviewRounds: 3, StaleHours: 6},
 		RiskPaths: []string{"db/migrations/**"},
 		Deploy:    config.Deploy{DevURL: "https://dev.example.com", DevWorkflow: "deploy-dev", ProdWorkflow: "deploy-prod"},
 		Validate:  config.ValidateConfig{E2ECommand: "npx playwright test", Smoke: []string{"home"}},
@@ -92,8 +92,8 @@ func withFacts(in Input, f Facts) Input {
 	return in
 }
 
-func sweepReady(findings ...Finding) *Verdict {
-	return &Verdict{Stage: config.StageSweep, Outcome: "ready", Sweep: &SweepVerdict{Outcome: "ready", HeadSHA: head, Findings: findings}}
+func reviewClean() *Verdict {
+	return &Verdict{Stage: config.StageReview, Outcome: "posted", Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head}}
 }
 
 func validatePass() *Verdict {
@@ -221,73 +221,36 @@ func TestTransitionTable(t *testing.T) {
 		{name: "tick with WIP full", item: issue(12, StateReady),
 			in: withFacts(Input{Kind: InputTick}, Facts{ActiveCount: 1, Ready: []Item{*issue(12, StateReady)}}), reason: "nothing to do"},
 
-		{name: "build opened a valid PR", item: issue(12, StateBuilding),
-			in:    withFacts(verdict(config.StageBuild, &Verdict{Build: &BuildVerdict{Outcome: "pr_opened", PRNumber: ptr(13)}}), Facts{ActiveCount: 1, Branch: "loop/issue-12", PR: openPR()}),
-			moves: []string{"issue#12:in-pr", "pr#13:review"}, effects: []string{"launch:review"}},
-		{name: "build error under the cap", item: issue(12, StateBuilding),
-			in: Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: config.StageBuild, Err: "timeout"},
-				Facts: Facts{ActiveCount: 1, Attempts: map[config.Stage]int{config.StageBuild: 1}, OpenRun: &OpenRun{ID: 1}}},
-			// It leaves building, freeing its own slot, and is the next ready.
-			moves: []string{"issue#12:building"}, effects: []string{"builder_label"}},
-		{name: "build error at the cap", item: issue(12, StateBuilding),
-			in: Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: config.StageBuild, Err: "timeout"},
-				Facts: Facts{ActiveCount: 1, Attempts: map[config.Stage]int{config.StageBuild: 2}, OpenRun: &OpenRun{ID: 1}}},
-			moves: []string{"issue#12:needs-human"}, reason: "last attempt"},
-		{name: "build verdict failing its schema escalates under the cap", item: issue(12, StateBuilding),
-			in: Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: config.StageBuild, Err: "invalid verdict: missing outcome", Escalate: true},
-				Facts: Facts{ActiveCount: 1, Attempts: map[config.Stage]int{config.StageBuild: 1}, OpenRun: &OpenRun{ID: 1}}},
-			moves: []string{"issue#12:needs-human"}, reason: "invalid verdict"},
-		{name: "build blocked", item: issue(12, StateBuilding),
-			in:    withFacts(verdict(config.StageBuild, &Verdict{Build: &BuildVerdict{Outcome: "blocked", Blockers: []string{"AC-2 is ambiguous"}}}), Facts{ActiveCount: 1}),
-			moves: []string{"issue#12:needs-human"}, reason: "AC-2 is ambiguous"},
-		{name: "build PR checks failed", item: issue(12, StateBuilding),
-			in: withFacts(verdict(config.StageBuild, &Verdict{Build: &BuildVerdict{Outcome: "pr_opened", PRNumber: ptr(13)}}),
-				Facts{ActiveCount: 1, Branch: "loop/issue-12", PR: func() *PRFacts { p := openPR(); p.ChecksFailed = true; return p }()}),
-			moves: []string{"issue#12:needs-human"}, reason: "checks failed"},
-
-		{name: "review posted", item: pr(13, 12, StateReview),
-			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head}}), Facts{ActiveCount: 1, PR: openPR()}),
-			moves: []string{"pr#13:sweep"}, effects: []string{"launch:sweep"}},
 		{name: "review of a sha that is not the head", item: pr(13, 12, StateReview),
 			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: newHead}}), Facts{ActiveCount: 1, PR: openPR()}),
 			moves: []string{"pr#13:review"}, effects: []string{"launch:review"}, reason: "but the head is"},
 		{name: "review failed", item: pr(13, 12, StateReview),
 			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "failed"}}), Facts{ActiveCount: 1}),
 			moves: []string{"pr#13:needs-human"}},
-		{name: "sweep pushed under the round cap", item: pr(13, 12, StateSweep),
-			in:    withFacts(verdict(config.StageSweep, &Verdict{Sweep: &SweepVerdict{Outcome: "changes_pushed"}}), Facts{ActiveCount: 1, Attempts: map[config.Stage]int{config.StageReview: 2}}),
-			moves: []string{"pr#13:review"}, effects: []string{"launch:review"}},
-		{name: "sweep pushed at the round cap", item: pr(13, 12, StateSweep),
-			in:    withFacts(verdict(config.StageSweep, &Verdict{Sweep: &SweepVerdict{Outcome: "changes_pushed"}}), Facts{ActiveCount: 1, Attempts: map[config.Stage]int{config.StageReview: 3}}),
-			moves: []string{"pr#13:needs-human"}, reason: "review rounds"},
-
-		{name: "sweep ready, clean, auto_merge", item: pr(13, 12, StateSweep),
-			in:    withFacts(verdict(config.StageSweep, sweepReady()), Facts{ActiveCount: 1, PR: openPR(), ReviewedSHA: head}),
+		{name: "review clean, auto_merge", item: pr(13, 12, StateReview),
+			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
 			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}},
-		{name: "sweep ready, auto_merge off", item: pr(13, 12, StateSweep), cfg: loopCfg(func(c *config.Loop) { c.AutoMerge = false }),
-			in:    withFacts(verdict(config.StageSweep, sweepReady()), Facts{ActiveCount: 1, PR: openPR(), ReviewedSHA: head}),
+		{name: "review clean, auto_merge off", item: pr(13, 12, StateReview), cfg: loopCfg(func(c *config.Loop) { c.AutoMerge = false }),
+			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:success"}},
-		{name: "sweep ready, open findings", item: pr(13, 12, StateSweep),
-			in:    withFacts(verdict(config.StageSweep, sweepReady(Finding{Category: "tests", Severity: "medium", Status: "open", Summary: "no test"})), Facts{ActiveCount: 1, PR: openPR(), ReviewedSHA: head}),
-			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:failure"}, reason: "no test"},
-		{name: "sweep ready, declined security finding", item: pr(13, 12, StateSweep),
-			in:    withFacts(verdict(config.StageSweep, sweepReady(Finding{Category: "security", Severity: "low", Status: "declined", Summary: "csrf"})), Facts{ActiveCount: 1, PR: openPR(), ReviewedSHA: head}),
-			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:failure"}},
-		{name: "sweep ready, head moved", item: pr(13, 12, StateSweep),
-			in:    withFacts(verdict(config.StageSweep, sweepReady()), Facts{ActiveCount: 1, PR: func() *PRFacts { p := openPR(); p.HeadSHA = newHead; return p }(), ReviewedSHA: head}),
-			moves: []string{"pr#13:review"}, effects: []string{"launch:review"}, reason: "head moved"},
-		{name: "sweep cap reached", item: pr(13, 12, StateSweep),
-			in:    withFacts(verdict(config.StageSweep, &Verdict{Sweep: &SweepVerdict{Outcome: "cap_reached"}}), Facts{ActiveCount: 1}),
-			moves: []string{"pr#13:needs-human"}},
-		{name: "sweep blocked", item: pr(13, 12, StateSweep),
-			in:    withFacts(verdict(config.StageSweep, &Verdict{Sweep: &SweepVerdict{Outcome: "blocked", Blockers: []string{"schema change"}}}), Facts{ActiveCount: 1}),
-			moves: []string{"pr#13:needs-human"}, reason: "schema change"},
-
+		{name: "review clean, risk path", item: pr(13, 12, StateReview),
+			in: withFacts(verdict(config.StageReview, reviewClean()),
+				Facts{ActiveCount: 1, PR: func() *PRFacts { p := openPR(); p.ChangedFiles = []string{"db/migrations/1.sql"}; return p }()}),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "risk paths db/migrations/1.sql"},
+		{name: "review clean, PR not open", item: pr(13, 12, StateReview),
+			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: func() *PRFacts { p := openPR(); p.Open = false; return p }()}),
+			moves: []string{"pr#13:needs-human"}, reason: "not open"},
+		{name: "review findings with no builder", item: pr(13, 12, StateReview),
+			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head, FindingsCount: 2}}), Facts{ActiveCount: 1, PR: openPR()}),
+			moves: []string{"pr#13:needs-human"}, reason: "no builder is assigned"},
+		{name: "review findings with a builder", item: func() *Item { i := pr(13, 12, StateReview); i.Builder = "tinker"; return i }(),
+			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head, FindingsCount: 2}}), Facts{ActiveCount: 1, PR: openPR()}),
+			moves: []string{"pr#13:changes-requested"}, effects: []string{"convert_to_draft"}, reason: "tinker fixes them"},
 		{name: "human push in awaiting-merge", item: pr(13, 12, StateAwaitingMerge),
 			in:    withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA = newHead }), Facts{}),
 			moves: []string{"pr#13:review"}, effects: []string{"launch:review", "set_status:pending"}},
-		{name: "human push in sweep", item: pr(13, 12, StateSweep),
-			in:    withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA = newHead }), Facts{ActiveCount: 1, OpenRun: &OpenRun{ID: 5, Stage: config.StageSweep, Attempt: 1}}),
+		{name: "human push in review", item: pr(13, 12, StateReview),
+			in:    withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA = newHead }), Facts{ActiveCount: 1, OpenRun: &OpenRun{ID: 5, Stage: config.StageReview, Attempt: 1}}),
 			moves: []string{"pr#13:review"}, effects: []string{"destroy_machine", "launch:review", "set_status:pending"}},
 
 		{name: "merged from merging", item: pr(13, 12, StateMerging),
@@ -296,7 +259,7 @@ func TestTransitionTable(t *testing.T) {
 		{name: "merged from awaiting-merge", item: pr(13, 12, StateAwaitingMerge),
 			in:    withFacts(webhook("pull_request", "closed", func(w *WebhookInput) { w.Merged = true }), Facts{}),
 			moves: []string{"pr#13:merged"}},
-		{name: "merged outside the loop", item: pr(13, 12, StateSweep),
+		{name: "merged outside the loop", item: pr(13, 12, StateReview),
 			in:    withFacts(webhook("pull_request", "closed", func(w *WebhookInput) { w.Merged = true }), Facts{ActiveCount: 1, Linked: issue(12, StateInPR)}),
 			moves: []string{"pr#13:needs-human", "issue#12:needs-human"}, reason: "merged outside the loop"},
 		{name: "closed without merging", item: pr(13, 12, StateReview),
@@ -425,14 +388,14 @@ func TestTransitionTable(t *testing.T) {
 			in: withFacts(Input{Kind: InputTick}, Facts{ActiveCount: 1}), moves: []string{"pr#13:needs-human"}, reason: "stale"},
 		{name: "tick on a fresh active item", item: pr(13, 12, StateReview), in: withFacts(Input{Kind: InputTick}, Facts{ActiveCount: 1}), reason: "nothing to do"},
 
-		{name: "re-queue", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateSweep; return i }(),
-			in: dash(ActionRequeue, nil), moves: []string{"pr#13:sweep"}, effects: []string{"launch:sweep"}},
-		{name: "re-queue into a full WIP", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateSweep; return i }(),
+		{name: "re-queue", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateReview; return i }(),
+			in: dash(ActionRequeue, nil), moves: []string{"pr#13:review"}, effects: []string{"launch:review"}},
+		{name: "re-queue into a full WIP", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateReview; return i }(),
 			in: withFacts(dash(ActionRequeue, nil), Facts{ActiveCount: 1}), reason: "WIP limit"},
-		{name: "re-queue while a stale run is still open", item: func() *Item { i := issue(12, StateNeedsHuman); i.EscalatedFrom = StateBuilding; return i }(),
-			in: withFacts(dash(ActionRequeue, nil), Facts{OpenRun: &OpenRun{ID: 8, Stage: config.StageBuild, Attempt: 1}}), reason: "run 8 is still open"},
-		{name: "cancel the stale run from needs-human", item: func() *Item { i := issue(12, StateNeedsHuman); i.EscalatedFrom = StateBuilding; return i }(),
-			in: withFacts(dash(ActionCancelRun, nil), Facts{OpenRun: &OpenRun{ID: 8, Stage: config.StageBuild, Attempt: 1}}), effects: []string{"destroy_machine"}},
+		{name: "re-queue while a stale run is still open", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateReview; return i }(),
+			in: withFacts(dash(ActionRequeue, nil), Facts{OpenRun: &OpenRun{ID: 8, Stage: config.StageReview, Attempt: 1}}), reason: "run 8 is still open"},
+		{name: "cancel the stale run from needs-human", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateReview; return i }(),
+			in: withFacts(dash(ActionCancelRun, nil), Facts{OpenRun: &OpenRun{ID: 8, Stage: config.StageReview, Attempt: 1}}), effects: []string{"destroy_machine"}},
 		{name: "close out", item: issue(12, StateNeedsHuman), in: dash(ActionCloseOut, nil), moves: []string{"issue#12:closed"}},
 		{name: "cancel run", item: pr(13, 12, StateReview),
 			in:    withFacts(dash(ActionCancelRun, nil), Facts{ActiveCount: 1, OpenRun: &OpenRun{ID: 7, Stage: config.StageReview, Attempt: 1}}),
@@ -480,10 +443,38 @@ func TestWIPReleaseStartsOldestReady(t *testing.T) {
 }
 
 func TestSameAttemptRelaunchIgnoresCaps(t *testing.T) {
-	row{name: "machine never started at the cap", item: issue(12, StateBuilding),
-		in: Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 4, Stage: config.StageBuild, Err: "machine never started", SameAttempt: true},
-			Facts: Facts{ActiveCount: 1, Attempts: map[config.Stage]int{config.StageBuild: 2}, OpenRun: &OpenRun{ID: 4, Stage: config.StageBuild, Attempt: 3}}},
-		moves: []string{"issue#12:building"}, effects: []string{"launch:build"}, reason: "same attempt"}.run(t)
+	row{name: "machine never started at the round cap", item: pr(13, 12, StateReview),
+		in: Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 4, Stage: config.StageReview, Err: "machine never started", SameAttempt: true},
+			Facts: Facts{ActiveCount: 1, Attempts: map[config.Stage]int{config.StageReview: 3}, OpenRun: &OpenRun{ID: 4, Stage: config.StageReview, Attempt: 3}}},
+		moves: []string{"pr#13:review"}, effects: []string{"launch:review"}, reason: "same attempt"}.run(t)
+}
+
+// Items stored before #73 can sit in sweep, or in building with no builder
+// (chuck's own build stage). Neither moves on; a tick hands them to a human.
+func TestRetiredStates(t *testing.T) {
+	stale := func(i *Item) *Item { i.StateSince = now.Add(-time.Minute); return i }
+	runRows(t, []row{
+		{name: "tick on sweep", item: stale(pr(13, 12, State("sweep"))), in: Input{Kind: InputTick},
+			moves: []string{"pr#13:needs-human"}, reason: "sweep is no longer a loop state"},
+		{name: "tick on building with no builder", item: stale(issue(12, StateBuilding)), in: withFacts(Input{Kind: InputTick}, Facts{ActiveCount: 1}),
+			moves: []string{"issue#12:needs-human"}, reason: "chuck no longer builds"},
+		{name: "tick on building with a builder", item: func() *Item { i := stale(issue(12, StateBuilding)); i.Builder = "tinker"; return i }(),
+			in: withFacts(Input{Kind: InputTick}, Facts{ActiveCount: 1}), reason: "waiting for tinker"},
+		{name: "re-queue from sweep", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = State("sweep"); return i }(),
+			in: dash(ActionRequeue, nil), reason: "sweep is no longer a loop state"},
+		{name: "re-queue from building with no builder goes to ready, then a builder",
+			item: func() *Item { i := issue(12, StateNeedsHuman); i.EscalatedFrom = StateBuilding; return i }(),
+			in:   dash(ActionRequeue, nil), moves: []string{"issue#12:building"}, effects: []string{"builder_label"}},
+		{name: "re-queue from building with no builder, no builders", cfg: loopCfg(func(c *config.Loop) { c.Builders = nil }),
+			item: func() *Item { i := issue(12, StateNeedsHuman); i.EscalatedFrom = StateBuilding; return i }(),
+			in:   dash(ActionRequeue, nil), moves: []string{"issue#12:unstaffed"}},
+		{name: "build verdict", item: issue(12, StateBuilding),
+			in:     Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: config.Stage("build"), Err: "x"}, Facts: Facts{OpenRun: &OpenRun{ID: 1}}},
+			reason: "build verdict, but the item is building"},
+		{name: "sweep verdict", item: pr(13, 12, State("sweep")),
+			in:     Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: config.Stage("sweep"), Err: "x"}, Facts: Facts{OpenRun: &OpenRun{ID: 1}}},
+			reason: "sweep verdict, but the item is sweep"},
+	})
 }
 
 func TestLabelsNeedAHumanAndTheRightState(t *testing.T) {
@@ -522,11 +513,11 @@ func TestRiskPathHold(t *testing.T) {
 		return Facts{PR: p, ReviewedSHA: head}
 	}
 	runRows(t, []row{
-		{name: "risk-path sweep ready holds pending", item: pr(13, 12, StateSweep),
-			in:    withFacts(verdict(config.StageSweep, sweepReady()), Facts{ActiveCount: 1, PR: risky(), ReviewedSHA: head}),
+		{name: "risk-path clean review holds pending", item: pr(13, 12, StateReview),
+			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: risky()}),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "waiting for human approval: risk paths db/migrations/0002.sql"},
-		{name: "a rename out of a risk path counts", item: pr(13, 12, StateSweep),
-			in: withFacts(verdict(config.StageSweep, sweepReady()), Facts{ActiveCount: 1, ReviewedSHA: head,
+		{name: "a rename out of a risk path counts", item: pr(13, 12, StateReview),
+			in: withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1,
 				PR: func() *PRFacts {
 					p := openPR()
 					p.ChangedFiles = []string{"old.sql"}
@@ -534,8 +525,8 @@ func TestRiskPathHold(t *testing.T) {
 					return p
 				}()}),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}},
-		{name: "loop.json is always a risk path", item: pr(13, 12, StateSweep),
-			in: withFacts(verdict(config.StageSweep, sweepReady()), Facts{ActiveCount: 1, ReviewedSHA: head,
+		{name: "loop.json is always a risk path", item: pr(13, 12, StateReview),
+			in: withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1,
 				PR: func() *PRFacts { p := openPR(); p.ChangedFiles = []string{".claude/loop.json"}; return p }()}),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}},
 		{name: "human approval sets success and stays", item: pr(13, 12, StateAwaitingMerge),
@@ -617,26 +608,26 @@ func TestSupersedesTargetsMustExist(t *testing.T) {
 
 func TestAutoAdvanceOffMakesPendingStages(t *testing.T) {
 	off := loopCfg(func(c *config.Loop) { c.AutoAdvance = false })
-	res := row{name: "review posted, manual", item: pr(13, 12, StateReview), cfg: off,
-		in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head}}), Facts{ActiveCount: 1, PR: openPR()}),
-		moves: []string{"pr#13:sweep"}}.run(t)
-	if res.Changes[0].PendingStage != config.StageSweep {
-		t.Errorf("pending stage = %q, want sweep", res.Changes[0].PendingStage)
+	res := row{name: "review of an old head, manual", item: pr(13, 12, StateReview), cfg: off,
+		in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: newHead}}), Facts{ActiveCount: 1, PR: openPR()}),
+		moves: []string{"pr#13:review"}}.run(t)
+	if res.Changes[0].PendingStage != config.StageReview {
+		t.Errorf("pending stage = %q, want review", res.Changes[0].PendingStage)
 	}
-	pending := pr(13, 12, StateSweep)
-	pending.PendingStage = config.StageSweep
+	pending := pr(13, 12, StateReview)
+	pending.PendingStage = config.StageReview
 	runRows(t, []row{
-		{name: "run the pending stage", item: pending, cfg: off, in: dash(ActionRunStage, func(d *DashboardInput) { d.Stage = config.StageSweep }),
-			moves: []string{"pr#13:sweep"}, effects: []string{"launch:sweep"}},
-		{name: "run a stage that is not pending", item: pending, cfg: off, in: dash(ActionRunStage, func(d *DashboardInput) { d.Stage = config.StageBuild }), reason: "sweep is pending"},
-		{name: "run while a run is open", item: pending, cfg: off, in: withFacts(dash(ActionRunStage, func(d *DashboardInput) { d.Stage = config.StageSweep }), Facts{OpenRun: &OpenRun{ID: 3}}), reason: "still open"},
+		{name: "run the pending stage", item: pending, cfg: off, in: dash(ActionRunStage, func(d *DashboardInput) { d.Stage = config.StageReview }),
+			moves: []string{"pr#13:review"}, effects: []string{"launch:review"}},
+		{name: "run a stage that is not pending", item: pending, cfg: off, in: dash(ActionRunStage, func(d *DashboardInput) { d.Stage = config.StageIntake }), reason: "review is pending"},
+		{name: "run while a run is open", item: pending, cfg: off, in: withFacts(dash(ActionRunStage, func(d *DashboardInput) { d.Stage = config.StageReview }), Facts{OpenRun: &OpenRun{ID: 3}}), reason: "still open"},
 	})
 }
 
 func TestStaleAndMismatchedVerdictsDoNothing(t *testing.T) {
 	runRows(t, []row{
-		{name: "verdict for another stage", item: pr(13, 12, StateSweep),
-			in: verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted"}}), reason: "review verdict, but the item is sweep"},
+		{name: "verdict for another stage", item: pr(13, 12, StateValidating),
+			in: verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted"}}), reason: "review verdict, but the item is validating"},
 		{name: "verdict with no run open", item: pr(13, 12, StateReview),
 			in: func() Input {
 				in := verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted"}})
@@ -649,9 +640,9 @@ func TestStaleAndMismatchedVerdictsDoNothing(t *testing.T) {
 }
 
 func TestNeedsHumanRemembersWhereItCameFrom(t *testing.T) {
-	res := Transition(pr(13, 12, StateSweep), repo, loopCfg(),
-		withFacts(verdict(config.StageSweep, &Verdict{Sweep: &SweepVerdict{Outcome: "cap_reached"}}), Facts{ActiveCount: 1}), now)
-	if res.Changes[0].EscalatedFrom != StateSweep {
+	res := Transition(pr(13, 12, StateReview), repo, loopCfg(),
+		withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "failed"}}), Facts{ActiveCount: 1}), now)
+	if res.Changes[0].EscalatedFrom != StateReview {
 		t.Errorf("escalated_from = %q", res.Changes[0].EscalatedFrom)
 	}
 	// Closed without merging: the issue re-queues to ready, not in-pr.
@@ -709,8 +700,8 @@ func TestLateMergeWebhookAfterReplayDoesNothing(t *testing.T) {
 func TestTooManyFilesIsARiskPath(t *testing.T) {
 	p := openPR()
 	p.ChangedFiles, p.TooManyFiles = nil, true
-	res := Transition(pr(13, 12, StateSweep), repo, loopCfg(),
-		withFacts(verdict(config.StageSweep, sweepReady()), Facts{ActiveCount: 1, PR: p, ReviewedSHA: head}), now)
+	res := Transition(pr(13, 12, StateReview), repo, loopCfg(),
+		withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: p}), now)
 	if got := moves(res); !slices.Equal(got, []string{"pr#13:awaiting-merge"}) {
 		t.Fatalf("moves %v; want awaiting-merge", got)
 	}
@@ -776,7 +767,12 @@ func TestBuilderAssignment(t *testing.T) {
 		{name: "escalates with every builder's reason when none passes", item: issue(12, StateReady), cfg: two,
 			in:    withFacts(tick, Facts{BuilderPermissions: map[string]string{"forge": "its App holds workflows: write"}}),
 			moves: []string{"issue#12:needs-human"}, reason: "builder tinker not assigned: chuck has not read its App's permissions; builder forge not assigned: its App holds workflows: write"},
-		{name: "re-queue to building launches nothing", item: func() *Item { i := issue(12, StateNeedsHuman); i.EscalatedFrom = StateBuilding; return i }(),
+		{name: "re-queue to building launches nothing", item: func() *Item {
+			i := issue(12, StateNeedsHuman)
+			i.EscalatedFrom = StateBuilding
+			i.Builder = "tinker"
+			return i
+		}(),
 			in: dash(ActionRequeue, nil), moves: []string{"issue#12:building"}},
 	})
 

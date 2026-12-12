@@ -57,10 +57,10 @@ func jsonReply(code int, body string) http.HandlerFunc {
 	}
 }
 
-// started launches a build and fetches its spec, so the run is running.
+// started launches an intake run and fetches its spec, so the run is running.
 func (fx *fixture) started(number int) (memory.Run, string) {
 	fx.t.Helper()
-	run, mc := fx.launch(fx.item(memory.KindIssue, number, "building"), config.StageBuild)
+	run, mc := fx.launch(fx.item(memory.KindIssue, number, "intake"), config.StageIntake)
 	token := mc.Env[EnvToken]
 	if code, _ := fx.getSpec(run, token); code != http.StatusOK {
 		fx.t.Fatalf("spec: %d", code)
@@ -269,7 +269,7 @@ func TestProxyBillingErrorRelaunchesOnOAuth(t *testing.T) {
 			}
 			// The tick's relaunch: OAuth, same attempt.
 			it, _ := fx.store.ItemByID(fx.ctx, r.ItemID)
-			next, _ := fx.launch(it, config.StageBuild)
+			next, _ := fx.launch(it, config.StageIntake)
 			if next.Credential != memory.CredentialOAuth || next.Attempt != r.Attempt {
 				t.Errorf("relaunch on %s attempt %d, want oauth attempt %d", next.Credential, next.Attempt, r.Attempt)
 			}
@@ -305,7 +305,7 @@ func TestProxyOtherErrorsPassThrough(t *testing.T) {
 func TestProxyRefusesWithoutForwarding(t *testing.T) {
 	fx := newFixture(t)
 	up := newUpstream(t, fx, jsonReply(http.StatusOK, messageReply))
-	launching, mc := fx.launch(fx.item(memory.KindIssue, 11, "building"), config.StageBuild)
+	launching, mc := fx.launch(fx.item(memory.KindIssue, 11, "intake"), config.StageIntake)
 	run, token := fx.started(12)
 	other, otherToken := fx.started(13)
 
@@ -351,7 +351,7 @@ func TestLaunchCredentialChoice(t *testing.T) {
 		fx := newFixture(t)
 		_ = fx.store.SetAPIKeyExhaustedUntil(fx.ctx, CreditsResetAt(fx.now), fx.now)
 		fx.now = CreditsResetAt(fx.now)
-		run, _ := fx.launch(fx.item(memory.KindIssue, 12, "building"), config.StageBuild)
+		run, _ := fx.launch(fx.item(memory.KindIssue, 12, "intake"), config.StageIntake)
 		if run.Credential != memory.CredentialAPIKey {
 			t.Errorf("credential %s on the reset date", run.Credential)
 		}
@@ -359,7 +359,7 @@ func TestLaunchCredentialChoice(t *testing.T) {
 	t.Run("no API key uses OAuth", func(t *testing.T) {
 		fx := newFixture(t)
 		fx.m.Claude.APIKey = ""
-		run, _ := fx.launch(fx.item(memory.KindIssue, 12, "building"), config.StageBuild)
+		run, _ := fx.launch(fx.item(memory.KindIssue, 12, "intake"), config.StageIntake)
 		if run.Credential != memory.CredentialOAuth {
 			t.Errorf("credential %s", run.Credential)
 		}
@@ -368,7 +368,7 @@ func TestLaunchCredentialChoice(t *testing.T) {
 		fx := newFixture(t)
 		fx.m.Claude.OAuthToken = ""
 		_ = fx.store.SetAPIKeyExhaustedUntil(fx.ctx, CreditsResetAt(fx.now), fx.now)
-		err := fx.m.Launch(fx.ctx, fx.req(fx.item(memory.KindIssue, 12, "building"), config.StageBuild))
+		err := fx.m.Launch(fx.ctx, fx.req(fx.item(memory.KindIssue, 12, "intake"), config.StageIntake))
 		var esc *engine.Escalation
 		if !errors.As(err, &esc) || esc.Reason != "no working Claude credential" {
 			t.Errorf("err %v", err)
@@ -377,7 +377,7 @@ func TestLaunchCredentialChoice(t *testing.T) {
 	t.Run("an unpriced model escalates", func(t *testing.T) {
 		fx := newFixture(t)
 		fx.m.Spend.Prices = nil
-		err := fx.m.Launch(fx.ctx, fx.req(fx.item(memory.KindIssue, 12, "building"), config.StageBuild))
+		err := fx.m.Launch(fx.ctx, fx.req(fx.item(memory.KindIssue, 12, "intake"), config.StageIntake))
 		var esc *engine.Escalation
 		if !errors.As(err, &esc) || !strings.Contains(esc.Reason, "no price") {
 			t.Errorf("err %v", err)
