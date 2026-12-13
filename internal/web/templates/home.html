@@ -1,16 +1,25 @@
 {{define "main"}}
 {{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
 <h1>Repos</h1>
+{{if .Unstaffed}}
+<section class="card pop">
+<h2>Needs a builder</h2>
+<p>Approved work in these repos waits in <span class="mono">unstaffed</span> because their <span class="mono">loop.json</span> names no builder.</p>
+<ul>
+{{range .Unstaffed}}<li><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a>: {{.Unstaffed}} unstaffed</li>
+{{end}}</ul>
+</section>
+{{end}}
 {{if .Repos}}
 <table>
-<thead><tr><th>Repo</th><th>Mode</th><th>loop.json</th><th>Active</th><th>Queued</th><th>Escalations</th><th>Month spend</th></tr></thead>
+<thead><tr><th>Repo</th><th>Mode</th><th>loop.json</th><th>Active</th><th>Queued</th><th>Unstaffed</th><th>Escalations</th><th>Month spend</th></tr></thead>
 <tbody>
 {{range .Repos}}
-<tr{{if .Escalations}} class="attention"{{end}}>
+<tr{{if or .Escalations .Unstaffed}} class="attention"{{end}}>
   <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a></td>
   <td>{{if .Repo.Enabled}}enabled{{else}}read-only{{end}}</td>
   <td>{{if .Repo.ConfigSHA}}<span class="mono">{{short .Repo.ConfigSHA}}</span>, read {{ago .Repo.ConfigReadAt}} ago{{else}}never read{{end}}</td>
-  <td>{{.Active}}</td><td>{{.Queued}}</td><td>{{.Escalations}}</td><td>{{usd .SpendUSD}}</td>
+  <td>{{.Active}}</td><td>{{.Queued}}</td><td>{{.Unstaffed}}</td><td>{{.Escalations}}</td><td>{{usd .SpendUSD}}</td>
 </tr>
 {{end}}
 </tbody>
