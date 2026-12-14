@@ -58,7 +58,7 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 	}
 	switch run, err := e.Store.OpenRun(ctx, item.ID); {
 	case err == nil:
-		f.OpenRun = &loop.OpenRun{ID: run.ID, Stage: config.Stage(run.Stage), Attempt: run.Attempt}
+		f.OpenRun = &loop.OpenRun{ID: run.ID, Stage: config.Stage(run.Stage), Attempt: run.Attempt, BaseRef: run.BaseRef}
 	case !errors.Is(err, memory.ErrNotFound):
 		return f, nil, err
 	}

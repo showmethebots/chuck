@@ -35,19 +35,23 @@ var alwaysRisk = []string{".claude/**", ".github/**"}
 
 // Loop is a repo's .claude/loop.json.
 type Loop struct {
-	DefaultBranch string            `json:"default_branch"`
-	WIPLimit      int               `json:"wip_limit"`
-	MergeMethod   string            `json:"merge_method"`
-	AutoAdvance   bool              `json:"auto_advance"`
-	AutoPromote   bool              `json:"auto_promote"`
-	Ratchet       bool              `json:"ratchet"`
-	Limits        Limits            `json:"limits"`
-	Models        map[string]string `json:"models"`
-	MaxTurns      map[string]int    `json:"max_turns"`
-	Machines      map[string]string `json:"machines"`
-	RiskPaths     []string          `json:"risk_paths"`
-	Deploy        Deploy            `json:"deploy"`
-	Validate      ValidateConfig    `json:"validate"`
+	DefaultBranch string `json:"default_branch"`
+	WIPLimit      int    `json:"wip_limit"`
+	MergeMethod   string `json:"merge_method"`
+	AutoAdvance   bool   `json:"auto_advance"`
+	// AutoMerge lets chuck merge a cleanly reviewed PR with no human when
+	// nothing holds it (loop.holds): no risk path, every review skill run,
+	// no failed check. Off, every merge waits for a human's approval.
+	AutoMerge   bool              `json:"auto_merge"`
+	AutoPromote bool              `json:"auto_promote"`
+	Ratchet     bool              `json:"ratchet"`
+	Limits      Limits            `json:"limits"`
+	Models      map[string]string `json:"models"`
+	MaxTurns    map[string]int    `json:"max_turns"`
+	Machines    map[string]string `json:"machines"`
+	RiskPaths   []string          `json:"risk_paths"`
+	Deploy      Deploy            `json:"deploy"`
+	Validate    ValidateConfig    `json:"validate"`
 	// Egress is the hosts this repo's workers may reach beyond the ones
 	// chuck always allows (itself, GitHub, and for validate the dev URL's
 	// host): package registries, CDNs the dev app loads, browser

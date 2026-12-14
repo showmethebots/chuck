@@ -200,6 +200,33 @@ func TestLauncherEscalationGoesStraightToAHuman(t *testing.T) {
 	}
 }
 
+// With auto_merge on, a clean review of a PR that changes no risk path
+// merges with no human: the review run's recorded base reaches the
+// verdict's facts, so the base check passes for a PR on main.
+func TestCleanReviewMergesWithAutoMerge(t *testing.T) {
+	fx := newFixture(t)
+	fx.gh.loopJSON = strings.Replace(validLoop, `"auto_advance": true,`, `"auto_advance": true, "auto_merge": true,`, 1)
+	fx.discover()
+	fx.seed("issue", 12, 0, "in-pr")
+	pr := fx.seed("pr", 13, 12, "review")
+	fx.gh.openPR(13, 12)
+	run := openRun(t, fx, pr.ID, "review")
+
+	res, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}, cleanReviewEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.state("pr", 13); got != "merging" {
+		t.Fatalf("state %q (%s); want merging", got, res.Reason)
+	}
+	if !slices.Equal(fx.gh.setStatus, []string{head + " success"}) {
+		t.Errorf("statuses %v; want success on the reviewed head only", fx.gh.setStatus)
+	}
+	if n := fx.gh.count("AutoMerge"); n != 1 {
+		t.Errorf("AutoMerge called %d times; want 1", n)
+	}
+}
+
 func TestMergeNotRetriedWhenHeadMoved(t *testing.T) {
 	fx := newFixture(t)
 	fx.discover()
@@ -214,7 +241,7 @@ func TestMergeNotRetriedWhenHeadMoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := fx.state("pr", 13); got != "awaiting-merge" {
-		t.Fatalf("state %q (%s); want awaiting-merge: every merge waits for a human", got, res.Reason)
+		t.Fatalf("state %q (%s); want awaiting-merge: auto_merge is off", got, res.Reason)
 	}
 	fx.now = fx.now.Add(time.Minute)
 	fx.gh.clock = func() time.Time { return fx.now }

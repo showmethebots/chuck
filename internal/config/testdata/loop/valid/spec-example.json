@@ -3,6 +3,7 @@
   "wip_limit": 1,
   "merge_method": "SQUASH",
   "auto_advance": false,
+  "auto_merge": false,
   "auto_promote": false,
   "ratchet": true,
   "limits": {

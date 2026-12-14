@@ -19,6 +19,16 @@ Risk-path globs in `loop.json` are matched from the repo root
 `.claude/**` and `.github/**` are risk paths in every repo whatever the
 file lists.
 
+`auto_merge` in `loop.json` decides who merges a pull request whose
+fresh review of the head is clean. On, chuck merges it with no person
+unless something holds it: a risk path changed, more files than GitHub
+lists, a review skill not run, or a failed check on the head. Off (the
+default), or when anything holds it, it waits in `awaiting-merge` for a
+human's approval of the reviewed head. `auto_merge` lives in `loop.json`,
+a risk path, so a builder cannot turn it on itself. GitHub must let it
+through too: a repo whose ruleset requires a code-owner review of every
+file still waits for that review.
+
 chuck turns the loop on only when every `${VAR}` in `chuck.yaml` resolves,
 the OAuth ones included; until then it serves `/healthz`, stores webhook
 deliveries as handled, and acts on none of them. Each tick it reads every

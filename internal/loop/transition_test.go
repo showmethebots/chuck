@@ -66,9 +66,15 @@ func webhook(event, action string, mod func(*WebhookInput)) Input {
 	return Input{Kind: InputWebhook, Webhook: w}
 }
 
+// verdict is run 1's verdict. A review run launched against main, the
+// base openPR has.
 func verdict(stage config.Stage, v *Verdict) Input {
+	run := &OpenRun{ID: 1, Stage: stage, Attempt: 1}
+	if stage == config.StageReview {
+		run.BaseRef = "main"
+	}
 	return Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: stage, Attempt: 1, Verdict: v},
-		Facts: Facts{OpenRun: &OpenRun{ID: 1, Stage: stage, Attempt: 1}}}
+		Facts: Facts{OpenRun: run}}
 }
 
 func dash(a DashboardAction, mod func(*DashboardInput)) Input {
@@ -227,9 +233,12 @@ func TestTransitionTable(t *testing.T) {
 		{name: "review failed", item: pr(13, 12, StateReview),
 			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "failed"}}), Facts{ActiveCount: 1}),
 			moves: []string{"pr#13:needs-human"}},
-		{name: "review clean waits for a human", item: pr(13, 12, StateReview),
+		{name: "review clean, auto_merge off, waits for a human", item: pr(13, 12, StateReview),
 			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
-			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "waiting for human approval"},
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "waiting for human approval: auto_merge is off"},
+		{name: "review clean, nothing holds it, merges", item: pr(13, 12, StateReview), cfg: loopCfg(func(c *config.Loop) { c.AutoMerge = true }),
+			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
+			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}, reason: "no risk paths"},
 		{name: "review clean, risk path", item: pr(13, 12, StateReview),
 			in: withFacts(verdict(config.StageReview, reviewClean()),
 				Facts{ActiveCount: 1, PR: func() *PRFacts { p := openPR(); p.ChangedFiles = []string{"db/migrations/1.sql"}; return p }()}),
@@ -574,6 +583,60 @@ func TestRiskPathHold(t *testing.T) {
 		{name: "push after approval resets to pending", item: pr(13, 12, StateAwaitingMerge),
 			in:    withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA = newHead }), held()),
 			moves: []string{"pr#13:review"}, effects: []string{"launch:review", "set_status:pending"}},
+	})
+}
+
+// TestNoHumanMerge covers what holds a clean review for a human when the
+// repo has auto_merge on, and what sends it back for its base.
+func TestNoHumanMerge(t *testing.T) {
+	auto := loopCfg(func(c *config.Loop) { c.AutoMerge = true })
+	withPR := func(mod func(*PRFacts)) Facts {
+		p := openPR()
+		if mod != nil {
+			mod(p)
+		}
+		return Facts{ActiveCount: 1, PR: p}
+	}
+	built := func() *Item { i := pr(13, 12, StateReview); i.Builder = "tinker"; return i }
+	skipped := reviewClean()
+	skipped.Review.SkillsNotRun = []string{"security-review"}
+	otherBase := verdict(config.StageReview, reviewClean())
+	otherBase.Facts.OpenRun.BaseRef = "builder-stash"
+	runRows(t, []row{
+		{name: "clean, no holds", item: built(), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, reviewClean()), withPR(nil)),
+			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}},
+		{name: "risk path holds", item: built(), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, reviewClean()), withPR(func(p *PRFacts) { p.ChangedFiles = []string{"db/migrations/1.sql"} })),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "waiting for human approval: risk paths db/migrations/1.sql"},
+		{name: "too many files holds", item: built(), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, reviewClean()), withPR(func(p *PRFacts) { p.ChangedFiles, p.TooManyFiles = nil, true })),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "3000"},
+		{name: "a skill not run holds", item: built(), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, skipped), withPR(nil)),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "did not run 1 of its skills"},
+		{name: "a failed check holds", item: built(), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, reviewClean()), withPR(func(p *PRFacts) { p.ChecksFailed = true })),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "a check on the head failed"},
+		{name: "every hold is named", item: built(),
+			in:    withFacts(verdict(config.StageReview, skipped), withPR(func(p *PRFacts) { p.ChangedFiles = []string{"db/migrations/1.sql"}; p.ChecksFailed = true })),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"},
+			reason: "risk paths db/migrations/1.sql; the review did not run 1 of its skills; a check on the head failed; auto_merge is off"},
+		{name: "retargeted off main goes back to the builder", item: built(), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, reviewClean()), withPR(func(p *PRFacts) { p.BaseRef = "release" })),
+			moves: []string{"pr#13:changes-requested"}, effects: []string{"convert_to_draft"}, reason: "is not \"main\""},
+		{name: "retargeted off main, no builder", item: pr(13, 12, StateReview), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, reviewClean()), withPR(func(p *PRFacts) { p.BaseRef = "release" })),
+			moves: []string{"pr#13:needs-human"}, reason: "is not \"main\""},
+		// The review ran against a builder's own branch, then the PR went
+		// back to main: the review never saw the diff against main.
+		{name: "reviewed against another base", item: built(), cfg: auto,
+			in:    withFacts(otherBase, withPR(nil)),
+			moves: []string{"pr#13:changes-requested"}, effects: []string{"convert_to_draft"}, reason: "review was against base \"builder-stash\""},
+		{name: "a held PR still merges on a human's approval", item: pr(13, 12, StateAwaitingMerge), cfg: auto,
+			in: withFacts(dash(ActionApproveMerge, func(d *DashboardInput) { d.SHA = head }),
+				Facts{PR: func() *PRFacts { p := openPR(); p.ChecksFailed = true; p.LoopStatus = StatusPending; return p }(), ReviewedSHA: head, ReviewedBase: "main"}),
+			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}},
 	})
 }
 

@@ -35,9 +35,12 @@ of the model's hands:
 - A worker can only *report*. It never changes labels, merges or deploys.
 - The merge gate is a commit status (`chuck/loop`) that only chuck can
   set, required by the repo's branch ruleset with no bypass actors.
-- Every pull request waits for a human approval of the exact commit that
-  was reviewed; the pending status names any risk path it touches
-  (migrations, dependencies, CI, the loop's own config).
+- A pull request merges with no person only when a fresh review of its
+  exact head is clean and facts code can check agree: it touches no risk
+  path (migrations, dependencies, CI, the loop's own config), the review
+  ran every skill, no check failed, and the repo turned `auto_merge` on.
+  Anything else waits for a human approval of the exact commit that was
+  reviewed, and the pending status says what holds it.
 
 ## The loop
 
@@ -48,7 +51,8 @@ flowchart LR
   ready -->|no builder| unstaffed
   review -->|findings| changes[changes requested]
   changes -->|builder marks ready| review
-  review -->|clean| merge{{awaiting merge}}
+  review -->|clean, nothing holds it| merging
+  review -->|clean, held: risk path, auto_merge off, ...| merge{{awaiting merge}}
   merge -->|a human approves the reviewed head| merging
   merging --> validating --> prod{{awaiting prod approval}} --> promoting --> done
   building -.->|builder quiet| human([needs human])
@@ -66,11 +70,11 @@ escalation, is in the
 | Where | What it does | Why |
 | --- | --- | --- |
 | `internal/loop` | `Transition` is a pure function: item, config, input and gathered facts in; state changes and effects out. | Every rule is a table test. `TestPackageImportsNoIO` fails the build if the package imports a network, database or filesystem package. |
-| `internal/loop` | Merge gate. `chuck/loop` turns `success` only on a human approval of the reviewed head; a clean review only sets it pending, naming any risk paths. | No model's verdict alone can merge anything, however green the checks. Approval of any other commit is ignored. |
+| `internal/loop` | Merge gate. A clean review of the head turns `chuck/loop` `success` only when nothing holds it (a risk path, a review skill not run, a failed check, `auto_merge` off); otherwise it goes pending, naming each hold, until a human approves the reviewed head. | A model's clean verdict can merge only what code has checked touches no risk path, so a prompt-injected stage cannot merge a migration once checks go green. Approval of any other commit is ignored. |
 | `internal/engine` | The new state and its transition row are committed before any GitHub call. A failed effect leaves the item where it was committed, with the error on the row, and the tick retries it; after three failing ticks the item goes to a human. | chuck is never behind its own database, and every effect is safe to run twice: labels converge, a mention looks for its own marker, a merge re-reads the PR and never merges a head that moved. |
 | `internal/engine` | GitHub does not retry a failed webhook delivery, so every tick also replays what a lost one would have done: a human's label or approval, a merge, a deploy run. | A dropped delivery costs one tick of delay, not a stuck item. |
 | `internal/github` | Webhooks are checked against GitHub's published `hooks` IP ranges before the body is read, then by HMAC signature. For the events the loop acts on, the signed payload must also match the unsigned event header. | Layers fail closed: an empty secret rejects everything, and a captured body cannot be replayed as one of the events the loop acts on. |
-| `.github/workflows/hook-ranges.yml` | A weekly job compares the built-in IP list with GitHub's and opens an *issue* holding the new list. It pushes no branch and opens no PR. | Actions never gets permission to create or approve PRs, so no workflow can satisfy the human merge approval. |
+| `.github/workflows/hook-ranges.yml` | A weekly job compares the built-in IP list with GitHub's and opens an *issue* holding the new list. It pushes no branch and opens no PR. | Actions never gets permission to create or approve PRs, so no workflow can satisfy a human merge approval. |
 | `internal/github` | Worker tokens are minted per stage from a fixed permission set, and a token returned with any extra permission is refused. Symlinks are never followed when reading `loop.json`. | Least privilege per run, checked rather than assumed. |
 | `internal/memory` | Run tokens and session cookies are stored only as sha256. SQLite runs in WAL mode on one connection, replicated by Litestream. | A copy of the database or its backup holds no usable credential. |
 | `internal/config` | Config decodes strictly (unknown fields are errors) and reports every problem at once. Secrets may appear only as `${VAR}` references. | A typo can't silently turn a safety setting off, and config never holds a secret. |

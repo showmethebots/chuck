@@ -291,11 +291,10 @@ func (t *txn) promote(item *Item) {
 	t.dispatchProd()
 }
 
-// approveMerge is a human's approval of the reviewed head, the only way a
-// PR merges: chuck/loop turns green on that head and chuck merges it.
-// It counts only for a PR a clean review left pending; a PR held by a
-// failure status (findings a sweep left, from before #73) needs a new
-// review, not a human's say-so.
+// approveMerge is a human's approval of the reviewed head of a PR that a
+// clean review left pending (see holds): chuck/loop turns green on that
+// head and chuck merges it. A PR held by a failure status (findings a
+// sweep left, from before #73) needs a new review, not a human's say-so.
 func (t *txn) approveMerge(item *Item, sha string) {
 	if !t.is(item, KindPR, StateAwaitingMerge) {
 		return
@@ -310,20 +309,11 @@ func (t *txn) approveMerge(item *Item, sha string) {
 		t.skip("approval is for %s, which was not reviewed", short(sha))
 	case pr.LoopStatus != StatusPending:
 		t.skip("PR is not waiting for approval (chuck/loop is %q)", pr.LoopStatus)
-	case t.cfg.DefaultBranch == "" || pr.BaseRef != t.cfg.DefaultBranch || pr.BaseRef != t.f.ReviewedBase:
+	case t.baseProblem(pr, t.f.ReviewedBase) != "":
 		// A retarget whose edited delivery was missed: never merge
 		// anywhere but the default branch, and never a diff the review
-		// did not see (a review against another base, or one recorded
-		// before chuck wrote the reviewed base).
-		reason := fmt.Sprintf("approved, but the PR's base %q is not %q", truncate(pr.BaseRef, 100), t.cfg.DefaultBranch)
-		if pr.BaseRef == t.cfg.DefaultBranch {
-			reason = fmt.Sprintf("approved, but the review was against base %q, not %q", truncate(t.f.ReviewedBase, 100), pr.BaseRef)
-		}
-		if item.Builder == "" {
-			t.move(*item, StateNeedsHuman, reason, false)
-			return
-		}
-		t.changesRequested(*item, reason)
+		// did not see.
+		t.wrongBase(*item, "approved, but "+t.baseProblem(pr, t.f.ReviewedBase))
 	default:
 		t.move(*item, StateMerging, "merge approved for "+short(sha), false)
 		t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: sha, Status: StatusSuccess,
@@ -715,23 +705,86 @@ func (t *txn) reviewVerdict(v *ReviewVerdict) {
 			v.FindingsCount, it.Builder))
 		return
 	}
-	t.readyToMerge(it, t.f.PR)
+	t.readyToMerge(it, t.f.PR, v)
 }
 
-// readyToMerge is a clean review of the PR's head. Every merge waits for a
-// human's approval of that head (approveMerge): chuck/loop goes pending
-// on it, naming any risk paths the PR changes.
-func (t *txn) readyToMerge(it Item, pr *PRFacts) {
+// readyToMerge is a clean review of the PR's head. chuck merges it with no
+// human only when every fact in holds is clear; otherwise chuck/loop goes
+// pending on that head, naming what holds it, and a human's approval of it
+// (approveMerge) merges. A PR whose base is wrong goes back instead, since
+// no approval could merge it.
+func (t *txn) readyToMerge(it Item, pr *PRFacts, v *ReviewVerdict) {
 	if !pr.Open {
 		t.move(it, StateNeedsHuman, "review clean, but the PR is not open", false)
 		return
 	}
-	reason := "waiting for human approval"
-	if risk := t.riskPaths(); len(risk) > 0 {
-		reason += ": risk paths " + strings.Join(risk, ", ")
+	reviewedBase := ""
+	if t.f.OpenRun != nil {
+		reviewedBase = t.f.OpenRun.BaseRef
 	}
-	t.move(it, StateAwaitingMerge, reason, false)
-	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, Status: StatusPending, Text: truncate(reason, 140)})
+	if why := t.baseProblem(pr, reviewedBase); why != "" {
+		t.wrongBase(it, "review clean, but "+why)
+		return
+	}
+	if held := t.holds(pr, v); len(held) > 0 {
+		reason := "waiting for human approval: " + strings.Join(held, "; ")
+		t.move(it, StateAwaitingMerge, reason, false)
+		t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, Status: StatusPending, Text: truncate(reason, 140)})
+		return
+	}
+	t.move(it, StateMerging, "review clean, no risk paths: merging "+short(pr.HeadSHA), false)
+	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, Status: StatusSuccess,
+		Text: "reviewed clean; no risk paths"})
+	t.effect(Effect{Kind: EffectEnableAutoMerge, Item: it.Key(), SHA: pr.HeadSHA})
+}
+
+// holds lists why a clean review of the head still needs a human's
+// approval, or nothing when chuck merges it alone. Each is a fact code
+// can check, never a model's confidence: the repo has turned auto_merge
+// on, the PR changes no risk path (and GitHub listed all its files), the
+// review ran every skill it was asked to, and no check on the head failed.
+// A builder cannot change auto_merge or the risk paths: loop.json is a
+// risk path and owned in CODEOWNERS.
+func (t *txn) holds(pr *PRFacts, v *ReviewVerdict) []string {
+	var why []string
+	if risk := t.riskPaths(); len(risk) > 0 {
+		why = append(why, "risk paths "+strings.Join(risk, ", "))
+	}
+	if v != nil && len(v.SkillsNotRun) > 0 {
+		// The skill names are the worker's words, so only the count shows.
+		why = append(why, fmt.Sprintf("the review did not run %d of its skills", len(v.SkillsNotRun)))
+	}
+	if pr.ChecksFailed {
+		why = append(why, "a check on the head failed")
+	}
+	if !t.cfg.AutoMerge {
+		why = append(why, "auto_merge is off")
+	}
+	return why
+}
+
+// baseProblem says why the PR must not merge on the base it has, or "":
+// chuck merges only into the default branch, and only a diff the review
+// saw (the base it ran against, empty for a review recorded before chuck
+// wrote it).
+func (t *txn) baseProblem(pr *PRFacts, reviewedBase string) string {
+	switch {
+	case t.cfg.DefaultBranch == "" || pr.BaseRef != t.cfg.DefaultBranch:
+		return fmt.Sprintf("the PR's base %q is not %q", truncate(pr.BaseRef, 100), t.cfg.DefaultBranch)
+	case pr.BaseRef != reviewedBase:
+		return fmt.Sprintf("the review was against base %q, not %q", truncate(reviewedBase, 100), pr.BaseRef)
+	}
+	return ""
+}
+
+// wrongBase sends a PR on the wrong base back to its builder, or to a
+// human when it has none.
+func (t *txn) wrongBase(it Item, reason string) {
+	if it.Builder == "" {
+		t.move(it, StateNeedsHuman, reason, false)
+		return
+	}
+	t.changesRequested(it, reason)
 }
 
 // reviewAgain sends the PR back to review, unless that would pass the

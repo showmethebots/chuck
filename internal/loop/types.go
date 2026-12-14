@@ -281,8 +281,9 @@ type PRFacts struct {
 	TooManyFiles bool
 	// LoopStatus is the chuck/loop status on the head: "" when there is
 	// none. Only chuck sets it, so at awaiting-merge "pending" means a
-	// clean review is waiting for a human's approval, and "failure" that a
-	// sweep from before #73 left findings.
+	// clean review is held for a human's approval (risk paths, auto_merge
+	// off, or another hold), and "failure" that a sweep from before #73
+	// left findings.
 	LoopStatus string
 }
 
@@ -291,6 +292,9 @@ type OpenRun struct {
 	ID      int64
 	Stage   config.Stage
 	Attempt int
+	// BaseRef is the PR's base when the run launched (runs.base_ref):
+	// for a review, the base it reviewed against.
+	BaseRef string
 }
 
 // Change moves one item. Item.ID zero creates it.

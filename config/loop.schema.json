@@ -15,6 +15,7 @@
     "wip_limit": { "type": "integer", "minimum": 1 },
     "merge_method": { "enum": ["MERGE", "SQUASH", "REBASE"] },
     "auto_advance": { "type": "boolean" },
+    "auto_merge": { "type": "boolean" },
     "auto_promote": { "type": "boolean" },
     "ratchet": { "type": "boolean" },
     "limits": {

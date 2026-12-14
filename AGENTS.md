@@ -40,17 +40,22 @@ true, not before.
   without a replica configured. `kill_timeout` in `deploy/fly.toml` gives
   Litestream time to flush on shutdown.
 - **Workers are destroyed, not stopped.** Stopped Fly Machines still bill.
-- **`chuck/loop` turns `success` only on a human's merge approval.** A
-  clean review of GitHub's head (no findings, `reviewed_sha` equal to the
-  head) sets it pending and waits in `awaiting-merge`, naming any risk
-  paths; only an approval from `humans` of that exact head, with the PR
-  based on `default_branch` and on the base that review ran against
-  (`runs.base_ref`), turns it green and moves to `merging`. A
-  review with findings sets no status, so the builder fixes them and
-  marks the PR ready for the next review. A failure status (findings a
-  sweep left before #73) cannot be approved past. The gate exists because
-  a consumer repo's `CODEOWNERS` covers only `.claude/**` and `.github/**`
-  and a worker's verdict must never be enough to merge.
+- **`chuck/loop` turns `success` only on the exact head a clean review
+  saw, and only on a fact code checks.** A clean review of GitHub's head
+  (no findings, `reviewed_sha` equal to the head), with the PR based on
+  `default_branch` and on the base that review ran against
+  (`runs.base_ref`), turns it green and moves to `merging` only when
+  nothing holds it (`loop.holds`): `auto_merge` is on, no risk path
+  changed and GitHub listed every file, the review ran every skill, and
+  no check on the head failed. Otherwise it sets it pending in
+  `awaiting-merge`, naming each hold, and only an approval from `humans`
+  of that exact head, on the same bases, turns it green. A review with
+  findings sets no status, so the builder fixes them and marks the PR
+  ready for the next review. A failure status (findings a sweep left
+  before #73) cannot be approved past. A hold is never a model's
+  confidence. The risk-path hold matters because a consumer repo's
+  `CODEOWNERS` covers only `.claude/**` and `.github/**`: it is what keeps
+  a worker's verdict from merging a migration or a dependency change.
 - **State is committed before effects.** `internal/engine` writes every
   change and its transition row in one transaction before any GitHub
   call, with the effects on the row as pending, then runs them in order

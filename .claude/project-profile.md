@@ -163,7 +163,7 @@ is `contents: read`, so a fork PR can't reach either credential. The
 `hook-ranges` workflow runs only on a schedule or by dispatch, never on a
 PR. Its token can write issues only (contents stay read), it pushes no
 branch, it doesn't keep checkout credentials, and it can't open or approve PRs: "Allow GitHub Actions to
-create and approve pull requests" stays off, so no workflow can satisfy the
+create and approve pull requests" stays off, so no workflow can satisfy a
 human merge approval.
 
 Once the loop is on, the dashboard (`internal/web`) is a third inbound
@@ -227,8 +227,10 @@ hidden-marker opener in them. No stage prompt carries comment text: with
 build and sweep gone (#73) chuck passes no feedback to a worker, and no
 worker token writes `contents`. A worker can still read any comment
 itself with its token or the public API, so the controls behind it are the fresh review of the head, the
-human approval every merge waits for and, once its proxy enforces, the limit on where a worker
-can connect (report-only today; see `## Known gaps`).
+holds that send a clean review to a human (a risk path, a skill not run, a failed check, `auto_merge`
+off) and, once its proxy enforces, the limit on where a worker can connect (report-only today; see
+`## Known gaps`). With `auto_merge` on, a prompt-injected review that reports no findings can
+merge a change outside the risk paths: that is the trade a repo makes when it turns it on.
 
 Workers are the second inbound path. `/api/runs/{id}/spec`, `/token`,
 `/verdict` and the Claude proxy under `/anthropic/` are public routes authenticated only by the run's own token (32
@@ -351,6 +353,12 @@ which `make deploy` sends to Fly's remote builder.
   `chuck-workers` closes every port but tcp 443 and DNS, with no
   destination limit. #68 hardens the proxy's private-range check before
   it enforces. Until then, give validate throwaway test credentials only.
+- **accepted:** with `auto_merge` on in a repo's `loop.json`, a clean
+  fresh review merges a pull request that changes no risk path with no
+  person (Clark, 2026-12-14). A prompt-injected review that reports no
+  findings can therefore merge such a change; risk paths, a skill not
+  run and a failed check still hold it for a human. `auto_merge` is off
+  unless a repo sets it.
 - **open:** Docker base images (`Dockerfile`, `deploy/worker.Dockerfile`) use
   mutable tags, not digests. This was recorded when the Phase 0 scaffold was
   committed.
