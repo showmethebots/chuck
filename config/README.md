@@ -22,7 +22,11 @@ file lists.
 `auto_merge` in `loop.json` decides who merges a pull request whose
 fresh review of the head is clean. On, chuck merges it with no person
 unless something holds it: a risk path changed, more files than GitHub
-lists, a review skill not run, or a failed check on the head. Off (the
+lists, a review whose comment does not say "No issues found" at the head
+(one that withheld its findings, or posted none), a review skill not run,
+or a check on the head that had already failed when the review ended.
+After that GitHub's auto-merge waits only for the checks the repo's
+ruleset requires, so require every check that should block a merge. Off (the
 default), or when anything holds it, it waits in `awaiting-merge` for a
 human's approval of the reviewed head. `auto_merge` lives in `loop.json`,
 a risk path, so a builder cannot turn it on itself. GitHub must let it

@@ -235,9 +235,9 @@ func TestTransitionTable(t *testing.T) {
 			moves: []string{"pr#13:needs-human"}},
 		{name: "review clean, auto_merge off, waits for a human", item: pr(13, 12, StateReview),
 			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
-			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "waiting for human approval: auto_merge is off"},
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "auto_merge is off"},
 		{name: "review clean, nothing holds it, merges", item: pr(13, 12, StateReview), cfg: loopCfg(func(c *config.Loop) { c.AutoMerge = true }),
-			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
+			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR(), ReviewSaysClean: true}),
 			moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}, reason: "no risk paths"},
 		{name: "review clean, risk path", item: pr(13, 12, StateReview),
 			in: withFacts(verdict(config.StageReview, reviewClean()),
@@ -595,7 +595,7 @@ func TestNoHumanMerge(t *testing.T) {
 		if mod != nil {
 			mod(p)
 		}
-		return Facts{ActiveCount: 1, PR: p}
+		return Facts{ActiveCount: 1, PR: p, ReviewSaysClean: true}
 	}
 	built := func() *Item { i := pr(13, 12, StateReview); i.Builder = "tinker"; return i }
 	skipped := reviewClean()
@@ -615,6 +615,9 @@ func TestNoHumanMerge(t *testing.T) {
 		{name: "a skill not run holds", item: built(), cfg: auto,
 			in:    withFacts(verdict(config.StageReview, skipped), withPR(nil)),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "did not run 1 of its skills"},
+		{name: "a comment that does not say clean holds", item: built(), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "does not say no issues were found"},
 		{name: "a failed check holds", item: built(), cfg: auto,
 			in:    withFacts(verdict(config.StageReview, reviewClean()), withPR(func(p *PRFacts) { p.ChecksFailed = true })),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "a check on the head failed"},

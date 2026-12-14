@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/github"
@@ -149,6 +152,11 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 	case !errors.Is(err, memory.ErrNotFound):
 		return f, err
 	}
+	if v := in.Verdict; v != nil && v.Verdict != nil && v.Verdict.Review != nil && v.Verdict.Review.FindingsCount == 0 {
+		if f.ReviewSaysClean, err = e.reviewSaysClean(ctx, rc, item.Number, v.Verdict.Review); err != nil {
+			return f, err
+		}
+	}
 	if state == loop.StateValidating && item.IssueNumber > 0 {
 		is, err := rc.api.GetIssue(ctx, item.IssueNumber)
 		if err != nil {
@@ -262,6 +270,42 @@ func (e *Engine) prFactsOf(ctx context.Context, rc *repoCtx, pr github.PR, issue
 		}
 	}
 	return p, nil
+}
+
+// reviewSaysClean reports whether a review's own comment says its head is
+// clean: chuck's App posted it on this PR at the verdict's comment_url, its
+// body still hashes to comment_sha256, and it opens with pr-review's one
+// clean shape, "### PR review" then "No issues found at <reviewed_sha>". A
+// review that withheld findings at a stop condition, or posted nothing,
+// says no such thing, so the PR waits for a human (loop.holds).
+func (e *Engine) reviewSaysClean(ctx context.Context, rc *repoCtx, number int, v *loop.ReviewVerdict) (bool, error) {
+	if v.CommentURL == "" || v.CommentSHA256 == "" || v.ReviewedSHA == "" {
+		return false, nil
+	}
+	cs, err := rc.api.IssueComments(ctx, number)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range cs {
+		if c.HTMLURL != v.CommentURL {
+			continue
+		}
+		sum := sha256.Sum256([]byte(c.Body))
+		return c.User.ID == rc.bot && hex.EncodeToString(sum[:]) == v.CommentSHA256 &&
+			cleanReviewBody(c.Body, v.ReviewedSHA), nil
+	}
+	return false, nil
+}
+
+// cleanReviewBody is pr-review's clean report for sha: the heading, then a
+// first line naming that exact head and no findings.
+func cleanReviewBody(body, sha string) bool {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	if len(lines) < 3 || lines[0] != "### PR review" || lines[1] != "" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(lines[2], "No issues found at "+sha)
+	return ok && (rest == "" || rest[0] == '.' || rest[0] == ' ')
 }
 
 func containsInt(xs []int, x int) bool {

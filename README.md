@@ -37,10 +37,12 @@ of the model's hands:
   set, required by the repo's branch ruleset with no bypass actors.
 - A pull request merges with no person only when a fresh review of its
   exact head is clean and facts code can check agree: it touches no risk
-  path (migrations, dependencies, CI, the loop's own config), the review
-  ran every skill, no check failed, and the repo turned `auto_merge` on.
+  path (migrations, dependencies, CI, the loop's own config), the review's
+  own comment says "No issues found" at that head, it ran every skill, no
+  check had failed when it ended, and the repo turned `auto_merge` on.
   Anything else waits for a human approval of the exact commit that was
-  reviewed, and the pending status says what holds it.
+  reviewed, and the pending status says what holds it. After that, GitHub
+  waits only for the checks the repo's ruleset requires.
 
 ## The loop
 
@@ -70,7 +72,7 @@ escalation, is in the
 | Where | What it does | Why |
 | --- | --- | --- |
 | `internal/loop` | `Transition` is a pure function: item, config, input and gathered facts in; state changes and effects out. | Every rule is a table test. `TestPackageImportsNoIO` fails the build if the package imports a network, database or filesystem package. |
-| `internal/loop` | Merge gate. A clean review of the head turns `chuck/loop` `success` only when nothing holds it (a risk path, a review skill not run, a failed check, `auto_merge` off); otherwise it goes pending, naming each hold, until a human approves the reviewed head. | A model's clean verdict can merge only what code has checked touches no risk path, so a prompt-injected stage cannot merge a migration once checks go green. Approval of any other commit is ignored. |
+| `internal/loop` | Merge gate. A clean review of the head turns `chuck/loop` `success` only when nothing holds it (a risk path, a review comment that does not say "No issues found" at the head, a review skill not run, a check already failed, `auto_merge` off); otherwise it goes pending, naming each hold, until a human approves the reviewed head. | A model's clean verdict can merge only what code has checked touches no risk path, so a prompt-injected stage cannot merge a migration once checks go green. Approval of any other commit is ignored. |
 | `internal/engine` | The new state and its transition row are committed before any GitHub call. A failed effect leaves the item where it was committed, with the error on the row, and the tick retries it; after three failing ticks the item goes to a human. | chuck is never behind its own database, and every effect is safe to run twice: labels converge, a mention looks for its own marker, a merge re-reads the PR and never merges a head that moved. |
 | `internal/engine` | GitHub does not retry a failed webhook delivery, so every tick also replays what a lost one would have done: a human's label or approval, a merge, a deploy run. | A dropped delivery costs one tick of delay, not a stuck item. |
 | `internal/github` | Webhooks are checked against GitHub's published `hooks` IP ranges before the body is read, then by HMAC signature. For the events the loop acts on, the signed payload must also match the unsigned event header. | Layers fail closed: an empty secret rejects everything, and a captured body cannot be replayed as one of the events the loop acts on. |

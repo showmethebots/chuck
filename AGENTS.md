@@ -46,8 +46,13 @@ true, not before.
   `default_branch` and on the base that review ran against
   (`runs.base_ref`), turns it green and moves to `merging` only when
   nothing holds it (`loop.holds`): `auto_merge` is on, no risk path
-  changed and GitHub listed every file, the review ran every skill, and
-  no check on the head failed. Otherwise it sets it pending in
+  changed and GitHub listed every file, the review's comment is chuck's
+  App's, unedited (its sha256 is the verdict's `comment_sha256`), and says
+  "No issues found at" the reviewed head, the review ran every skill, and
+  no check on the head had failed when the verdict arrived. GitHub's
+  auto-merge then waits only for the checks the repo's ruleset requires,
+  so a consumer repo must require every check that should block a merge.
+  Otherwise it sets it pending in
   `awaiting-merge`, naming each hold, and only an approval from `humans`
   of that exact head, on the same bases, turns it green. A review with
   findings sets no status, so the builder fixes them and marks the PR

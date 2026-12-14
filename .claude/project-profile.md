@@ -227,8 +227,8 @@ hidden-marker opener in them. No stage prompt carries comment text: with
 build and sweep gone (#73) chuck passes no feedback to a worker, and no
 worker token writes `contents`. A worker can still read any comment
 itself with its token or the public API, so the controls behind it are the fresh review of the head, the
-holds that send a clean review to a human (a risk path, a skill not run, a failed check, `auto_merge`
-off) and, once its proxy enforces, the limit on where a worker can connect (report-only today; see
+holds that send a clean review to a human (a risk path, a review comment that does not say "No issues
+found" at the head, a skill not run, a check already failed, `auto_merge` off) and, once its proxy enforces, the limit on where a worker can connect (report-only today; see
 `## Known gaps`). With `auto_merge` on, a prompt-injected review that reports no findings can
 merge a change outside the risk paths: that is the trade a repo makes when it turns it on.
 
@@ -356,8 +356,11 @@ which `make deploy` sends to Fly's remote builder.
 - **accepted:** with `auto_merge` on in a repo's `loop.json`, a clean
   fresh review merges a pull request that changes no risk path with no
   person (Clark, 2026-12-14). A prompt-injected review that reports no
-  findings can therefore merge such a change; risk paths, a skill not
-  run and a failed check still hold it for a human. `auto_merge` is off
+  findings can therefore merge such a change; risk paths, a comment that
+  does not say "No issues found" at the head, a skill not run and a check
+  already failed still hold it for a human. A non-required check that
+  fails after the review does not: consumer repos must require every
+  check that should block a merge. `auto_merge` is off
   unless a repo sets it.
 - **open:** Docker base images (`Dockerfile`, `deploy/worker.Dockerfile`) use
   mutable tags, not digests. This was recorded when the Phase 0 scaffold was

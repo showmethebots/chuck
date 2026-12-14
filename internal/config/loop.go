@@ -40,8 +40,9 @@ type Loop struct {
 	MergeMethod   string `json:"merge_method"`
 	AutoAdvance   bool   `json:"auto_advance"`
 	// AutoMerge lets chuck merge a cleanly reviewed PR with no human when
-	// nothing holds it (loop.holds): no risk path, every review skill run,
-	// no failed check. Off, every merge waits for a human's approval.
+	// nothing holds it (loop.holds): no risk path, a review comment that
+	// says "No issues found" at the head, every review skill run, no check
+	// already failed. Off, every merge waits for a human's approval.
 	AutoMerge   bool              `json:"auto_merge"`
 	AutoPromote bool              `json:"auto_promote"`
 	Ratchet     bool              `json:"ratchet"`

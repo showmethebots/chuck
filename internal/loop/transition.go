@@ -742,13 +742,20 @@ func (t *txn) readyToMerge(it Item, pr *PRFacts, v *ReviewVerdict) {
 // approval, or nothing when chuck merges it alone. Each is a fact code
 // can check, never a model's confidence: the repo has turned auto_merge
 // on, the PR changes no risk path (and GitHub listed all its files), the
-// review ran every skill it was asked to, and no check on the head failed.
+// review's own comment says the head is clean (so a review that withheld
+// findings, or posted none, holds), the review ran every skill it was
+// asked to, and no check on the head had failed when the review ended.
+// GitHub's auto-merge then waits only for the checks the repo's ruleset
+// requires.
 // A builder cannot change auto_merge or the risk paths: loop.json is a
 // risk path and owned in CODEOWNERS.
 func (t *txn) holds(pr *PRFacts, v *ReviewVerdict) []string {
 	var why []string
 	if risk := t.riskPaths(); len(risk) > 0 {
 		why = append(why, "risk paths "+strings.Join(risk, ", "))
+	}
+	if !t.f.ReviewSaysClean {
+		why = append(why, "the review's comment does not say no issues were found at the head")
 	}
 	if v != nil && len(v.SkillsNotRun) > 0 {
 		// The skill names are the worker's words, so only the count shows.

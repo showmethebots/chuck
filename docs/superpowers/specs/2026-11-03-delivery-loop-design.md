@@ -335,8 +335,14 @@ that:
   holds it, and otherwise only on a human merge approval of that head.
   Each hold is a fact code checks, never a model's confidence:
   `auto_merge` is off, the PR changes a risk path (or more files than
-  GitHub lists), the review did not run one of its skills, or a check on
-  the head failed. The pending status names every hold so the approver
+  GitHub lists), the review's comment is not chuck's App's, unedited
+  (sha256 = `comment_sha256`), saying "No issues found at" the reviewed
+  head (so a review that withheld findings at a stop condition, or posted
+  none, holds), the review did not run one of its skills, or a check on
+  the head had already failed when the verdict arrived. After that,
+  GitHub's auto-merge waits only for the checks the ruleset requires, so
+  the ruleset must require every check that should block a merge. The
+  pending status names every hold so the approver
   sees them. Risk paths also still gate promotion (`auto_promote`).
   `auto_merge` and the risk paths live in `loop.json`, itself a risk path
   owned in `CODEOWNERS`, so no builder or worker can loosen them. With
@@ -413,7 +419,8 @@ cleanly there.
    launch review on the new head.
 6. A review with no findings, when nothing holds the PR (see "Who can
    merge"), → step 8. When something holds it (a risk path, `auto_merge`
-   off, a review skill not run, a failed check) → `awaiting-merge`,
+   off, a review comment that does not say "No issues found", a review
+   skill not run, a check already failed) → `awaiting-merge`,
    `chuck/loop` pending ("waiting for human approval", naming each hold).
 7. Only for a held PR: a human approves that exact head.
 8. chuck sets `chuck/loop` success on that head and merges (`merging`,
