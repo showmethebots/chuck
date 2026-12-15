@@ -18,9 +18,7 @@ type Verdict struct {
 	Outcome  string
 	Summary  string
 	Intake   *IntakeVerdict
-	Build    *BuildVerdict
 	Review   *ReviewVerdict
-	Sweep    *SweepVerdict
 	Validate *ValidateVerdict
 }
 
@@ -39,16 +37,6 @@ type Supersedes struct {
 	Test      string `json:"test"`      // "#N AC-n", an existing suite test
 }
 
-type BuildVerdict struct {
-	Outcome      string   `json:"outcome"`
-	Summary      string   `json:"summary"`
-	PRNumber     *int     `json:"pr_number"`
-	TestsAdded   []string `json:"tests_added"`
-	TestsRetired []string `json:"tests_retired"`
-	Blockers     []string `json:"blockers"`
-	SkillsNotRun []string `json:"skills_not_run"`
-}
-
 type ReviewVerdict struct {
 	Outcome       string   `json:"outcome"`
 	Summary       string   `json:"summary"`
@@ -57,23 +45,6 @@ type ReviewVerdict struct {
 	CommentSHA256 string   `json:"comment_sha256"`
 	FindingsCount int      `json:"findings_count"`
 	SkillsNotRun  []string `json:"skills_not_run"`
-}
-
-type SweepVerdict struct {
-	Outcome  string    `json:"outcome"`
-	Summary  string    `json:"summary"`
-	HeadSHA  string    `json:"head_sha"`
-	Findings []Finding `json:"findings"`
-	Blockers []string  `json:"blockers"`
-}
-
-// Finding is one review finding the sweep triaged.
-type Finding struct {
-	Category string `json:"category"`
-	Severity string `json:"severity"`
-	Status   string `json:"status"` // fixed, declined, open
-	Summary  string `json:"summary"`
-	URL      string `json:"url,omitempty"`
 }
 
 type ValidateVerdict struct {
@@ -119,15 +90,9 @@ func ParseVerdict(s config.Stage, b []byte) (*Verdict, error) {
 	case config.StageIntake:
 		v.Intake = &IntakeVerdict{}
 		target = v.Intake
-	case config.StageBuild:
-		v.Build = &BuildVerdict{}
-		target = v.Build
 	case config.StageReview:
 		v.Review = &ReviewVerdict{}
 		target = v.Review
-	case config.StageSweep:
-		v.Sweep = &SweepVerdict{}
-		target = v.Sweep
 	case config.StageValidate:
 		v.Validate = &ValidateVerdict{}
 		target = v.Validate
@@ -172,18 +137,6 @@ func (v *Verdict) check() error {
 			if !known[sp.Criterion] {
 				bad("supersedes[%d].criterion: %s is not in criteria_ids", i, sp.Criterion)
 			}
-		}
-	case v.Build != nil:
-		bv := v.Build
-		if bv.Outcome == "pr_opened" && bv.PRNumber == nil {
-			bad("pr_opened needs pr_number")
-		}
-		if bv.Outcome == "blocked" && len(bv.Blockers) == 0 {
-			bad("blocked needs at least one blocker")
-		}
-	case v.Sweep != nil:
-		if v.Sweep.Outcome == "blocked" && len(v.Sweep.Blockers) == 0 {
-			bad("blocked needs at least one blocker")
 		}
 	case v.Validate != nil:
 		ids := make([]string, len(v.Validate.Criteria))

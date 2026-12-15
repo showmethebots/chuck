@@ -1,7 +1,6 @@
 // Package worker runs stage workers: it launches a Machine with a run
 // token, serves the worker its spec and short-lived GitHub tokens, accepts
-// its verdict, watches it, and stops and destroys it. It also decides
-// which feedback is trusted enough to reach a prompt.
+// its verdict, watches it, and stops and destroys it.
 //
 // See docs/superpowers/specs/2026-11-03-delivery-loop-design.md, "Workers".
 //

@@ -20,7 +20,6 @@ const (
 	StateInPR                 State = "in-pr"
 	StateReview               State = "review"
 	StateChangesRequested     State = "changes-requested" // a review found something; waiting for the builder
-	StateSweep                State = "sweep"
 	StateAwaitingMerge        State = "awaiting-merge"
 	StateMerging              State = "merging"
 	StateMerged               State = "merged"
@@ -34,14 +33,14 @@ const (
 // States lists every state.
 var States = []State{
 	StateIntake, StateAwaitingApproval, StateNeedsHuman, StateReady, StateUnstaffed, StateBuilding, StateInPR,
-	StateReview, StateChangesRequested, StateSweep, StateAwaitingMerge, StateMerging, StateMerged, StateValidating,
+	StateReview, StateChangesRequested, StateAwaitingMerge, StateMerging, StateMerged, StateValidating,
 	StateAwaitingProdApproval, StatePromoting, StateDone, StateClosed,
 }
 
 // Active reports whether a state counts against wip_limit.
 func (s State) Active() bool {
 	switch s {
-	case StateBuilding, StateReview, StateChangesRequested, StateSweep, StateMerging, StateMerged, StateValidating, StatePromoting:
+	case StateBuilding, StateReview, StateChangesRequested, StateMerging, StateMerged, StateValidating, StatePromoting:
 		return true
 	}
 	return false
@@ -55,12 +54,8 @@ func stageFor(s State) (config.Stage, bool) {
 	switch s {
 	case StateIntake:
 		return config.StageIntake, true
-	case StateBuilding:
-		return config.StageBuild, true
 	case StateReview:
 		return config.StageReview, true
-	case StateSweep:
-		return config.StageSweep, true
 	case StateValidating:
 		return config.StageValidate, true
 	}
@@ -98,9 +93,8 @@ func (it Item) Key() Key { return Key{it.Kind, it.Number} }
 
 // Repo is what Transition needs to know about the repo and who to trust.
 type Repo struct {
-	FullName  string
-	AppUserID int64   // chuck's App's bot user; it opens loop PRs
-	Humans    []int64 // config/chuck.yaml humans
+	FullName string
+	Humans   []int64 // config/chuck.yaml humans
 	// Builders are config/chuck.yaml's builder Apps. A handoff is trusted
 	// by their bot ids and branch prefixes.
 	Builders []config.Builder
@@ -250,11 +244,16 @@ type Facts struct {
 	// ("Closes #n"), for a handoff. Linked is that issue when there is
 	// exactly one.
 	Claims []int
-	// Build: the branch chuck named.
-	Branch string
 	PR     *PRFacts
 	// The head the last review verdict reported.
 	ReviewedSHA string
+	// The PR's base branch when that review launched (runs.base_ref),
+	// empty for a review recorded before chuck wrote it.
+	ReviewedBase string
+	// For a review verdict with no findings: its comment is chuck's App's,
+	// unedited since the worker posted it, and says "No issues found at"
+	// the reviewed sha. Without it a clean verdict is held for a human.
+	ReviewSaysClean bool
 	// The run still open on this item, if any. For a verdict input it is
 	// the run the verdict is for: the caller ends that run in the same
 	// commit as the result, so a verdict whose run has already ended (a
@@ -285,9 +284,10 @@ type PRFacts struct {
 	// touching a risk path: a human approves it.
 	TooManyFiles bool
 	// LoopStatus is the chuck/loop status on the head: "" when there is
-	// none. Only chuck sets it, so at awaiting-merge "pending" means the
-	// sweep held the PR for risk paths, and "failure" that it left
-	// findings.
+	// none. Only chuck sets it, so at awaiting-merge "pending" means a
+	// clean review is held for a human's approval (risk paths, auto_merge
+	// off, or another hold), and "failure" that a sweep from before #73
+	// left findings.
 	LoopStatus string
 }
 
@@ -296,6 +296,9 @@ type OpenRun struct {
 	ID      int64
 	Stage   config.Stage
 	Attempt int
+	// BaseRef is the PR's base when the run launched (runs.base_ref):
+	// for a review, the base it reviewed against.
+	BaseRef string
 }
 
 // Change moves one item. Item.ID zero creates it.

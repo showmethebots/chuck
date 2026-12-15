@@ -294,18 +294,14 @@ func (s *Store) OpenRun(ctx context.Context, itemID int64) (Run, error) {
 		WHERE item_id = ? AND status IN ('launching', 'running')`, itemID))
 }
 
-// LatestVerdict returns the verdict JSON of the item's most recent
-// finished run at a stage, or ErrNotFound. The loop reads the reviewed
-// head from the last review this way.
-func (s *Store) LatestVerdict(ctx context.Context, itemID int64, stage string) (string, error) {
-	var v string
-	err := s.db.QueryRowContext(ctx, `SELECT verdict_json FROM runs
+// LatestVerdict returns the item's most recent finished run at a stage
+// that has a verdict, or ErrNotFound. The loop reads the reviewed head
+// (from VerdictJSON) and the reviewed base (BaseRef) from the last review
+// this way.
+func (s *Store) LatestVerdict(ctx context.Context, itemID int64, stage string) (Run, error) {
+	return scanRun(s.db.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs
 		WHERE item_id = ? AND stage = ? AND status = 'finished' AND verdict_json IS NOT NULL
-		ORDER BY id DESC LIMIT 1`, itemID, stage).Scan(&v)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	return v, err
+		ORDER BY id DESC LIMIT 1`, itemID, stage))
 }
 
 // OpenRuns returns every launching or running run, oldest first. The

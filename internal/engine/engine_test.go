@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -132,7 +134,7 @@ func TestEffectFailingThreeTicksEscalates(t *testing.T) {
 func reviewRun(t *testing.T, fx *fixture, itemID int64, sha string) {
 	t.Helper()
 	r, err := fx.store.InsertRun(fx.ctx, memory.Run{ItemID: itemID, Stage: "review", Image: "i", Model: "m",
-		Credential: "api_key", Prompt: "p", SchemaName: "review", Ref: "r", TokenHash: strings.Repeat("a", 64),
+		Credential: "api_key", Prompt: "p", SchemaName: "review", Ref: "r", BaseRef: "main", TokenHash: strings.Repeat("a", 64),
 		DeadlineAt: fx.now.Add(time.Hour)}, fx.now)
 	if err != nil {
 		t.Fatal(err)
@@ -148,8 +150,12 @@ func reviewRun(t *testing.T, fx *fixture, itemID int64, sha string) {
 
 func openRun(t *testing.T, fx *fixture, itemID int64, stage string) memory.Run {
 	t.Helper()
+	base := ""
+	if stage == "review" {
+		base = "main" // as Launch records it for a PR based on main
+	}
 	r, err := fx.store.InsertRun(fx.ctx, memory.Run{ItemID: itemID, Stage: stage, Image: "i", Model: "m",
-		Credential: "api_key", Prompt: "p", SchemaName: stage, Ref: "r", TokenHash: strings.Repeat("b", 64),
+		Credential: "api_key", Prompt: "p", SchemaName: stage, Ref: "r", BaseRef: base, TokenHash: strings.Repeat("b", 64),
 		DeadlineAt: fx.now.Add(time.Hour)}, fx.now)
 	if err != nil {
 		t.Fatal(err)
@@ -160,9 +166,15 @@ func openRun(t *testing.T, fx *fixture, itemID int64, stage string) memory.Run {
 	return r
 }
 
-func sweepReady() *loop.Verdict {
-	return &loop.Verdict{Stage: config.StageSweep, Outcome: "ready",
-		Sweep: &loop.SweepVerdict{Outcome: "ready", HeadSHA: head}}
+// cleanReviewEnd records cleanReview as its run's verdict, so the PR's
+// reviewed sha is head.
+var cleanReviewEnd = memory.RunEnd{Status: "finished", VerdictJSON: `{"outcome":"posted","summary":"s","reviewed_sha":"` + head +
+	`","comment_url":"https://x","comment_sha256":"","findings_count":0,"skills_not_run":[]}`}
+
+// cleanReview is a review that posted no findings on head.
+func cleanReview() *loop.Verdict {
+	return &loop.Verdict{Stage: config.StageReview, Outcome: "posted",
+		Review: &loop.ReviewVerdict{Outcome: "posted", ReviewedSHA: head, CommentURL: "https://x"}}
 }
 
 // Issue #26: "merge not retried when the head moved".
@@ -190,37 +202,135 @@ func TestLauncherEscalationGoesStraightToAHuman(t *testing.T) {
 	}
 }
 
-func TestMergeNotRetriedWhenHeadMoved(t *testing.T) {
+// With auto_merge on, a clean review of a PR that changes no risk path
+// merges with no human: the review run's recorded base reaches the
+// verdict's facts, so the base check passes for a PR on main.
+func TestCleanReviewMergesWithAutoMerge(t *testing.T) {
 	fx := newFixture(t)
+	fx.gh.loopJSON = strings.Replace(validLoop, `"auto_advance": true,`, `"auto_advance": true, "auto_merge": true,`, 1)
 	fx.discover()
 	fx.seed("issue", 12, 0, "in-pr")
-	pr := fx.seed("pr", 13, 12, "sweep")
+	pr := fx.seed("pr", 13, 12, "review")
 	fx.gh.openPR(13, 12)
-	reviewRun(t, fx, pr.ID, head)
-	run := openRun(t, fx, pr.ID, "sweep")
+	run := openRun(t, fx, pr.ID, "review")
+	v := postedClean(fx, 13, "### PR review\n\nNo issues found at "+head+". Ran: code-review, security-review.\n")
 
-	fx.gh.setFail("AutoMerge", errBoom)
-	res, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: sweepReady()}, memory.RunEnd{Status: "finished"})
+	res, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: v}, cleanReviewEnd)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := fx.state("pr", 13); got != "merging" {
 		t.Fatalf("state %q (%s); want merging", got, res.Reason)
 	}
+	if !slices.Equal(fx.gh.setStatus, []string{head + " success"}) {
+		t.Errorf("statuses %v; want success on the reviewed head only", fx.gh.setStatus)
+	}
+	if n := fx.gh.count("AutoMerge"); n != 1 {
+		t.Errorf("AutoMerge called %d times; want 1", n)
+	}
+}
+
+// postedClean posts body on PR n as chuck's App and returns a clean review
+// verdict naming that comment.
+func postedClean(fx *fixture, n int, body string) *loop.Verdict {
+	url := fmt.Sprintf("https://github.com/showmethebots/demos/pull/%d#issuecomment-77", n)
+	fx.gh.mu.Lock()
+	fx.gh.issue(n).comments = append(fx.gh.issue(n).comments,
+		github.IssueComment{ID: 77, HTMLURL: url, Body: body, User: github.User{ID: bot}})
+	fx.gh.mu.Unlock()
+	sum := sha256.Sum256([]byte(body))
+	v := cleanReview()
+	v.Review.CommentURL, v.Review.CommentSHA256 = url, hex.EncodeToString(sum[:])
+	return v
+}
+
+// A clean verdict merges with no human only when its comment says so:
+// chuck's App posted it, unedited, in pr-review's clean shape for the head.
+func TestCleanVerdictNeedsACleanComment(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(fx *fixture, v *loop.Verdict)
+	}{
+		{"withheld at a stop condition", func(fx *fixture, v *loop.Verdict) {
+			*v = *postedClean(fx, 13, "### PR review\n\nwithheld: below High at a stop condition\n")
+		}},
+		{"no comment posted", func(fx *fixture, v *loop.Verdict) { v.Review.CommentURL, v.Review.CommentSHA256 = "", "" }},
+		{"clean for another head", func(fx *fixture, v *loop.Verdict) {
+			*v = *postedClean(fx, 13, "### PR review\n\nNo issues found at "+newHead+".\n")
+		}},
+		{"hash does not match", func(fx *fixture, v *loop.Verdict) { v.Review.CommentSHA256 = strings.Repeat("0", 64) }},
+		{"posted by someone else", func(fx *fixture, v *loop.Verdict) {
+			fx.gh.mu.Lock()
+			fx.gh.issue(13).comments[0].User.ID = human
+			fx.gh.mu.Unlock()
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fx := newFixture(t)
+			fx.gh.loopJSON = strings.Replace(validLoop, `"auto_advance": true,`, `"auto_advance": true, "auto_merge": true,`, 1)
+			fx.discover()
+			fx.seed("issue", 12, 0, "in-pr")
+			pr := fx.seed("pr", 13, 12, "review")
+			fx.gh.openPR(13, 12)
+			run := openRun(t, fx, pr.ID, "review")
+			v := postedClean(fx, 13, "### PR review\n\nNo issues found at "+head+".\n")
+			c.edit(fx, v)
+			res, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: v}, cleanReviewEnd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fx.state("pr", 13); got != "awaiting-merge" {
+				t.Fatalf("state %q (%s); want awaiting-merge", got, res.Reason)
+			}
+			if !strings.Contains(res.Reason, "does not say no issues were found") {
+				t.Errorf("reason %q", res.Reason)
+			}
+			if n := fx.gh.count("AutoMerge"); n != 0 {
+				t.Errorf("AutoMerge called %d times", n)
+			}
+		})
+	}
+}
+
+func TestMergeNotRetriedWhenHeadMoved(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed("issue", 12, 0, "in-pr")
+	pr := fx.seed("pr", 13, 12, "review")
+	fx.gh.openPR(13, 12)
+	run := openRun(t, fx, pr.ID, "review")
+
+	fx.gh.setFail("AutoMerge", errBoom)
+	res, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}, cleanReviewEnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.state("pr", 13); got != "awaiting-merge" {
+		t.Fatalf("state %q (%s); want awaiting-merge: auto_merge is off", got, res.Reason)
+	}
+	fx.now = fx.now.Add(time.Minute)
+	fx.gh.clock = func() time.Time { return fx.now }
+	fx.gh.labelBy(13, loop.LabelApproveMerge, human)
+	fx.tick()
+	if got := fx.state("pr", 13); got != "merging" {
+		t.Fatalf("state %q after approval; want merging", got)
+	}
 	_, rs := fx.latestEffects("pr", 13)
 	if got := statuses(rs); got != "state_label=ok set_status=ok enable_auto_merge=failed" {
 		t.Fatalf("effects %s", got)
 	}
-	if !slices.Equal(fx.gh.setStatus, []string{head + " success"}) {
+	if !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success"}) {
 		t.Errorf("statuses %v", fx.gh.setStatus)
 	}
 
 	// Someone pushes before the tick. The new head was never reviewed.
+	tried := fx.gh.count("AutoMerge")
 	fx.gh.setFail("AutoMerge", nil)
 	fx.gh.prs[13].Head.SHA = newHead
 	fx.tick()
-	if n := fx.gh.count("AutoMerge"); n != 1 {
-		t.Errorf("AutoMerge called %d times; the moved head must not be merged", n)
+	if n := fx.gh.count("AutoMerge"); n != tried {
+		t.Errorf("AutoMerge called %d times after the head moved, %d before; the moved head must not be merged", n, tried)
 	}
 	it := fx.item("pr", 13)
 	if it.State != "needs-human" {
@@ -236,14 +346,17 @@ func TestMergeRetriedWhileHeadHolds(t *testing.T) {
 	fx := newFixture(t)
 	fx.discover()
 	fx.seed("issue", 12, 0, "in-pr")
-	pr := fx.seed("pr", 13, 12, "sweep")
+	pr := fx.seed("pr", 13, 12, "review")
 	fx.gh.openPR(13, 12)
-	reviewRun(t, fx, pr.ID, head)
-	run := openRun(t, fx, pr.ID, "sweep")
+	run := openRun(t, fx, pr.ID, "review")
 	fx.gh.setFail("AutoMerge", errBoom)
-	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: sweepReady()}, memory.RunEnd{Status: "finished"}); err != nil {
+	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}, cleanReviewEnd); err != nil {
 		t.Fatal(err)
 	}
+	fx.now = fx.now.Add(time.Minute)
+	fx.gh.clock = func() time.Time { return fx.now }
+	fx.gh.labelBy(13, loop.LabelApproveMerge, human)
+	fx.tick() // approves; the merge fails
 	fx.gh.setFail("AutoMerge", nil)
 	fx.tick()
 	if !slices.Equal(fx.gh.merged, []string{"#13 " + head + " SQUASH"}) {
@@ -258,11 +371,10 @@ func TestSecondVerdictChangesNothing(t *testing.T) {
 	fx := newFixture(t)
 	fx.discover()
 	fx.seed("issue", 12, 0, "in-pr")
-	pr := fx.seed("pr", 13, 12, "sweep")
+	pr := fx.seed("pr", 13, 12, "review")
 	fx.gh.openPR(13, 12)
-	reviewRun(t, fx, pr.ID, head)
-	run := openRun(t, fx, pr.ID, "sweep")
-	in := loop.VerdictInput{RunID: run.ID, Verdict: sweepReady()}
+	run := openRun(t, fx, pr.ID, "review")
+	in := loop.VerdictInput{RunID: run.ID, Verdict: cleanReview()}
 	if _, err := fx.e.Verdict(fx.ctx, in, memory.RunEnd{Status: "finished"}); err != nil {
 		t.Fatal(err)
 	}

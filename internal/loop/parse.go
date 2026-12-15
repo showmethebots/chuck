@@ -35,7 +35,7 @@ func SupersedesTargets(body string) []string {
 }
 
 // ClosesIssue reports whether a PR body uses a closing keyword on the
-// issue ("Closes #12"), which the build prompt requires.
+// issue ("Closes #12"), which a builder's handoff requires.
 func ClosesIssue(body string, issue int) bool {
 	re := regexp.MustCompile(fmt.Sprintf(`(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)[ \t]*:?[ \t]+#%d\b`, issue))
 	return re.MatchString(body)

@@ -10,7 +10,7 @@ import (
 
 const tinkerBot = int64(4242)
 
-var builderRepo = Repo{FullName: "showmethebots/demos", AppUserID: app, Humans: []int64{human},
+var builderRepo = Repo{FullName: "showmethebots/demos", Humans: []int64{human},
 	Builders: []config.Builder{
 		{Name: "tinker", AppID: 41, BotID: tinkerBot, BranchPrefix: "tinker/"},
 		{Name: "other", AppID: 51, BotID: 5252, BranchPrefix: "other/"},
@@ -207,11 +207,11 @@ func TestBuilderReviewFindingsRequestChanges(t *testing.T) {
 	}
 }
 
-func TestChuckBuiltReviewStillSweeps(t *testing.T) {
-	// A PR with no builder (chuck's own build) keeps today's flow until
-	// build and sweep are removed.
+func TestReviewOfAPRWithNoBuilder(t *testing.T) {
+	// A PR with no builder (one chuck built before #73) has no one to fix
+	// findings: chuck never pushes, so a human takes it.
 	res := Transition(pr(13, 12, StateReview), builderRepo, loopCfg(), reviewIn(head, 2), now)
-	if len(res.Changes) != 1 || res.Changes[0].To != StateSweep {
+	if len(res.Changes) != 1 || res.Changes[0].To != StateNeedsHuman {
 		t.Fatalf("changes %+v (%s)", res.Changes, res.Reason)
 	}
 	res = Transition(pr(13, 12, StateReview), builderRepo, loopCfg(), reviewIn(newHead, 0), now)

@@ -18,7 +18,7 @@ func TestRunEgress(t *testing.T) {
 		url   string
 		want  []string
 	}{
-		{config.StageBuild, "https://chuck.example.com", []string{
+		{config.StageIntake, "https://chuck.example.com", []string{
 			"github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com",
 			"chuck.example.com", "registry.npmjs.org", "*.example.com",
 		}},
@@ -55,7 +55,7 @@ func TestRunEgress(t *testing.T) {
 
 func TestBaseEgressDoesNotAliasAcrossRuns(t *testing.T) {
 	before := slices.Clone(BaseEgress)
-	_ = runEgress("https://chuck.example.com", &config.Loop{Egress: []string{"a.example"}}, config.StageBuild)
+	_ = runEgress("https://chuck.example.com", &config.Loop{Egress: []string{"a.example"}}, config.StageIntake)
 	if !slices.Equal(BaseEgress, before) {
 		t.Fatalf("runEgress changed BaseEgress: %q", BaseEgress)
 	}

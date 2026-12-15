@@ -21,14 +21,12 @@ type Stage string
 
 const (
 	StageIntake   Stage = "intake"
-	StageBuild    Stage = "build"
 	StageReview   Stage = "review"
-	StageSweep    Stage = "sweep"
 	StageValidate Stage = "validate"
 )
 
 // Stages lists every stage in loop order.
-var Stages = []Stage{StageIntake, StageBuild, StageReview, StageSweep, StageValidate}
+var Stages = []Stage{StageIntake, StageReview, StageValidate}
 
 func validStage(s Stage) bool {
 	for _, x := range Stages {

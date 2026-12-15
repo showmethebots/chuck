@@ -31,11 +31,11 @@ func TestBuilderNudge(t *testing.T) {
 			reason: "waiting for tinker: nudged at"},
 		{name: "nudged, still quiet past stale_hours", item: waiting(pr(13, 12, StateChangesRequested), 20*time.Hour, 7*time.Hour), in: tick,
 			moves: []string{"pr#13:needs-human"}, reason: "tinker nudged"},
-		{name: "building with no builder keeps the plain stale rule", item: func() *Item {
+		{name: "building with no builder escalates: chuck no longer builds", item: func() *Item {
 			i := issue(12, StateBuilding)
 			i.StateSince = now.Add(-7 * time.Hour)
 			return i
-		}(), in: tick, moves: []string{"issue#12:needs-human"}, reason: "stale: building"},
+		}(), in: tick, moves: []string{"issue#12:needs-human"}, reason: "chuck no longer builds"},
 		{name: "review is not the builder's wait", item: waiting(pr(13, 12, StateReview), 7*time.Hour, 0), in: tick,
 			moves: []string{"pr#13:needs-human"}, reason: "stale: review"},
 	})

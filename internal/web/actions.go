@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,19 +48,21 @@ func itemButtons(rp memory.Repo, it memory.Item, open *memory.Run, reviewedSHA s
 	case loop.StateAwaitingMerge:
 		if it.Kind == memory.KindPR && reviewedSHA != "" {
 			bs = append(bs, button{Action: loop.ActionApproveMerge, Label: "Approve merge of " + shortSHA(reviewedSHA),
-				SHA: reviewedSHA, Confirm: "Approve merging " + shortSHA(reviewedSHA) + "? This sets chuck/loop to success."})
+				SHA: reviewedSHA, Confirm: "Approve merging " + shortSHA(reviewedSHA) + "? This sets chuck/loop to success and merges the PR."})
 		}
 	case loop.StateAwaitingProdApproval:
 		bs = append(bs, button{Action: loop.ActionPromote, Label: "Promote to production",
 			Confirm: "Dispatch the production deploy?"})
 	case loop.StateNeedsHuman:
-		if it.EscalatedFrom != "" && open == nil {
+		// A state #73 removed (sweep) is refused by the table, so no button.
+		if it.EscalatedFrom != "" && slices.Contains(loop.States, loop.State(it.EscalatedFrom)) && open == nil {
 			bs = append(bs, button{Action: loop.ActionRequeue, Label: "Re-queue to " + it.EscalatedFrom})
 		}
 		bs = append(bs, button{Action: loop.ActionCloseOut, Label: "Close out",
 			Confirm: "Close this item out of the loop?"})
 	}
-	if it.PendingStage != "" {
+	// A stage #73 removed (build, sweep) can never run again.
+	if it.PendingStage != "" && slices.Contains(config.Stages, config.Stage(it.PendingStage)) {
 		bs = append(bs, button{Action: loop.ActionRunStage, Label: "Run " + it.PendingStage, Stage: it.PendingStage})
 	}
 	return bs

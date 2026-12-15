@@ -199,7 +199,7 @@ func (c *Client) GetIssue(ctx context.Context, number int) (Issue, error) {
 	return is, err
 }
 
-// IssueComment is one comment, with its author for the trusted-text filter.
+// IssueComment is one comment, with its author.
 type IssueComment struct {
 	ID        int64     `json:"id"`
 	HTMLURL   string    `json:"html_url"`

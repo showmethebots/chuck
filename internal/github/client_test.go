@@ -161,6 +161,10 @@ func TestWorkerTokenCarriesExactlyTheStageSet(t *testing.T) {
 		if perms["metadata"] != "read" {
 			t.Errorf("%s set lacks metadata:read", stage)
 		}
+		// No worker pushes code (#73).
+		if perms["contents"] != "read" {
+			t.Errorf("%s set has contents:%s, want read", stage, perms["contents"])
+		}
 		tok, err := app.WorkerToken(context.Background(), 7, "demos", stage)
 		if err != nil || tok.Value == "" {
 			t.Fatalf("%s: %v", stage, err)
@@ -190,7 +194,7 @@ func TestWorkerTokenCarriesExactlyTheStageSet(t *testing.T) {
 	if _, err := app.WorkerToken(context.Background(), 7, "demos", "deploy"); err == nil {
 		t.Error("unknown stage minted")
 	}
-	if _, err := app.WorkerToken(context.Background(), 7, "o/demos", config.StageBuild); err == nil {
+	if _, err := app.WorkerToken(context.Background(), 7, "o/demos", config.StageReview); err == nil {
 		t.Error("owner/name repository minted")
 	}
 	if _, err := app.mint(context.Background(), 7, "demos", Permissions{}); err == nil {
@@ -201,11 +205,11 @@ func TestWorkerTokenCarriesExactlyTheStageSet(t *testing.T) {
 	}
 
 	// A token that comes back with less, or more, than the set is refused.
-	f.grant["contents"] = "read"
-	if _, err := app.WorkerToken(context.Background(), 7, "demos", config.StageBuild); err == nil {
+	f.grant["pull_requests"] = "read"
+	if _, err := app.WorkerToken(context.Background(), 7, "demos", config.StageReview); err == nil {
 		t.Error("token downgraded to read accepted")
 	}
-	f.grant["contents"] = "write"
+	f.grant["pull_requests"] = "write"
 	route := f.routes["POST /app/installations/7/access_tokens"]
 	f.routes["POST /app/installations/7/access_tokens"] = func(w http.ResponseWriter, c call) {
 		_ = json.NewEncoder(w).Encode(map[string]any{

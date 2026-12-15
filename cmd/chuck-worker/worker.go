@@ -30,11 +30,11 @@ import (
 
 const (
 	// refreshEvery is how often the GitHub token is re-minted. Installation
-	// tokens live an hour, so a push in minute 80 of a build uses a token
-	// minted in minute 45.
+	// tokens live an hour, so a run past the hour still holds a
+	// live one.
 	refreshEvery = 45 * time.Minute
 	// grace is how long before chuck's deadline the worker stops claude,
-	// leaving time to push and post before the watcher steps in.
+	// leaving time to post before the watcher steps in.
 	grace = 5 * time.Minute
 	// killAfter is how long claude gets after SIGTERM before SIGKILL.
 	killAfter = 30 * time.Second
@@ -54,13 +54,6 @@ var validateTools = []string{
 	"Write(evidence/**)", "Edit(evidence/**)",
 	"Bash(npx playwright:*)", "Bash(node:*)", "Bash(curl:*)",
 }
-
-// commit identity for a timeout push when the image sets none. The .invalid
-// TLD is reserved, so it can never be a real address.
-const (
-	commitName  = "chuck-worker"
-	commitEmail = "chuck-worker@users.invalid"
-)
 
 type runner struct {
 	url   string // chuck, no trailing slash
@@ -168,13 +161,7 @@ func (w *runner) work(ctx context.Context, spec worker.Spec) outcome {
 	if stage == config.StageValidate && strings.TrimSpace(spec.Setup) != "" {
 		spec.Prompt += w.runSetup(ctx, spec, dir)
 	}
-	out, timedOut := w.runClaude(ctx, spec, dir)
-	if timedOut && spec.Push != "" && (stage == config.StageBuild || stage == config.StageSweep) {
-		// So the next attempt starts from here.
-		if err := w.pushTree(context.WithoutCancel(ctx), dir, spec); err != nil {
-			w.logf("push on timeout: %v", err)
-		}
-	}
+	out, _ := w.runClaude(ctx, spec, dir)
 	if stage == config.StageValidate {
 		ev, err := evidenceTar(filepath.Join(dir, "evidence"), map[string][]byte{"egress.log": w.egressEvidence()})
 		if err != nil {
@@ -329,29 +316,19 @@ func (w *runner) gitEnv() []string {
 	return append([]string{"PATH=" + w.path, "HOME=" + w.home, "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1"}, w.proxyEnv...)
 }
 
-// checkout clones the repo and checks out the spec's ref. Build and sweep
-// get a local branch named for Push; a build branch that does not exist
-// yet starts from Base. Validate gets the deployed commit, detached.
+// checkout clones the repo and checks out the spec's ref, detached: a
+// PR's head for review, the deployed commit for validate. No stage pushes.
 func (w *runner) checkout(ctx context.Context, spec worker.Spec, dir string) error {
-	if !validRepo(spec.Repo) || spec.Ref == "" || strings.HasPrefix(spec.Ref, "-") || strings.HasPrefix(spec.Push, "-") ||
+	if !validRepo(spec.Repo) || spec.Ref == "" || strings.HasPrefix(spec.Ref, "-") ||
 		strings.HasPrefix(spec.Base, "-") {
-		return fmt.Errorf("spec names repo %q ref %q push %q base %q", spec.Repo, spec.Ref, spec.Push, spec.Base)
+		return fmt.Errorf("spec names repo %q ref %q base %q", spec.Repo, spec.Ref, spec.Base)
 	}
 	global := [][]string{
 		{"credential.helper", "store --file=" + w.credsFile()},
-		{"push.default", "current"},
-		{"push.autoSetupRemote", "true"},
 	}
 	for _, kv := range global {
 		if err := w.git(ctx, w.home, "config", "--global", kv[0], kv[1]); err != nil {
 			return err
-		}
-	}
-	for _, kv := range [][]string{{"user.name", commitName}, {"user.email", commitEmail}} {
-		if w.git(ctx, w.home, "config", "--global", "--get", kv[0]) != nil {
-			if err := w.git(ctx, w.home, "config", "--global", kv[0], kv[1]); err != nil {
-				return err
-			}
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
@@ -365,17 +342,10 @@ func (w *runner) checkout(ctx context.Context, spec worker.Spec, dir string) err
 		return err
 	}
 	fetched := w.git(ctx, dir, "fetch", "--no-tags", "origin", "--", spec.Ref) == nil
-	switch {
-	case fetched && spec.Push != "":
-		return w.git(ctx, dir, "checkout", "-B", spec.Push, "FETCH_HEAD")
-	case fetched:
-		return w.git(ctx, dir, "checkout", "--detach", "FETCH_HEAD")
-	case spec.Push != "" && spec.Push == spec.Ref && config.Stage(spec.Stage) == config.StageBuild && spec.Base != "":
-		w.logf("%s does not exist yet; branching from %s", spec.Ref, spec.Base)
-		return w.git(ctx, dir, "checkout", "--no-track", "-B", spec.Push, "origin/"+spec.Base)
-	default:
+	if !fetched {
 		return fmt.Errorf("could not fetch %s", spec.Ref)
 	}
+	return w.git(ctx, dir, "checkout", "--detach", "FETCH_HEAD")
 }
 
 func validRepo(s string) bool {
@@ -522,24 +492,6 @@ func parseUsage(b []byte) json.RawMessage {
 		return nil
 	}
 	return res.Usage
-}
-
-// pushTree commits whatever claude left and pushes it to the stage's
-// branch. Never a force push: if the branch moved, the push fails and
-// the log says so.
-func (w *runner) pushTree(ctx context.Context, dir string, spec worker.Spec) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	if err := w.git(ctx, dir, "add", "-A"); err != nil {
-		return err
-	}
-	if w.git(ctx, dir, "diff", "--cached", "--quiet") != nil {
-		msg := fmt.Sprintf("Work in progress at the run deadline\n\nchuck run %d (%s, attempt %d) stopped before it finished.", spec.RunID, spec.Stage, spec.Attempt)
-		if err := w.git(ctx, dir, "commit", "--no-verify", "-q", "-m", msg); err != nil {
-			return err
-		}
-	}
-	return w.git(ctx, dir, "push", "--no-verify", "origin", "HEAD:refs/heads/"+spec.Push)
 }
 
 // evidenceTar tars the regular files under dir. Links, anything under a

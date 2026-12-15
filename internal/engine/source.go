@@ -61,8 +61,8 @@ type Source interface {
 	// Repo is the client for one repository, acting as the App that
 	// reaches it.
 	Repo(r memory.Repo) (RepoAPI, error)
-	// BotID is the App's bot user id: the author of loop PRs and of
-	// chuck's own comments and statuses.
+	// BotID is the App's bot user id: the author of chuck's own
+	// comments and statuses.
 	BotID(ctx context.Context, appOwner string) (int64, error)
 }
 

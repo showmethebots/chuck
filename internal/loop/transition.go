@@ -291,9 +291,10 @@ func (t *txn) promote(item *Item) {
 	t.dispatchProd()
 }
 
-// approveMerge is the #24 hold's release: a human approval for the head
-// that was reviewed turns chuck/loop green. The item stays in
-// awaiting-merge; a human merges.
+// approveMerge is a human's approval of the reviewed head of a PR that a
+// clean review left pending (see holds): chuck/loop turns green on that
+// head and chuck merges it. A PR held by a failure status (findings a
+// sweep left, from before #73) needs a new review, not a human's say-so.
 func (t *txn) approveMerge(item *Item, sha string) {
 	if !t.is(item, KindPR, StateAwaitingMerge) {
 		return
@@ -306,14 +307,18 @@ func (t *txn) approveMerge(item *Item, sha string) {
 		t.skip("approval is for %s, not the head %s", short(sha), short(pr.HeadSHA))
 	case sha != t.f.ReviewedSHA:
 		t.skip("approval is for %s, which was not reviewed", short(sha))
-	// Approval clears a risk-path hold and nothing else: a PR held for
-	// unfixed findings needs a new review, not a human's say-so.
-	case pr.LoopStatus != StatusPending || len(t.riskPaths()) == 0:
-		t.skip("PR is not held for risk paths (chuck/loop is %q)", pr.LoopStatus)
+	case pr.LoopStatus != StatusPending:
+		t.skip("PR is not waiting for approval (chuck/loop is %q)", pr.LoopStatus)
+	case t.baseProblem(pr, t.f.ReviewedBase) != "":
+		// A retarget whose edited delivery was missed: never merge
+		// anywhere but the default branch, and never a diff the review
+		// did not see.
+		t.wrongBase(*item, "approved, but "+t.baseProblem(pr, t.f.ReviewedBase))
 	default:
+		t.move(*item, StateMerging, "merge approved for "+short(sha), false)
 		t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: sha, Status: StatusSuccess,
 			Text: "approved by a human"})
-		t.res.Reason = "merge approved for " + short(sha)
+		t.effect(Effect{Kind: EffectEnableAutoMerge, Item: item.Key(), SHA: sha})
 	}
 }
 
@@ -449,19 +454,20 @@ func (t *txn) synchronize(item *Item, w WebhookInput, human bool) {
 		return
 	}
 	switch item.State {
-	case StateReview, StateSweep, StateAwaitingMerge:
+	case StateReview, StateAwaitingMerge:
 	default:
 		t.skip("push in %s", item.State)
 		return
 	}
 	if !human {
-		// The sweep worker's own pushes arrive here; its verdict moves the
-		// item. Anyone else's push gets no status, so it cannot merge.
+		// A builder's push gets no status, so its head cannot merge. The
+		// spec's builder-push row (back to changes-requested) comes in a
+		// later #73 PR; until then the item waits and goes stale.
 		t.skip("push by a non-human")
 		return
 	}
-	// A review or sweep worker still running would act on the old head.
-	if (item.State == StateReview || item.State == StateSweep) && t.f.OpenRun != nil {
+	// A review worker still running would act on the old head.
+	if item.State == StateReview && t.f.OpenRun != nil {
 		t.effect(Effect{Kind: EffectDestroyMachine, Item: item.Key(), RunID: t.f.OpenRun.ID})
 	}
 	t.move(*item, StateReview, "pushed by a human", true)
@@ -605,12 +611,8 @@ func (t *txn) verdict(v VerdictInput) {
 	switch v.Stage {
 	case config.StageIntake:
 		t.intakeVerdict(v.Verdict.Intake)
-	case config.StageBuild:
-		t.buildVerdict(v.Verdict.Build)
 	case config.StageReview:
 		t.reviewVerdict(v.Verdict.Review)
-	case config.StageSweep:
-		t.sweepVerdict(v.Verdict.Sweep)
 	case config.StageValidate:
 		t.validateVerdict(v.Verdict.Validate)
 	}
@@ -618,15 +620,6 @@ func (t *txn) verdict(v VerdictInput) {
 
 func (t *txn) stageError(v VerdictInput) {
 	it := t.item
-	if v.Stage == config.StageBuild && !v.Escalate {
-		used, limit := t.f.Attempts[config.StageBuild], t.cfg.Limits.BuildAttempts
-		if used < limit {
-			t.move(it, StateReady, fmt.Sprintf("build attempt %d of %d failed: %s", used, limit, v.Err), false)
-			return
-		}
-		t.move(it, StateNeedsHuman, fmt.Sprintf("build failed on its last attempt (%d of %d): %s", used, limit, v.Err), false)
-		return
-	}
 	t.move(it, StateNeedsHuman, fmt.Sprintf("%s failed: %s", v.Stage, v.Err), false)
 }
 
@@ -675,46 +668,6 @@ func (t *txn) intakeVerdict(v *IntakeVerdict) {
 	}
 }
 
-func (t *txn) buildVerdict(v *BuildVerdict) {
-	it := t.item
-	if v == nil || v.Outcome != "pr_opened" {
-		reason := "build blocked"
-		if v != nil && len(v.Blockers) > 0 {
-			reason += ": " + strings.Join(v.Blockers, "; ")
-		}
-		t.move(it, StateNeedsHuman, reason, false)
-		return
-	}
-	pr := t.f.PR
-	var why []string
-	switch {
-	case v.PRNumber == nil || pr == nil || pr.Number != *v.PRNumber:
-		why = append(why, "the reported PR was not found")
-	default:
-		if !pr.Open {
-			why = append(why, "the PR is not open")
-		}
-		if t.f.Branch == "" || pr.HeadRef != t.f.Branch {
-			why = append(why, fmt.Sprintf("the PR is on %q, not %q", pr.HeadRef, t.f.Branch))
-		}
-		if t.repo.AppUserID == 0 || pr.AuthorID != t.repo.AppUserID {
-			why = append(why, "the PR was not opened by chuck's App")
-		}
-		if !pr.ClosesIssue {
-			why = append(why, fmt.Sprintf("the PR does not reference #%d", it.Number))
-		}
-		if pr.ChecksFailed {
-			why = append(why, "the PR's checks failed")
-		}
-	}
-	if len(why) > 0 {
-		t.move(it, StateNeedsHuman, "build reported pr_opened, but "+strings.Join(why, "; "), false)
-		return
-	}
-	t.move(it, StateInPR, fmt.Sprintf("PR #%d opened", pr.Number), false)
-	t.move(Item{Kind: KindPR, Number: pr.Number, IssueNumber: it.Number}, StateReview, "PR opened", true)
-}
-
 func (t *txn) reviewVerdict(v *ReviewVerdict) {
 	it := t.item
 	if v == nil || v.Outcome != "posted" {
@@ -739,71 +692,106 @@ func (t *txn) reviewVerdict(v *ReviewVerdict) {
 		t.reviewAgain(reason)
 		return
 	}
-	if it.Builder != "" && v.FindingsCount > 0 {
+	if v.FindingsCount > 0 {
+		if it.Builder == "" {
+			// Only a builder writes code; chuck never pushes to a PR.
+			t.move(it, StateNeedsHuman, fmt.Sprintf("review posted, %d findings, and no builder is assigned to fix them",
+				v.FindingsCount), false)
+			return
+		}
 		// The review run has posted its findings and the builder fixes
-		// them. chuck never pushes to a builder's branch, so no sweep.
+		// them. chuck never pushes to a builder's branch.
 		t.changesRequested(it, fmt.Sprintf("review posted, %d findings; %s fixes them and marks the PR ready",
 			v.FindingsCount, it.Builder))
 		return
 	}
-	t.move(it, StateSweep, fmt.Sprintf("review posted, %d findings", v.FindingsCount), true)
+	t.readyToMerge(it, t.f.PR, v)
 }
 
-func (t *txn) sweepVerdict(v *SweepVerdict) {
-	it := t.item
-	if v == nil {
-		t.move(it, StateNeedsHuman, "sweep verdict missing", false)
+// readyToMerge is a clean review of the PR's head. chuck merges it with no
+// human only when every fact in holds is clear; otherwise chuck/loop goes
+// pending on that head, naming what holds it, and a human's approval of it
+// (approveMerge) merges. A PR whose base is wrong goes back instead, since
+// no approval could merge it.
+func (t *txn) readyToMerge(it Item, pr *PRFacts, v *ReviewVerdict) {
+	if !pr.Open {
+		t.move(it, StateNeedsHuman, "review clean, but the PR is not open", false)
 		return
 	}
-	switch v.Outcome {
-	case "changes_pushed":
-		t.reviewAgain("sweep pushed fixes")
+	reviewedBase := ""
+	if t.f.OpenRun != nil {
+		reviewedBase = t.f.OpenRun.BaseRef
+	}
+	if why := t.baseProblem(pr, reviewedBase); why != "" {
+		t.wrongBase(it, "review clean, but "+why)
 		return
-	case "cap_reached", "blocked":
-		reason := "sweep " + strings.ReplaceAll(v.Outcome, "_", " ")
-		if len(v.Blockers) > 0 {
-			reason += ": " + strings.Join(v.Blockers, "; ")
-		}
+	}
+	if held := t.holds(pr, v); len(held) > 0 {
+		reason := "waiting for human approval: " + strings.Join(held, "; ")
+		t.move(it, StateAwaitingMerge, reason, false)
+		t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, Status: StatusPending, Text: truncate(reason, 140)})
+		return
+	}
+	t.move(it, StateMerging, "review clean, no risk paths: merging "+short(pr.HeadSHA), false)
+	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, Status: StatusSuccess,
+		Text: "reviewed clean; no risk paths"})
+	t.effect(Effect{Kind: EffectEnableAutoMerge, Item: it.Key(), SHA: pr.HeadSHA})
+}
+
+// holds lists why a clean review of the head still needs a human's
+// approval, or nothing when chuck merges it alone. Each is a fact code
+// can check, never a model's confidence: the repo has turned auto_merge
+// on, the PR changes no risk path (and GitHub listed all its files), the
+// review's own comment says the head is clean (so a review that withheld
+// findings, or posted none, holds), the review ran every skill it was
+// asked to, and no check on the head had failed when the review ended.
+// GitHub's auto-merge then waits only for the checks the repo's ruleset
+// requires.
+// A builder cannot change auto_merge or the risk paths: loop.json is a
+// risk path and owned in CODEOWNERS.
+func (t *txn) holds(pr *PRFacts, v *ReviewVerdict) []string {
+	var why []string
+	if risk := t.riskPaths(); len(risk) > 0 {
+		why = append(why, "risk paths "+strings.Join(risk, ", "))
+	}
+	if !t.f.ReviewSaysClean {
+		why = append(why, "the review's comment does not say no issues were found at the head")
+	}
+	if v != nil && len(v.SkillsNotRun) > 0 {
+		// The skill names are the worker's words, so only the count shows.
+		why = append(why, fmt.Sprintf("the review did not run %d of its skills", len(v.SkillsNotRun)))
+	}
+	if pr.ChecksFailed {
+		why = append(why, "a check on the head failed")
+	}
+	if !t.cfg.AutoMerge {
+		why = append(why, "auto_merge is off")
+	}
+	return why
+}
+
+// baseProblem says why the PR must not merge on the base it has, or "":
+// chuck merges only into the default branch, and only a diff the review
+// saw (the base it ran against, empty for a review recorded before chuck
+// wrote it).
+func (t *txn) baseProblem(pr *PRFacts, reviewedBase string) string {
+	switch {
+	case t.cfg.DefaultBranch == "" || pr.BaseRef != t.cfg.DefaultBranch:
+		return fmt.Sprintf("the PR's base %q is not %q", truncate(pr.BaseRef, 100), t.cfg.DefaultBranch)
+	case pr.BaseRef != reviewedBase:
+		return fmt.Sprintf("the review was against base %q, not %q", truncate(reviewedBase, 100), pr.BaseRef)
+	}
+	return ""
+}
+
+// wrongBase sends a PR on the wrong base back to its builder, or to a
+// human when it has none.
+func (t *txn) wrongBase(it Item, reason string) {
+	if it.Builder == "" {
 		t.move(it, StateNeedsHuman, reason, false)
 		return
 	}
-	// ready
-	pr := t.f.PR
-	if pr == nil || !pr.Open {
-		t.move(it, StateNeedsHuman, "sweep ready, but the PR is not open", false)
-		return
-	}
-	if pr.HeadSHA != t.f.ReviewedSHA || v.HeadSHA != pr.HeadSHA {
-		t.reviewAgain(fmt.Sprintf("head moved to %s since review of %s", short(pr.HeadSHA), short(t.f.ReviewedSHA)))
-		return
-	}
-	var open []string
-	for _, f := range v.Findings {
-		if f.Status == "open" || (f.Category == "security" && f.Status != "fixed") {
-			open = append(open, fmt.Sprintf("%s %s %s: %s", f.Severity, f.Category, f.Status, f.Summary))
-		}
-	}
-	head := pr.HeadSHA
-	if len(open) > 0 {
-		reason := "findings left: " + strings.Join(open, "; ")
-		t.move(it, StateAwaitingMerge, reason, false)
-		t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: head, Status: StatusFailure, Text: "findings left"})
-		return
-	}
-	if risk := t.riskPaths(); len(risk) > 0 {
-		reason := "waiting for human approval: risk paths " + strings.Join(risk, ", ")
-		t.move(it, StateAwaitingMerge, reason, false)
-		t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: head, Status: StatusPending, Text: truncate(reason, 140)})
-		return
-	}
-	if !t.cfg.AutoMerge {
-		t.move(it, StateAwaitingMerge, "ready to merge; auto_merge is off", false)
-		t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: head, Status: StatusSuccess, Text: "reviewed; a human merges"})
-		return
-	}
-	t.move(it, StateMerging, "ready to merge", false)
-	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: head, Status: StatusSuccess, Text: "reviewed"})
-	t.effect(Effect{Kind: EffectEnableAutoMerge, Item: it.Key(), SHA: head})
+	t.changesRequested(it, reason)
 }
 
 // reviewAgain sends the PR back to review, unless that would pass the
@@ -972,6 +960,14 @@ func (t *txn) requeue(item *Item) {
 		t.skip("nothing to re-queue to")
 		return
 	}
+	if !slices.Contains(States, to) {
+		t.skip("nothing to re-queue to: %s is no longer a loop state", to)
+		return
+	}
+	if to == StateBuilding && item.Builder == "" {
+		// chuck no longer builds: the item waits for a builder instead.
+		to = StateReady
+	}
 	// A stale tick escalates without stopping the Machine, so a worker can
 	// still be running. Re-queueing then would start a second one on the
 	// same branch; cancel the run first.
@@ -999,6 +995,10 @@ func (t *txn) tick() {
 		t.skip("waiting for a builder: the repo's loop.json names none")
 		return
 	}
+	if why := retired(it); why != "" {
+		t.move(it, StateNeedsHuman, why, false)
+		return
+	}
 	stale := time.Duration(t.cfg.Limits.StaleHours) * time.Hour
 	if waitsOnBuilder(it) && stale > 0 {
 		t.builderStale(it, stale)
@@ -1009,6 +1009,19 @@ func (t *txn) tick() {
 		return
 	}
 	t.skip("nothing to do")
+}
+
+// retired is why an item sits where the loop no longer goes, or "": a
+// state chuck dropped (sweep, #73), or building with no builder, which was
+// chuck's own build stage. Items stored before #73 can be there.
+func retired(it Item) string {
+	if !slices.Contains(States, it.State) {
+		return fmt.Sprintf("%s is no longer a loop state", it.State)
+	}
+	if it.State == StateBuilding && it.Builder == "" {
+		return "building with no builder: chuck no longer builds"
+	}
+	return ""
 }
 
 // waitsOnBuilder reports whether the item is waiting for its assigned
@@ -1053,12 +1066,6 @@ func Escalate(item Item, cfg *config.Loop, reason string) Result {
 	t := &txn{cfg: cfg, item: item}
 	t.move(item, StateNeedsHuman, reason, false)
 	return t.res
-}
-
-// BuildBranch is the branch chuck names for an issue's build: the PR the
-// build reports must be on it.
-func BuildBranch(issue int) string {
-	return fmt.Sprintf("%sissue-%d", config.BuildBranchPrefix, issue)
 }
 
 // StateLabel is the loop:* label that mirrors a state on GitHub.

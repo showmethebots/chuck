@@ -19,6 +19,20 @@ Risk-path globs in `loop.json` are matched from the repo root
 `.claude/**` and `.github/**` are risk paths in every repo whatever the
 file lists.
 
+`auto_merge` in `loop.json` decides who merges a pull request whose
+fresh review of the head is clean. On, chuck merges it with no person
+unless something holds it: a risk path changed, more files than GitHub
+lists, a review whose comment does not say "No issues found" at the head
+(one that withheld its findings, or posted none), a review skill not run,
+or a check on the head that had already failed when the review ended.
+After that GitHub's auto-merge waits only for the checks the repo's
+ruleset requires, so require every check that should block a merge. Off (the
+default), or when anything holds it, it waits in `awaiting-merge` for a
+human's approval of the reviewed head. `auto_merge` lives in `loop.json`,
+a risk path, so a builder cannot turn it on itself. GitHub must let it
+through too: a repo whose ruleset requires a code-owner review of every
+file still waits for that review.
+
 chuck turns the loop on only when every `${VAR}` in `chuck.yaml` resolves,
 the OAuth ones included; until then it serves `/healthz`, stores webhook
 deliveries as handled, and acts on none of them. Each tick it reads every
@@ -71,9 +85,8 @@ has a `name` (lowercase, at most 40 characters: it is the tail of the
 `builder:<name>` label), the App's `app_id`, `bot_id` (the numeric id of
 the App's `<slug>[bot]` user, the author GitHub puts on its pull requests
 and events, from `gh api '/users/<slug>%5Bbot%5D' --jq .id`), and
-`branch_prefix`, ending in `/`. No two prefixes may overlap, nor overlap
-chuck's own build branches (`loop/`), so every branch has at most one
-writer; a bot is never also in `humans`. At most 20. `builders` in a
+`branch_prefix`, ending in `/`. No two prefixes may overlap, so every branch has at most one writer
+(chuck itself never pushes); a bot is never also in `humans`. At most 20. `builders` in a
 repo's `loop.json` names which of them build there; a name chuck.yaml does
 not list makes the repo's config invalid (`chuck validate` reports it too).
 In a repo with no builders, approved issues wait in `unstaffed` until one

@@ -22,7 +22,6 @@ const LoopFile = ".claude/loop.json"
 
 // Default wall clocks from the spec, used when loop.json leaves a stage out.
 var defaultWallClock = map[Stage]time.Duration{
-	StageBuild:    90 * time.Minute,
 	StageValidate: 60 * time.Minute,
 }
 
@@ -36,20 +35,24 @@ var alwaysRisk = []string{".claude/**", ".github/**"}
 
 // Loop is a repo's .claude/loop.json.
 type Loop struct {
-	DefaultBranch string            `json:"default_branch"`
-	WIPLimit      int               `json:"wip_limit"`
-	MergeMethod   string            `json:"merge_method"`
-	AutoAdvance   bool              `json:"auto_advance"`
-	AutoMerge     bool              `json:"auto_merge"`
-	AutoPromote   bool              `json:"auto_promote"`
-	Ratchet       bool              `json:"ratchet"`
-	Limits        Limits            `json:"limits"`
-	Models        map[string]string `json:"models"`
-	MaxTurns      map[string]int    `json:"max_turns"`
-	Machines      map[string]string `json:"machines"`
-	RiskPaths     []string          `json:"risk_paths"`
-	Deploy        Deploy            `json:"deploy"`
-	Validate      ValidateConfig    `json:"validate"`
+	DefaultBranch string `json:"default_branch"`
+	WIPLimit      int    `json:"wip_limit"`
+	MergeMethod   string `json:"merge_method"`
+	AutoAdvance   bool   `json:"auto_advance"`
+	// AutoMerge lets chuck merge a cleanly reviewed PR with no human when
+	// nothing holds it (loop.holds): no risk path, a review comment that
+	// says "No issues found" at the head, every review skill run, no check
+	// already failed. Off, every merge waits for a human's approval.
+	AutoMerge   bool              `json:"auto_merge"`
+	AutoPromote bool              `json:"auto_promote"`
+	Ratchet     bool              `json:"ratchet"`
+	Limits      Limits            `json:"limits"`
+	Models      map[string]string `json:"models"`
+	MaxTurns    map[string]int    `json:"max_turns"`
+	Machines    map[string]string `json:"machines"`
+	RiskPaths   []string          `json:"risk_paths"`
+	Deploy      Deploy            `json:"deploy"`
+	Validate    ValidateConfig    `json:"validate"`
 	// Egress is the hosts this repo's workers may reach beyond the ones
 	// chuck always allows (itself, GitHub, and for validate the dev URL's
 	// host): package registries, CDNs the dev app loads, browser
@@ -57,7 +60,7 @@ type Loop struct {
 	// either with ":port"; without a port it allows 80 and 443.
 	Egress []string `json:"egress"`
 	// Builders names the builder Apps in config/chuck.yaml that build in
-	// this repo (#73). A repo with none keeps chuck's own build stage.
+	// this repo (#73). A repo with none holds approved work unstaffed.
 	Builders []string `json:"builders"`
 
 	risk []*regexp.Regexp
@@ -65,10 +68,9 @@ type Loop struct {
 
 // Limits caps attempts, rounds and time.
 type Limits struct {
-	BuildAttempts int                 `json:"build_attempts"`
-	ReviewRounds  int                 `json:"review_rounds"`
-	StaleHours    int                 `json:"stale_hours"`
-	WallClock     map[string]Duration `json:"wall_clock"`
+	ReviewRounds int                 `json:"review_rounds"`
+	StaleHours   int                 `json:"stale_hours"`
+	WallClock    map[string]Duration `json:"wall_clock"`
 }
 
 // Deploy names the repo's deploy workflows and dev environment.
@@ -133,9 +135,6 @@ func (l *Loop) validate() error {
 	}
 	if !mergeMethods[l.MergeMethod] {
 		p.add("merge_method: want MERGE, SQUASH or REBASE, got %q", l.MergeMethod)
-	}
-	if l.Limits.BuildAttempts < 1 {
-		p.add("limits.build_attempts: at least 1")
 	}
 	if l.Limits.ReviewRounds < 1 {
 		p.add("limits.review_rounds: at least 1")
@@ -262,7 +261,7 @@ func keys[V any](m map[string]V) []string {
 
 func checkStageKey(p *problems, field, k string) {
 	if k != "default" && !validStage(Stage(k)) {
-		p.add("%s.%s: not a stage; want default, intake, build, review, sweep or validate", field, k)
+		p.add("%s.%s: not a stage; want default, intake, review or validate", field, k)
 	}
 }
 

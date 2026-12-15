@@ -258,7 +258,9 @@ them. Every row below applies to every repo.
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
 | verdict review `posted`, `findings_count` > 0 | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
-| verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval", naming any risk paths changed) |
+| verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, nothing holds it (see "Who can merge") | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
+| verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, something holds it | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval: " and each hold) |
+| verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base is not the default branch or not `runs.base_ref` | → `changes-requested`, convert PR to draft (`needs-human` with no builder); no `chuck/loop` status |
 | verdict review `posted` | `review`, head moved since launch | → `changes-requested`, convert PR to draft |
 | verdict review `failed` | `review` | → `needs-human` |
 | `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status on the new head |
@@ -329,11 +331,25 @@ that:
   by it too.
 - `chuck/loop` is a commit status that needs `statuses: write`. Worker
   tokens never have it, and a builder App must not (see "Builders").
-  chuck sets it `success` only on a human merge approval of the reviewed
-  head, so no PR merges before a person approves it, by anyone. Risk
-  paths no longer change who merges: every merge waits for that approval.
-  They are named in the pending status so the approver sees them, and
-  they still gate promotion (`auto_promote`).
+  chuck sets it `success` on a clean review of the head only when nothing
+  holds it, and otherwise only on a human merge approval of that head.
+  Each hold is a fact code checks, never a model's confidence:
+  `auto_merge` is off, the PR changes a risk path (or more files than
+  GitHub lists), the review's comment is not chuck's App's, unedited
+  (sha256 = `comment_sha256`), saying "No issues found at" the reviewed
+  head (so a review that withheld findings at a stop condition, or posted
+  none, holds), the review did not run one of its skills, or a check on
+  the head had already failed when the verdict arrived. After that,
+  GitHub's auto-merge waits only for the checks the ruleset requires, so
+  the ruleset must require every check that should block a merge. The
+  pending status names every hold so the approver
+  sees them. Risk paths also still gate promotion (`auto_promote`).
+  `auto_merge` and the risk paths live in `loop.json`, itself a risk path
+  owned in `CODEOWNERS`, so no builder or worker can loosen them. With
+  `auto_merge` on, a review that wrongly reports no findings can merge a
+  change outside the risk paths; that is the trade a repo makes by
+  turning it on (Clark, 2026-12-14: a person approves only what is risky
+  or held).
 - The approval is a review approval or a `loop:approve-merge` label from
   a user in `humans`, or dashboard Approve merge, of the reviewed head.
   The label names no sha, so the tick replays it only when it was added
@@ -401,9 +417,12 @@ cleanly there.
    draft, so the builder's next "ready for review" is a fresh signal.
 5. The builder pushes fixes and marks the PR ready again → `review`,
    launch review on the new head.
-6. A review with no findings → `awaiting-merge`, `chuck/loop` pending
-   ("waiting for human approval"), with or without risk paths.
-7. A human approves that exact head (see "Who can merge").
+6. A review with no findings, when nothing holds the PR (see "Who can
+   merge"), → step 8. When something holds it (a risk path, `auto_merge`
+   off, a review comment that does not say "No issues found", a review
+   skill not run, a check already failed) → `awaiting-merge`,
+   `chuck/loop` pending ("waiting for human approval", naming each hold).
+7. Only for a held PR: a human approves that exact head.
 8. chuck sets `chuck/loop` success on that head and merges (`merging`,
    enable auto-merge or merge directly). Validate and promote run as
    before, with prod approval as configured.
@@ -491,7 +510,7 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   counts, so a consumer's ruleset requires no approving reviews beyond
   code-owner review of `.claude/**` and `.github/**`, whose owner is a
   person. The merge gate is the `chuck/loop` check, which turns `success`
-  only on a human approval.
+  on a clean review that nothing holds, or on a human approval.
 
 The new effects are `convert_to_draft` (GraphQL
 `convertPullRequestToDraft`) and `disable_auto_merge` (GraphQL
@@ -840,6 +859,7 @@ secrets). Strict decoding, every error reported at once, as today.
   "wip_limit": 1,
   "merge_method": "SQUASH",
   "auto_advance": false,
+  "auto_merge": false,
   "auto_promote": false,
   "ratchet": true,
   "builders": ["tinker"],
@@ -982,10 +1002,10 @@ prompts, caps, risk paths, wall clocks.
 
 ### Phase 2: event driven, human promotion
 
-`auto_advance: true`. Every merge waits for a human approval of the
-reviewed head, in every phase; `auto_merge` is removed with build and
-sweep, whose verdict was the only thing it let through. Every prod
-promotion goes through `awaiting-prod-approval`.
+`auto_advance: true`, then `auto_merge: true` once reviews have proved
+out: a clean review that nothing holds merges with no person, and a
+person approves only held PRs (risk paths and the rest; see "Who can
+merge"). Every prod promotion goes through `awaiting-prod-approval`.
 
 ### Phase 3: auto-promote
 
@@ -1029,7 +1049,7 @@ executes nothing", routes and policy declarations, and per-tier budget
 rules go. New invariants: state is committed before effects; workers
 never hold chuck's App token or a Claude credential; no worker token
 carries `statuses`; the `chuck/loop` status is set `success` only on a
-human merge approval; the validator token is read-only; prompts carry
+reviewed head that nothing holds or a human approved; the validator token is read-only; prompts carry
 feedback only from `humans`; `awaiting-approval` is
 always a human gate; `loop.json` is a risk path; evidence is never served
 inline except as sniffed image or plain-text types; additive migrations
@@ -1045,7 +1065,7 @@ pushes to a builder's branch; a builder's events count only as the
 handoff, by numeric id, and a builder is never a human; no worker token
 carries `contents` write; after approval the criteria are
 `items.criteria`, never the live issue. Removing build and sweep rewords three
-invariants: `chuck/loop` turns `success` only on a human approval of the
-reviewed head and is withdrawn when the item leaves `merging` unmerged;
-every merge waits for that approval; and prompts carry feedback only
+invariants: `chuck/loop` turns `success` only on the reviewed head, on a
+clean review that nothing holds or on a human approval, and is withdrawn
+when the item leaves `merging` unmerged; and prompts carry feedback only
 from `humans`, since the sweep's App findings comment is gone.

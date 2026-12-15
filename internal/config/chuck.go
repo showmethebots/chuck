@@ -35,7 +35,7 @@ type Chuck struct {
 }
 
 // Human is a GitHub user chuck trusts: dashboard login, labels that start
-// or approve stages, feedback that reaches a prompt. The numeric id is the
+// or approve stages and merges. The numeric id is the
 // identity; logins can be renamed and reused.
 type Human struct {
 	ID int64 `yaml:"id"`
@@ -242,10 +242,6 @@ func (c *Chuck) validate() error {
 	return p.err()
 }
 
-// BuildBranchPrefix is where chuck's own build stage names its branches
-// (loop.BuildBranch). No builder's branch_prefix may overlap it.
-const BuildBranchPrefix = "loop/"
-
 // MaxBuilders caps builders in chuck.yaml and in a loop.json; the
 // schema's maxItems agrees.
 const MaxBuilders = 20
@@ -258,7 +254,7 @@ var builderNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 // validateBuilders checks builders: every id is a positive number listed
 // once and no bot is also a human (a builder's comment must never count
 // as a person's), and every branch prefix is a branch path ending in "/"
-// that overlaps neither another builder's nor chuck's own, so a branch
+// that overlaps no other builder's, so a branch
 // names at most one writer.
 func (c *Chuck) validateBuilders(p *problems, humans map[int64]bool) {
 	if len(c.Builders) > MaxBuilders {
@@ -291,9 +287,6 @@ func (c *Chuck) validateBuilders(p *problems, humans map[int64]bool) {
 		if !validBranchPrefix(b.BranchPrefix) {
 			p.add("%s.branch_prefix: want a branch path ending in \"/\", like \"tinker/\", got %q", at, b.BranchPrefix)
 			continue
-		}
-		if overlaps(b.BranchPrefix, BuildBranchPrefix) {
-			p.add("%s.branch_prefix: %q overlaps chuck's own build branches (%s)", at, b.BranchPrefix, BuildBranchPrefix)
 		}
 		for j, o := range c.Builders[:i] {
 			if validBranchPrefix(o.BranchPrefix) && overlaps(b.BranchPrefix, o.BranchPrefix) {

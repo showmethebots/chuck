@@ -46,7 +46,7 @@ func confineChild(t *testing.T) {
 	uid, _ := strconv.Atoi(nobody.Uid)
 	gid, _ := strconv.Atoi(nobody.Gid)
 
-	f := newFakeChuck(t, baseSpec("build"))
+	f := newFakeChuck(t, baseSpec("review"))
 	f.spec.Egress = []string{"allowed.invalid"}
 	base := origin(t)
 	claude := fakeClaude(t, `id -u > "$HOME/uid"

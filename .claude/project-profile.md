@@ -163,7 +163,7 @@ is `contents: read`, so a fork PR can't reach either credential. The
 `hook-ranges` workflow runs only on a schedule or by dispatch, never on a
 PR. Its token can write issues only (contents stay read), it pushes no
 branch, it doesn't keep checkout credentials, and it can't open or approve PRs: "Allow GitHub Actions to
-create and approve pull requests" stays off, so no workflow can satisfy the
+create and approve pull requests" stays off, so no workflow can satisfy a
 human merge approval.
 
 Once the loop is on, the dashboard (`internal/web`) is a third inbound
@@ -223,22 +223,14 @@ checked again). Once `review_rounds` reviews have run, marking it ready
 again sends it to `needs-human` instead. Later parts of #73 (builder
 pushes, retargets, nudges) extend this as they land. Comments chuck posts
 can quote a worker's words, so it defuses `@` mentions and escapes the
-hidden-marker opener in them. Feedback reaches a build or sweep prompt only
-from `humans` and chuck's App, decided by numeric user id in
-`worker.Trusted` before the prompt is built. App text counts only as
-sweep's review findings: the one App comment at the review verdict's
-`comment_url`, when `reviewed_sha` is the head being swept. Any worker's
-token can edit an App comment, so the review verdict reports the sha256
-of the body as posted, chuck records it only if the comment still matches
-when it accepts the verdict, and a missing, edited or unrecorded findings
-comment escalates the sweep. Build gets no
-App text, and every other App comment or review, including chuck's
-mentions, is left out because every worker posts as the App. Everything left out is recorded
-in `ignored_feedback`. The filter governs only the prompt chuck builds: a
-worker can still read any comment itself with its token or the public
-API, so the controls behind it are the fresh review of the head, the
-risk-path hold and, once its proxy enforces, the limit on where a worker
-can connect (report-only today; see `## Known gaps`).
+hidden-marker opener in them. No stage prompt carries comment text: with
+build and sweep gone (#73) chuck passes no feedback to a worker, and no
+worker token writes `contents`. A worker can still read any comment
+itself with its token or the public API, so the controls behind it are the fresh review of the head, the
+holds that send a clean review to a human (a risk path, a review comment that does not say "No issues
+found" at the head, a skill not run, a check already failed, `auto_merge` off) and, once its proxy enforces, the limit on where a worker can connect (report-only today; see
+`## Known gaps`). With `auto_merge` on, a prompt-injected review that reports no findings can
+merge a change outside the risk paths: that is the trade a repo makes when it turns it on.
 
 Workers are the second inbound path. `/api/runs/{id}/spec`, `/token`,
 `/verdict` and the Claude proxy under `/anthropic/` are public routes authenticated only by the run's own token (32
@@ -268,7 +260,7 @@ one-hour TTL.
 The loop is on only when every `${VAR}` in `config/chuck.yaml` resolves;
 until then deliveries are stored as handled and nothing acts on them. The loop's own model (GitHub App tokens scoped
 per worker run, the `chuck/loop` status only chuck can set, the Claude
-proxy, the `humans` allowlist for dashboard logins and trusted feedback) is
+proxy, the `humans` allowlist for dashboard logins, labels and approvals) is
 in the spec's "Identities", "Who can merge", "The Claude proxy" and
 "Trusted text" sections, and this model is rewritten as each piece lands.
 
@@ -361,6 +353,15 @@ which `make deploy` sends to Fly's remote builder.
   `chuck-workers` closes every port but tcp 443 and DNS, with no
   destination limit. #68 hardens the proxy's private-range check before
   it enforces. Until then, give validate throwaway test credentials only.
+- **accepted:** with `auto_merge` on in a repo's `loop.json`, a clean
+  fresh review merges a pull request that changes no risk path with no
+  person (Clark, 2026-12-14). A prompt-injected review that reports no
+  findings can therefore merge such a change; risk paths, a comment that
+  does not say "No issues found" at the head, a skill not run and a check
+  already failed still hold it for a human. A non-required check that
+  fails after the review does not: consumer repos must require every
+  check that should block a merge. `auto_merge` is off
+  unless a repo sets it.
 - **open:** Docker base images (`Dockerfile`, `deploy/worker.Dockerfile`) use
   mutable tags, not digests. This was recorded when the Phase 0 scaffold was
   committed.
