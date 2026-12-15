@@ -186,7 +186,10 @@ func (p *Pages) fail(w http.ResponseWriter, r *http.Request, err error) {
 type repoRow struct {
 	Repo                        memory.Repo
 	Active, Queued, Escalations int
-	SpendUSD                    float64
+	// Unstaffed counts approved items waiting because the repo's
+	// loop.json names no builder: the sign the repo needs one.
+	Unstaffed int
+	SpendUSD  float64
 }
 
 type openRun struct {
@@ -208,7 +211,7 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	byRepo := map[int64]memory.Repo{}
-	var rows []repoRow
+	var rows, unstaffed []repoRow
 	for _, rp := range repos {
 		byRepo[rp.ID] = rp
 		items, err := p.Store.Items(ctx, rp.ID)
@@ -221,9 +224,11 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case loop.State(it.State).Active():
 				row.Active++
-			case it.State == "ready":
+			case it.State == string(loop.StateReady):
 				row.Queued++
-			case it.State == "needs-human":
+			case it.State == string(loop.StateUnstaffed):
+				row.Unstaffed++
+			case it.State == string(loop.StateNeedsHuman):
 				row.Escalations++
 			}
 		}
@@ -233,6 +238,9 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rows = append(rows, row)
+		if row.Unstaffed > 0 {
+			unstaffed = append(unstaffed, row)
+		}
 	}
 	runs, err := p.Store.OpenRuns(ctx)
 	if err != nil {
@@ -248,7 +256,7 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 		}
 		open = append(open, openRun{Run: run, Item: it, Repo: byRepo[it.RepoID]})
 	}
-	p.render(w, r, "home", "chuck", map[string]any{"Repos": rows, "Running": open,
+	p.render(w, r, "home", "chuck", map[string]any{"Repos": rows, "Unstaffed": unstaffed, "Running": open,
 		"CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused")})
 }
 

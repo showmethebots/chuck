@@ -394,3 +394,44 @@ func TestRepoPageBoundsTheGitHubRead(t *testing.T) {
 		t.Fatalf("GitHub read deadline %v (set %v), want within %v", d.deadline.Sub(start), d.ok, issuesTimeout)
 	}
 }
+
+func TestHomeNamesReposThatNeedABuilder(t *testing.T) {
+	f := newPagesFixture(t)
+	f.seed()
+	if body := f.get("/").Body.String(); strings.Contains(body, "Needs a builder") {
+		t.Error("home names a repo as needing a builder with nothing unstaffed")
+	}
+	ctx := context.Background()
+	other, err := f.store.RepoByName(ctx, "showmethebots", "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := f.clock()
+	if _, err := f.store.Commit(ctx, at,
+		memory.Change{New: &memory.Item{RepoID: other.ID, Kind: memory.KindIssue, Number: 2, Title: "Waiting " + hostile}, To: "unstaffed", InputKind: "tick", Reason: "the repo's loop.json names no builder", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: other.ID, Kind: memory.KindIssue, Number: 3, Title: "Also waiting"}, To: "unstaffed", InputKind: "tick", Actor: "chuck"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.get("/")
+	checkPageHeaders(t, "/", rec)
+	body := rec.Body.String()
+	section, _, ok := strings.Cut(body, "</section>")
+	if !ok || !strings.Contains(section, "Needs a builder") {
+		t.Fatalf("home has no needs-a-builder section:\n%s", body)
+	}
+	if !strings.Contains(section, `<a href="/r/showmethebots/other">showmethebots/other</a>: 2 unstaffed`) {
+		t.Errorf("section does not name showmethebots/other with 2 unstaffed:\n%s", section)
+	}
+	if strings.Contains(section, "showmethebots/demos") {
+		t.Error("section names a repo with nothing unstaffed")
+	}
+	// The repos table counts them too, apart from queued, and flags the row.
+	if !strings.Contains(body, `<tr class="attention">
+  <td><a href="/r/showmethebots/other">`) {
+		t.Error("the other repo's row is not flagged for attention")
+	}
+	if !strings.Contains(body, "<td>0</td><td>2</td><td>0</td>") {
+		t.Errorf("the other repo's row lacks queued 0, unstaffed 2, escalations 0:\n%s", body)
+	}
+}
