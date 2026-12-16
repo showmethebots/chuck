@@ -71,7 +71,10 @@ true, not before.
   and records each result there, stopping at the first failure. A failed
   effect never rolls the state back; the tick retries the item's newest
   row, abandons an effect after three failing ticks and escalates the
-  item. So every effect must be safe to run twice: a merge re-reads the
+  item. The exception is withdrawing approval: it attempts both the failure
+  status and disabling auto-merge even if one fails, logs a persistent
+  failure and keeps retrying, including on closed PRs. Unfinished cleanup
+  travels to the newest row. Every effect must be safe to run twice: a merge re-reads the
   PR and is never retried once the head has moved from the reviewed sha.
 - **A worker's commands run confined, never as root.** `chuck-worker`
   starts as root only to build the egress namespace and proxy

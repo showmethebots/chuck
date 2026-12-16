@@ -267,7 +267,7 @@ func TestTransitionTable(t *testing.T) {
 			moves: []string{"pr#13:needs-human"}, reason: "merged outside the loop"},
 		{name: "closed before merge", item: pr(13, 12, StateMerging),
 			in: webhook("pull_request", "closed", nil), moves: []string{"pr#13:closed"},
-			effects: []string{"withdraw_approval:failure", "disable_auto_merge"}},
+			effects: []string{"withdraw_approval:failure"}},
 		{name: "human push at round cap", item: pr(13, 12, StateChangesRequested),
 			in:    withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA = newHead }), Facts{Attempts: map[config.Stage]int{config.StageReview: 3}}),
 			moves: []string{"pr#13:needs-human"}, effects: []string{"disable_auto_merge"}, reason: "3 of 3"},

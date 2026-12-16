@@ -717,8 +717,9 @@ builds a prompt, and the prompt never sees the rest:
   name. Everything else is omitted from the prompt and listed on the item
   page as "ignored feedback" with the author.
 - `issues.labeled` and `pull_request.labeled` transition only when the
-  sender is in `humans`, and `pull_request.synchronize` only when the
-  sender is in `humans` or is the item's builder, as the table says.
+  sender is in `humans`. For `pull_request.synchronize`, a human can start
+  a review, the item's builder goes back to draft, and any other sender
+  escalates an active review or merge to `needs-human`, as the table says.
 - The issue body itself is read by intake whoever wrote it; that is what
   `awaiting-approval` is for.
 - After approval, the criteria are the snapshot in `items.criteria`, not

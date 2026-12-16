@@ -95,18 +95,22 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitio
 	case loop.EffectMention:
 		return e.mention(ctx, rc, ef, transitionID, idx)
 	case loop.EffectDisableAutoMerge:
-		pr, err := rc.api.PullRequest(ctx, n)
-		if err != nil {
+		if err := disableAutoMerge(ctx, rc, n); err != nil {
 			return failed(err)
 		}
-		if pr.AutoMerge == nil || pr.State != "open" {
-			return ok("auto-merge already off")
+		return ok("auto-merge off")
+	case loop.EffectWithdrawApproval:
+		// One cleanup effect: neither control should wait for the other
+		// to recover. An error from either blocks subsequent work.
+		var statusErr error
+		if ef.SHA != "" {
+			statusErr = rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, "")
 		}
-		if err := rc.api.DisableAutoMerge(ctx, pr.NodeID); err != nil {
+		if err := errors.Join(statusErr, disableAutoMerge(ctx, rc, n)); err != nil {
 			return failed(err)
 		}
-		return ok("auto-merge disabled")
-	case loop.EffectSetStatus, loop.EffectWithdrawApproval:
+		return ok("auto-merge off; approval withdrawn at " + short(ef.SHA))
+	case loop.EffectSetStatus:
 		if ef.SHA == "" {
 			return outcome{status: statusAbandoned, detail: "no sha to set chuck/loop on"}
 		}
@@ -340,6 +344,14 @@ func quote(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+func disableAutoMerge(ctx context.Context, rc *repoCtx, number int) error {
+	pr, err := rc.api.PullRequest(ctx, number)
+	if err != nil || pr.AutoMerge == nil || pr.State != "open" {
+		return err
+	}
+	return rc.api.DisableAutoMerge(ctx, pr.NodeID)
+}
+
 // mergeTarget checks again immediately before both success and merge.
 // Either effect can be retried after a push, retarget or config change.
 func (e *Engine) mergeTarget(ctx context.Context, rc *repoCtx, ef loop.Effect) (github.PR, *outcome) {
@@ -486,7 +498,13 @@ func (e *Engine) retryEffects(ctx context.Context, rc *repoCtx, it memory.Item) 
 		escalate := o.escalate
 		if rs[i].Result.Status == statusFailed {
 			rs[i].Result.Ticks++
-			if rs[i].Result.Ticks >= EscalateAfter {
+			if rs[i].Kind == loop.EffectWithdrawApproval {
+				// A green status can be reused even after the PR closes.
+				// Never abandon revocation or rely on escalating a terminal item.
+				if rs[i].Result.Ticks == EscalateAfter {
+					e.Log.Error("approval withdrawal still failing; will keep retrying", "item", it.ID, "sha", rs[i].SHA, "err", rs[i].Result.Error)
+				}
+			} else if rs[i].Result.Ticks >= EscalateAfter {
 				rs[i].Result.Status = statusAbandoned
 				escalate = fmt.Sprintf("%s failed %d ticks running: %s", rs[i].Kind, rs[i].Result.Ticks, rs[i].Result.Error)
 			}

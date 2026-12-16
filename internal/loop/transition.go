@@ -87,7 +87,7 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 	c := Change{Item: it, To: to, Reason: reason}
 	if to == StateNeedsHuman {
 		c.EscalatedFrom = it.State
-		if it.State == StateNeedsHuman || it.State == "" {
+		if it.State == StateNeedsHuman || it.State == "" || (it.State == StateAwaitingMerge && it.EscalatedFrom == StateMerging) {
 			c.EscalatedFrom = it.EscalatedFrom
 		}
 	}
@@ -102,9 +102,14 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 	// close or an engine escalation, before any cosmetic effects.
 	if it.State == StateMerging && to != StateMerged && to != StateMerging {
 		t.effect(Effect{Kind: EffectWithdrawApproval, Item: key, Status: StatusFailure, Text: "approval withdrawn"})
-		t.effect(Effect{Kind: EffectDisableAutoMerge, Item: key})
 	}
-	t.effect(Effect{Kind: EffectStateLabel, Item: key, State: to})
+	label := Effect{Kind: EffectStateLabel, Item: key, State: to}
+	if to == StateReview && t.f.PR != nil {
+		// Every handoff has a label effect, even a manually stepped
+		// review with no launch yet. Record the accepted head there.
+		label.SHA = t.f.PR.HeadSHA
+	}
+	t.effect(label)
 	if launch {
 		if stage, ok := stageFor(to); ok {
 			if t.cfg.AutoAdvance {
@@ -445,8 +450,8 @@ func (t *txn) laterRound(item *Item, w WebhookInput) {
 }
 
 // changesRequested sends a builder's PR back to its builder. The PR goes
-// to draft, so only the builder marking it ready again starts the next
-// round. No chuck/loop status is set, so the head cannot merge.
+// to draft. The builder marks it ready again to start another round;
+// a human push can also start one within the review limit.
 func (t *txn) changesRequested(it Item, reason string) {
 	t.move(it, StateChangesRequested, reason, false)
 	t.effect(Effect{Kind: EffectConvertToDraft, Item: it.Key()})
@@ -471,6 +476,20 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		t.skip("push is not for the current head")
 		return
 	}
+	// A ready event may beat synchronize for the very same commit.
+	// Only the assigned builder gets this handoff exception.
+	b, builder := t.repo.builderByBot(w.SenderID)
+	assigned := builder && b.Name == item.Builder
+	if assigned && w.Action == "synchronize" && w.SHA != "" {
+		accepted := t.f.ReviewedSHA
+		if item.State == StateReview {
+			accepted = t.f.ReviewHead
+		}
+		if accepted == w.SHA {
+			t.skip("builder push already handed off for review")
+			return
+		}
+	}
 	if item.State != StateMerging { // move withdraws approval and disables auto-merge there
 		t.effect(Effect{Kind: EffectDisableAutoMerge, Item: item.Key()})
 	}
@@ -487,7 +506,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 				Text: "waiting for review of the new head"})
 		}
 	default:
-		if b, ok := t.repo.builderByBot(w.SenderID); ok && b.Name == item.Builder {
+		if assigned {
 			t.changesRequested(*item, "head moved; mark ready when done")
 			return
 		}
@@ -503,6 +522,9 @@ func (t *txn) prClosed(item *Item, w WebhookInput) {
 	if item.State.Terminal() {
 		t.skip("PR already %s", item.State)
 		return
+	}
+	if t.f.OpenRun != nil && t.f.OpenRun.Stage == config.StageReview {
+		t.effect(Effect{Kind: EffectDestroyMachine, Item: item.Key(), RunID: t.f.OpenRun.ID})
 	}
 	issue := t.f.Linked
 	if !w.Merged {
@@ -970,7 +992,11 @@ func (t *txn) runStage(item *Item, stage config.Stage) {
 	}
 	c := Change{Item: *item, To: item.State, Reason: "run " + string(stage)}
 	t.res.Changes = append(t.res.Changes, c)
-	t.effect(Effect{Kind: EffectLaunch, Item: item.Key(), Stage: stage})
+	launch := Effect{Kind: EffectLaunch, Item: item.Key(), Stage: stage}
+	if stage == config.StageReview && t.f.PR != nil {
+		launch.SHA = t.f.PR.HeadSHA
+	}
+	t.effect(launch)
 	t.res.Reason = c.Reason
 }
 
@@ -1015,6 +1041,9 @@ func (t *txn) requeue(item *Item) {
 		}
 		const reason = "re-queued; a fresh merge approval is required"
 		t.move(*item, StateAwaitingMerge, reason, false)
+		// Preserve the origin if opening this gate itself escalates:
+		// the next re-queue must retry pending, not bypass a failure.
+		t.fixEscalation(item.Key(), StateMerging)
 		t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: pr.HeadSHA, Status: StatusPending, Text: reason})
 		return
 	}

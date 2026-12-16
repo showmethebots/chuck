@@ -246,6 +246,8 @@ type Facts struct {
 	// exactly one.
 	Claims []int
 	PR     *PRFacts
+	// The head already accepted for this review, including a pending launch.
+	ReviewHead string
 	// The head the last review verdict reported.
 	ReviewedSHA string
 	// The PR's base branch when that review launched (runs.base_ref),

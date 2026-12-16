@@ -11,6 +11,50 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
+func TestLateBuilderPushAndReviewClose(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		fx, _ := handoffFixture(t)
+		body := prEvent(13, tinkerBot, false)
+		fx.deliver("pull_request", "ready_for_review", body)
+		run := openRun(t, fx, fx.item("pr", 13).ID, "review")
+		fx.deliver("pull_request", "synchronize", body)
+		if fx.state("pr", 13) != "review" || len(fx.lnch.destroyed) != 0 {
+			t.Fatal("late push cancelled fresh review")
+		}
+		if merged {
+			body = strings.Replace(body, `"draft":false`, `"draft":false,"merged":true`, 1)
+		}
+		fx.deliver("pull_request", "closed", body)
+		if r, err := fx.store.RunByID(fx.ctx, run.ID); err != nil || r.Status != memory.RunCancelled || !slices.Equal(fx.lnch.destroyed, []int64{run.ID}) {
+			t.Fatalf("close merged=%v: run=%s err=%v destroyed=%v", merged, r.Status, err, fx.lnch.destroyed)
+		}
+	}
+}
+
+func TestRepeatRequeueReopensTheGate(t *testing.T) {
+	fx, _ := approvedFixture(t)
+	fx.now = fx.now.Add(48 * time.Hour)
+	fx.tick()
+	requeue := func() {
+		if _, err := fx.e.Act(fx.ctx, fx.repo.ID, "pr", 13, loop.DashboardInput{Action: loop.ActionRequeue, Actor: "human", ActorID: human}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.gh.setFail("SetStatus", errBoom)
+	requeue()
+	for i := 0; i < EscalateAfter; i++ {
+		fx.tick()
+	}
+	if fx.state("pr", 13) != "needs-human" {
+		t.Fatal("failed pending did not escalate")
+	}
+	fx.gh.setFail("SetStatus", nil)
+	requeue()
+	if !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success", head + " failure", head + " pending"}) {
+		t.Fatalf("statuses %v", fx.gh.setStatus)
+	}
+}
+
 func TestReviewInvalidation(t *testing.T) {
 	for _, tc := range []struct {
 		name, action, changes string
@@ -109,8 +153,14 @@ func TestWithdrawalSurvivesSupersedingClose(t *testing.T) {
 	if fx.state("pr", 13) != "changes-requested" {
 		t.Fatal("expected retarget to send PR back")
 	}
+	if pr.AutoMerge != nil {
+		t.Fatal("status failure blocked disabling auto-merge")
+	}
 	pr.State = "closed"
 	fx.deliver("pull_request", "closed", prEvent(13, tinkerBot, false))
+	for i := 0; i <= EscalateAfter; i++ {
+		fx.tick()
+	}
 	fx.gh.setFail("SetStatus", nil)
 	fx.tick()
 	if fx.state("pr", 13) != "closed" || !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success", head + " failure"}) {
