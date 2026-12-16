@@ -349,7 +349,7 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 		if outcome.escalate != "" {
 			// The escalation is a newer row for the item; it supersedes
 			// whatever this commit left unrun.
-			e.escalateKey(ctx, rc, ef.Item, outcome.escalate)
+			e.escalateKey(ctx, rc, ef.Item, outcome.escalate, outcome.movedHead)
 			break
 		}
 		if rec.Result.Status == statusFailed {
@@ -371,18 +371,26 @@ func hasChange(cs []loop.Change, k loop.Key) bool {
 }
 
 // escalateKey escalates an item by key after an effect asked for it.
-func (e *Engine) escalateKey(ctx context.Context, rc *repoCtx, k loop.Key, reason string) {
+func (e *Engine) escalateKey(ctx context.Context, rc *repoCtx, k loop.Key, reason, movedHead string) {
 	it, err := e.Store.ItemByNumber(ctx, rc.row.ID, k.Kind, k.Number)
 	if err != nil {
 		e.Log.Error("escalate", "repo", rc.loop.FullName, "item", fmt.Sprintf("%s#%d", k.Kind, k.Number), "err", err.Error())
 		return
 	}
-	e.escalate(ctx, rc, it, reason)
+	e.commitEscalation(ctx, rc, it, reason, movedHead)
 }
 
 // escalate moves an item to needs-human for a reason the engine found.
 func (e *Engine) escalate(ctx context.Context, rc *repoCtx, it memory.Item, reason string) {
-	res := loop.Escalate(*toLoop(&it), rc.cfg, reason)
+	e.commitEscalation(ctx, rc, it, reason, "")
+}
+
+func (e *Engine) commitEscalation(ctx context.Context, rc *repoCtx, it memory.Item, reason, movedHead string) {
+	item := toLoop(&it)
+	res := loop.Escalate(*item, rc.cfg, reason)
+	if movedHead != "" {
+		res.MarkUnattributedPush(item.Key(), movedHead)
+	}
 	if len(res.Changes) == 0 {
 		e.Log.Warn("not escalated", "repo", rc.loop.FullName, "item", it.ID, "why", res.Reason, "reason", reason)
 		return

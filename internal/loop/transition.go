@@ -474,7 +474,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 	assigned := builder && b.Name == item.Builder
 	switch {
 	case item.State == StateNeedsHuman && w.Action == "synchronize" && w.SHA != "" &&
-		w.SHA == t.f.UnattributedHead && t.f.PR != nil && t.f.PR.Open && w.SHA == t.f.PR.HeadSHA:
+		t.f.UnattributedHead != "" && t.f.PR != nil && t.f.PR.Open && w.SHA == t.f.PR.HeadSHA:
 		// The earlier notification saw this head but could not name its
 		// pusher. Only its own signed event can resolve that escalation.
 		if (!assigned && !humanPush) || t.active >= t.cfg.WIPLimit {
@@ -489,7 +489,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 	}
 	// Ready may arrive before a push or retarget already covered by the
 	// accepted revision. Compare against the live base, not the edit's
-	// destination. Only the assigned builder gets the push exception.
+	// destination. Only the assigned builder and humans get the push exception.
 	var unattributed string
 	acceptedHead, acceptedBase := t.f.ReviewedSHA, t.f.ReviewedBase
 	if item.State == StateReview {
@@ -506,7 +506,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		humanPush, assigned = false, false
 	}
 	if pr := t.f.PR; pr != nil && acceptedBase != "" && acceptedBase == pr.BaseRef {
-		if w.Action == "edited" || (assigned && w.SHA != "" && w.SHA == acceptedHead) {
+		if w.Action == "edited" || ((assigned || humanPush) && item.State != StateChangesRequested && w.SHA != "" && w.SHA == acceptedHead) {
 			t.skip("revision already handed off for review")
 			return
 		}
@@ -522,11 +522,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		t.returnForHandoff(*item, "base changed; mark ready when done")
 	case unattributed != "":
 		t.move(*item, StateNeedsHuman, "head moved; waiting for the current push to identify its sender", false)
-		for i, ef := range t.res.Effects {
-			if ef.Kind == EffectStateLabel && ef.Item == item.Key() {
-				t.res.Effects[i].SHA = unattributed
-			}
-		}
+		t.res.MarkUnattributedPush(item.Key(), unattributed)
 	case humanPush && t.f.PR != nil && t.f.PR.Draft:
 		const reason = "human push on a draft; the assigned builder must mark the PR ready for review"
 		t.returnForHandoff(*item, reason)
@@ -1194,6 +1190,17 @@ func Escalate(item Item, cfg *config.Loop, reason string) Result {
 	t := &txn{cfg: cfg, item: item}
 	t.move(item, StateNeedsHuman, reason, false)
 	return t.res
+}
+
+// MarkUnattributedPush distinguishes a push observed before its delivery
+// from an ordinary human hold. Store the observation on the durable label
+// effect, whether it came from a webhook, the tick or a merge recheck.
+func (r *Result) MarkUnattributedPush(key Key, head string) {
+	for i, ef := range r.Effects {
+		if ef.Kind == EffectStateLabel && ef.State == StateNeedsHuman && ef.Item == key {
+			r.Effects[i].SHA = head
+		}
+	}
 }
 
 // StateLabel is the loop:* label that mirrors a state on GitHub.

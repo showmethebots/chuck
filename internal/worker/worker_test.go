@@ -86,6 +86,9 @@ func TestReviewLaunchPinsRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, err := fx.store.OpenRun(fx.ctx, req.Item.ID)
+	if !strings.Contains(run.Prompt, "Accepted head SHA: "+req.ReviewHead) || !strings.Contains(run.Prompt, `Accepted base branch: "trunk"`) {
+		t.Error("review prompt missing accepted revision")
+	}
 	if err != nil || run.Ref != req.ReviewHead || run.BaseRef != req.ReviewBase || run.Attempt != 1 {
 		t.Fatalf("review ref %q base %q attempt %d err %v", run.Ref, run.BaseRef, run.Attempt, err)
 	}
@@ -196,9 +199,10 @@ func TestNoWorkerTokenCarriesStatusesAndValidateIsReadOnly(t *testing.T) {
 	fx.api.prs[14] = openPR(14)
 	for _, stage := range config.Stages {
 		kind, n := memory.KindIssue, 12
-		if stage == config.StageValidate {
+		switch stage {
+		case config.StageValidate:
 			kind, n = memory.KindPR, 13
-		} else if stage == config.StageReview {
+		case config.StageReview:
 			kind, n = memory.KindPR, 14
 		}
 		it, err := fx.store.ItemByNumber(fx.ctx, fx.repo.ID, kind, n)

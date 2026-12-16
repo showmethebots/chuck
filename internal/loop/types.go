@@ -249,8 +249,8 @@ type Facts struct {
 	PR     *PRFacts
 	// The revision accepted for this review, including a pending launch.
 	ReviewHead, ReviewBase string
-	// A newer live head seen while processing an older push. Only its
-	// own signed delivery can resolve this particular escalation.
+	// A head change without a matching push delivery caused this
+	// escalation. A signed delivery for the live head can resolve it.
 	UnattributedHead string
 	// The head the last review verdict reported.
 	ReviewedSHA string

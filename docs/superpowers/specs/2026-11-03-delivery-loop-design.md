@@ -295,7 +295,7 @@ A handoff names the head SHA and base branch in the signed delivery. Both
 must still match GitHub, including at manual launch, retry and verdict.
 Review workers check out the accepted commit SHA, not a moving branch.
 A human push on a draft waits for the builder to mark it ready. Delayed
-builder pushes and base edits already covered by that handoff do nothing.
+builder or human pushes and base edits already covered by that handoff do nothing.
 
 Leaving `merging` without merging withdraws approval with `failure` on the
 original SHA and disables auto-merge. Re-queue from that escalation can
@@ -371,9 +371,10 @@ that:
   a user in `humans`, or dashboard Approve merge, of the reviewed head.
   The label names no sha, so the tick replays it only when it was added
   after the PR reached `awaiting-merge`; one left from an earlier head
-  approves nothing. Approval of any other sha is ignored. A human push
-  resets the status to pending and relaunches review below the round
-  limit; at the limit it goes to `needs-human`. A push by anyone
+  approves nothing. Approval of any other sha is ignored. A new human push
+  on a ready PR resets the status to pending and relaunches review below
+  the round limit; at the limit it goes to `needs-human`. A draft waits
+  for the builder to mark it ready instead. A push by anyone
   else leaves the new head with no `chuck/loop` status, so it cannot
   merge.
 - chuck sets `chuck/loop` `success`, and enables auto-merge, only when
@@ -390,7 +391,7 @@ that:
   the recorded approval. A missed retarget gets the same base check. If
   the head moved without a matching delivery, chuck escalates instead of
   guessing who pushed. A later signed delivery from the assigned builder
-  or a human for that exact live head can resolve this escalation if WIP
+  or a human for the latest live head can resolve this escalation if WIP
   allows. Approval records missing the base also escalate;
   a missing SHA leaves withdrawal visibly incomplete.
 - `.claude/**` and `.github/**` are owned in `CODEOWNERS` and the ruleset
@@ -489,7 +490,8 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   PR to draft, "head moved; mark ready when done". No `chuck/loop` status
   is set on the new head, so it cannot merge. A review verdict whose
   `reviewed_sha` is no longer the head → `changes-requested` the same way.
-  A push by a human → `review` below the round limit, `needs-human` at it.
+  A new human push on a ready PR → `review` below the round limit,
+  `needs-human` at it. On a draft, wait for the builder's ready event.
   A push by anyone else
   (another App, or a user not in `humans`) → `needs-human`, auto-merge
   off and no `chuck/loop` status on the new head, rather than waiting out

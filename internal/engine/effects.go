@@ -71,6 +71,7 @@ type outcome struct {
 	status, detail string
 	err            error
 	escalate       string // non-empty: escalate the effect's item with this reason
+	movedHead      string // merge check found a push before its signed delivery
 }
 
 func (o outcome) result(at time.Time, prev effectResult) effectResult {
@@ -380,7 +381,7 @@ func (e *Engine) mergeTarget(ctx context.Context, rc *repoCtx, ef loop.Effect) (
 		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
 	case ef.SHA == "" || pr.Head.SHA != ef.SHA:
 		reason := fmt.Sprintf("not merged: the head moved from %s to %s after the review cleared it", short(ef.SHA), short(pr.Head.SHA))
-		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
+		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason, movedHead: pr.Head.SHA}
 	case ef.BaseRef == "" || pr.Base.Ref != ef.BaseRef || pr.Base.Ref != rc.cfg.DefaultBranch:
 		const reason = "not merged: the base changed or was not recorded at approval"
 		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
@@ -566,7 +567,7 @@ func (e *Engine) retryEffects(ctx context.Context, rc *repoCtx, it memory.Item) 
 			return
 		}
 		if escalate != "" {
-			e.escalateKey(ctx, rc, rs[i].Item, escalate)
+			e.escalateKey(ctx, rc, rs[i].Item, escalate, o.movedHead)
 			return
 		}
 		if rs[i].Result.Status == statusFailed {

@@ -322,6 +322,7 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 			}
 			// A branch can move again between this read and worker checkout.
 			p.ref, p.baseRef = pr.Head.SHA, pr.Base.Ref
+			p.context.SHA, p.context.BaseRef = p.ref, p.baseRef
 		}
 		if req.Stage == config.StageValidate {
 			if !pr.Merged || pr.MergeSHA == "" {

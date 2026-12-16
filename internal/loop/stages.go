@@ -29,7 +29,8 @@ type Context struct {
 	Issue   int
 	PR      int
 	Attempt int    // attempt, or review round for review
-	SHA     string // validate: the deployed commit
+	SHA     string // review: accepted head; validate: deployed commit
+	BaseRef string // review: accepted base branch
 
 	// Validate.
 	DevURL     string
@@ -64,6 +65,8 @@ func Prompt(s config.Stage, c Context) (string, error) {
 	}
 	if s == config.StageReview {
 		line("Review round", fmt.Sprint(attempt))
+		line("Accepted head SHA", c.SHA)
+		line("Accepted base branch", fmt.Sprintf("%q", c.BaseRef))
 	} else {
 		line("Attempt", fmt.Sprint(attempt))
 	}

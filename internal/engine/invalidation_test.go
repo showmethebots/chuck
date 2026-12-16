@@ -100,6 +100,7 @@ func TestLateBuilderPushAndReviewClose(t *testing.T) {
 		fx.deliver("pull_request", "ready_for_review", body)
 		run := openRun(t, fx, fx.item("pr", 13).ID, "review")
 		fx.deliver("pull_request", "synchronize", body)
+		fx.deliver("pull_request", "synchronize", prEvent(13, human, true))
 		if fx.state("pr", 13) != "review" || len(fx.lnch.destroyed) != 0 {
 			t.Fatal("late push cancelled fresh review")
 		}
@@ -311,6 +312,39 @@ func TestConsecutivePushes(t *testing.T) {
 		want := map[int64]string{tinkerBot: "changes-requested", human: "review", stranger: "needs-human"}[sender]
 		if state := fx.state("pr", 13); state != want || pr.Draft != (sender == tinkerBot) {
 			t.Fatalf("sender %d: state %s draft %t", sender, state, pr.Draft)
+		}
+	}
+}
+
+func TestPushAfterDriftEscalation(t *testing.T) {
+	for _, mergeCheck := range []bool{false, true} {
+		fx, pr := approvedFixture(t)
+		pr.Head.SHA = strings.Repeat("3", 40)
+		if mergeCheck {
+			rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := loop.Key{Kind: "pr", Number: 13}
+			_, stop := fx.e.mergeTarget(fx.ctx, rc, loop.Effect{Item: key, SHA: head, BaseRef: "main"})
+			if stop == nil || stop.movedHead != pr.Head.SHA {
+				t.Fatal("merge check missed drift")
+			}
+			fx.e.escalateKey(fx.ctx, rc, key, stop.escalate, stop.movedHead)
+		} else {
+			fx.tick()
+		}
+		if fx.state("pr", 13) != "needs-human" || pr.AutoMerge != nil {
+			t.Fatal("missed drift escalation")
+		}
+		pr.Head.SHA = newHead
+		fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, tinkerBot, false), head, strings.Repeat("3", 40), 1))
+		if fx.state("pr", 13) != "needs-human" {
+			t.Fatal("obsolete delivery resolved drift")
+		}
+		fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, tinkerBot, false), head, newHead, 1))
+		if fx.state("pr", 13) != "changes-requested" || !pr.Draft {
+			t.Fatal("latest verified push did not resolve drift")
 		}
 	}
 }
