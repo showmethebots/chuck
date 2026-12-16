@@ -30,8 +30,9 @@ type effectRecord struct {
 	Result effectResult `json:"result"`
 	// Withdrawal attempts both controls even on partial failure. Keep
 	// successful steps across retries and superseding transitions.
-	StatusWithdrawn bool `json:"status_withdrawn,omitempty"`
-	AutoMergeOff    bool `json:"auto_merge_off,omitempty"`
+	WithdrawalID    int64 `json:"withdrawal_id,omitempty"` // original transition, even after supersession
+	StatusWithdrawn bool  `json:"status_withdrawn,omitempty"`
+	AutoMergeOff    bool  `json:"auto_merge_off,omitempty"`
 }
 
 type effectResult struct {
@@ -112,7 +113,14 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 		if ef.SHA == "" {
 			statusErr = errors.New("cannot withdraw approval: no approved SHA in transition history")
 		} else if !rec.StatusWithdrawn {
-			statusErr = rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, "")
+			if rec.WithdrawalID == 0 {
+				rec.WithdrawalID = transitionID
+			}
+			var replaced bool
+			replaced, statusErr = e.newerGate(ctx, rc.row.ID, rec)
+			if statusErr == nil && !replaced {
+				statusErr = rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, "")
+			}
 			rec.StatusWithdrawn = statusErr == nil
 		}
 		if !rec.AutoMergeOff {
@@ -163,7 +171,7 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 			API: rc.api, ReviewHead: ef.SHA, ReviewBase: ef.BaseRef})
 		var esc *Escalation
 		if errors.As(err, &esc) {
-			return outcome{status: statusAbandoned, detail: esc.Reason, escalate: esc.Reason}
+			return outcome{status: statusAbandoned, detail: esc.Reason, escalate: esc.Reason, movedHead: esc.MovedHead}
 		}
 		if err != nil {
 			return failed(err)
@@ -376,12 +384,12 @@ func (e *Engine) mergeTarget(ctx context.Context, rc *repoCtx, ef loop.Effect) (
 		return pr, &outcome{status: statusOK, detail: "already merged"}
 	case pr.State != "open":
 		return pr, &outcome{status: statusAbandoned, detail: "PR is closed"}
-	case pr.Draft:
-		const reason = "not merged: PR is a draft; mark it ready before approval"
-		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
 	case ef.SHA == "" || pr.Head.SHA != ef.SHA:
 		reason := fmt.Sprintf("not merged: the head moved from %s to %s after the review cleared it", short(ef.SHA), short(pr.Head.SHA))
 		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason, movedHead: pr.Head.SHA}
+	case pr.Draft:
+		const reason = "not merged: PR is a draft; mark it ready before approval"
+		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
 	case ef.BaseRef == "" || pr.Base.Ref != ef.BaseRef || pr.Base.Ref != rc.cfg.DefaultBranch:
 		const reason = "not merged: the base changed or was not recorded at approval"
 		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
@@ -423,6 +431,40 @@ func (e *Engine) toDraft(ctx context.Context, rc *repoCtx, ef loop.Effect) outco
 		return failed(err)
 	}
 	return ok("converted to draft")
+}
+
+// newerGate protects another PR's independently established gate on the
+// same commit. A later transition alone isn't enough: its status write
+// must have succeeded. Calls run under the engine's single-writer lock.
+func (e *Engine) newerGate(ctx context.Context, repoID int64, withdrawal *effectRecord) (bool, error) {
+	items, err := e.Store.Items(ctx, repoID)
+	if err != nil {
+		return false, err
+	}
+	for _, it := range items {
+		if it.Kind != memory.KindPR || it.Number == withdrawal.Item.Number ||
+			(it.State != string(loop.StateAwaitingMerge) && it.State != string(loop.StateMerging)) {
+			continue
+		}
+		tr, err := e.Store.LatestTransition(ctx, it.ID)
+		if err != nil {
+			return false, err
+		}
+		if tr.ID <= withdrawal.WithdrawalID {
+			continue
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			return false, err
+		}
+		for _, r := range rs {
+			if r.Kind == loop.EffectSetStatus && r.SHA == withdrawal.SHA && r.Result.Status == statusOK &&
+				(r.Status == loop.StatusPending || r.Status == loop.StatusSuccess) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // approvalTarget normally finds the approval on the current merging
@@ -487,6 +529,9 @@ func (e *Engine) reviewCleanup(ctx context.Context, changes []loop.Change, effec
 			switch r.Kind {
 			case loop.EffectWithdrawApproval, loop.EffectDisableAutoMerge, loop.EffectDestroyMachine:
 				if r.Result.open() && !slices.Contains(effects, r.Effect) {
+					if r.Kind == loop.EffectWithdrawApproval && r.WithdrawalID == 0 {
+						r.WithdrawalID = tr.ID
+					}
 					pending = append(pending, r)
 				}
 			}

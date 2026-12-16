@@ -49,6 +49,20 @@ func TestVerdictCannotSubstituteNewHead(t *testing.T) {
 	}
 }
 
+func TestFailedReviewAfterPush(t *testing.T) {
+	fx, pr := handoffFixture(t)
+	fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	run := openRun(t, fx, fx.item("pr", 13).ID, "review")
+	pr.Head.SHA = newHead
+	v := &loop.Verdict{Review: &loop.ReviewVerdict{Outcome: "failed", Summary: "head changed"}}
+	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: v}, memory.RunEnd{Status: "finished"}); err != nil {
+		t.Fatal(err)
+	}
+	if !pr.Draft || fx.state("pr", 13) != "changes-requested" {
+		t.Fatal("failed review masked revision drift")
+	}
+}
+
 func TestManualReviewKeepsHandoff(t *testing.T) {
 	for _, moved := range []bool{false, true} {
 		fx, pr := handoffFixture(t)
@@ -321,6 +335,7 @@ func TestPushAfterDriftEscalation(t *testing.T) {
 		fx, pr := approvedFixture(t)
 		pr.Head.SHA = strings.Repeat("3", 40)
 		if mergeCheck {
+			pr.Draft = true // head drift must take precedence over draft
 			rc, err := fx.e.openRepo(fx.ctx, fx.repo)
 			if err != nil {
 				t.Fatal(err)
@@ -346,6 +361,51 @@ func TestPushAfterDriftEscalation(t *testing.T) {
 		if fx.state("pr", 13) != "changes-requested" || !pr.Draft {
 			t.Fatal("latest verified push did not resolve drift")
 		}
+	}
+}
+
+func TestPushWaitsForCapacity(t *testing.T) {
+	fx, pr := approvedFixture(t)
+	pr.Head.SHA = newHead
+	fx.tick()
+	fx.gh.openPR(21, 20)
+	busy := fx.seed("pr", 21, 20, "review")
+	fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, tinkerBot, false), head, newHead, 1))
+	fx.tick()
+	if fx.state("pr", 13) != "needs-human" || pr.Draft {
+		t.Fatal("push exceeded WIP")
+	}
+	if _, err := fx.store.Commit(fx.ctx, fx.now, memory.Change{ItemID: busy.ID, From: "review", To: "closed", InputKind: "dashboard", Actor: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	fx.tick()
+	if fx.state("pr", 13) != "changes-requested" || !pr.Draft {
+		t.Fatal("verified push was lost while waiting for WIP")
+	}
+}
+
+func TestWithdrawalRespectsNewerGate(t *testing.T) {
+	fx, pr := approvedFixture(t)
+	fx.gh.setFail("SetStatus", errBoom)
+	pr.State = "closed"
+	fx.deliver("pull_request", "closed", prEvent(13, tinkerBot, false))
+	fx.gh.setFail("SetStatus", nil)
+	// Another PR opens a new gate on the same SHA before the retry.
+	it := fx.seed("pr", 14, 12, "review")
+	fx.gh.openPR(14, 12)
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := *toLoop(&it)
+	res := loop.Result{Changes: []loop.Change{{Item: item, To: loop.StateAwaitingMerge}}, Effects: []loop.Effect{{Kind: loop.EffectSetStatus, Item: item.Key(), SHA: head, Status: loop.StatusPending}}}
+	if err := fx.e.commit(fx.ctx, rc, res, meta{kind: "verdict", actor: "test"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	fx.e.retryEffects(fx.ctx, rc, fx.item("pr", 13))
+	_, rs := fx.latestEffects("pr", 13)
+	if rs[0].Result.Status != statusOK || !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success", head + " pending"}) {
+		t.Fatalf("withdrawal %+v, statuses %v", rs[0], fx.gh.setStatus)
 	}
 }
 

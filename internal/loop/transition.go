@@ -477,8 +477,20 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		t.f.UnattributedHead != "" && t.f.PR != nil && t.f.PR.Open && w.SHA == t.f.PR.HeadSHA:
 		// The earlier notification saw this head but could not name its
 		// pusher. Only its own signed event can resolve that escalation.
-		if (!assigned && !humanPush) || t.active >= t.cfg.WIPLimit {
-			t.skip("push still needs a human or a free review slot")
+		if !assigned && !humanPush {
+			t.skip("push still needs a human")
+			return
+		}
+		if t.active >= t.cfg.WIPLimit {
+			// Keep the verified sender on a same-state row. Reconciliation
+			// rechecks the live head, permissions and capacity on every tick.
+			if t.f.DeferredPusher == w.SenderID && t.f.UnattributedHead == w.SHA {
+				t.skip("push waiting for WIP")
+				return
+			}
+			t.res.Reason = "verified push waiting for WIP"
+			t.res.Changes = append(t.res.Changes, Change{Item: *item, To: item.State, EscalatedFrom: item.EscalatedFrom, Reason: t.res.Reason})
+			t.effect(Effect{Kind: EffectStateLabel, Item: item.Key(), State: item.State, SHA: w.SHA, DeferredPusher: w.SenderID})
 			return
 		}
 	case item.State == StateReview, item.State == StateAwaitingMerge, item.State == StateMerging:
@@ -756,12 +768,12 @@ func (t *txn) reviewMoved() bool {
 
 func (t *txn) reviewVerdict(v *ReviewVerdict) {
 	it := t.item
-	if v == nil || v.Outcome != "posted" {
-		t.move(it, StateNeedsHuman, "review failed", false)
-		return
-	}
 	if t.reviewMoved() {
 		t.returnForHandoff(it, "head or base changed since handoff; mark ready when done")
+		return
+	}
+	if v == nil || v.Outcome != "posted" {
+		t.move(it, StateNeedsHuman, "review failed", false)
 		return
 	}
 	// The sha the review reports is checked against GitHub's head here, so
@@ -1078,6 +1090,10 @@ func (t *txn) requeue(item *Item) {
 	// same branch; cancel the run first.
 	if t.f.OpenRun != nil {
 		t.skip("run %d is still open; cancel it before re-queueing", t.f.OpenRun.ID)
+		return
+	}
+	if t.f.UnattributedHead != "" {
+		t.skip("waiting for a signed push and a free review slot")
 		return
 	}
 	if to == StateMerging {

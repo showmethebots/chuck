@@ -317,7 +317,10 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 			return p, err
 		}
 		if req.Stage == config.StageReview {
-			if pr.State != "open" || pr.Draft || (req.ReviewHead != "" && (req.ReviewHead != pr.Head.SHA || req.ReviewBase != pr.Base.Ref)) {
+			if pr.State == "open" && req.ReviewHead != "" && req.ReviewHead != pr.Head.SHA {
+				return p, &engine.Escalation{Reason: "head moved before review launch; waiting for the current push", MovedHead: pr.Head.SHA}
+			}
+			if pr.State != "open" || pr.Draft || (req.ReviewBase != "" && req.ReviewBase != pr.Base.Ref) {
 				return p, &engine.Escalation{Reason: "review launch: PR is no longer ready on the accepted head and base"}
 			}
 			// A branch can move again between this read and worker checkout.

@@ -163,7 +163,7 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 		}
 		for _, r := range rs {
 			if r.Kind == loop.EffectStateLabel && r.State == loop.StateNeedsHuman {
-				f.UnattributedHead = r.SHA
+				f.UnattributedHead, f.DeferredPusher = r.SHA, r.DeferredPusher
 				break
 			}
 			if (r.Kind == loop.EffectStateLabel || r.Kind == loop.EffectLaunch) && r.SHA != "" {

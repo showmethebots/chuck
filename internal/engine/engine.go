@@ -49,7 +49,10 @@ type LaunchRequest struct {
 // Escalation is an error a Launcher returns when the launch must not be
 // retried and a human has to act, such as the spend cap. The launch effect
 // is abandoned and the item goes to needs-human with Reason.
-type Escalation struct{ Reason string }
+type Escalation struct {
+	Reason    string
+	MovedHead string // a launch observed a different revision before its webhook
+}
 
 func (e *Escalation) Error() string { return e.Reason }
 

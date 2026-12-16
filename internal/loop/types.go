@@ -252,6 +252,7 @@ type Facts struct {
 	// A head change without a matching push delivery caused this
 	// escalation. A signed delivery for the live head can resolve it.
 	UnattributedHead string
+	DeferredPusher   int64 // verified push on that head waiting for WIP
 	// The head the last review verdict reported.
 	ReviewedSHA string
 	// The PR's base branch when that review launched (runs.base_ref),
@@ -351,16 +352,17 @@ const (
 
 // Effect is one thing the executor does after committing the changes.
 type Effect struct {
-	Kind     EffectKind   `json:"kind"`
-	Item     Key          `json:"item"`
-	State    State        `json:"state,omitempty"`
-	Stage    config.Stage `json:"stage,omitempty"`
-	SHA      string       `json:"sha,omitempty"`
-	BaseRef  string       `json:"base_ref,omitempty"` // reviewed base for green status and merge retries
-	Status   string       `json:"status,omitempty"`
-	Text     string       `json:"text,omitempty"`
-	Workflow string       `json:"workflow,omitempty"`
-	RunID    int64        `json:"run_id,omitempty"`
+	Kind           EffectKind   `json:"kind"`
+	Item           Key          `json:"item"`
+	State          State        `json:"state,omitempty"`
+	Stage          config.Stage `json:"stage,omitempty"`
+	SHA            string       `json:"sha,omitempty"`
+	DeferredPusher int64        `json:"deferred_pusher,omitempty"`
+	BaseRef        string       `json:"base_ref,omitempty"` // reviewed base for green status and merge retries
+	Status         string       `json:"status,omitempty"`
+	Text           string       `json:"text,omitempty"`
+	Workflow       string       `json:"workflow,omitempty"`
+	RunID          int64        `json:"run_id,omitempty"`
 }
 
 // Result is what Transition decided. With no Changes, nothing moves and

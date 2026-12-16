@@ -257,6 +257,7 @@ them. Every row below applies to every repo.
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
+| clean review verdict or human approval | PR is a draft | → `changes-requested` for a fresh ready handoff, or `needs-human` without a builder; only a non-draft can proceed to merge |
 | verdict review `posted`, `findings_count` > 0 | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, nothing holds it (see "Who can merge") | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, something holds it | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval: " and each hold) |
@@ -323,7 +324,9 @@ After three ticks without success the item escalates, except for withdrawal
 of merge approval. That effect tries both the failure status on the original
 commit and disabling auto-merge, even if one fails. It logs persistent
 failure at three ticks and keeps retrying only unfinished steps, carrying
-them to newer transitions even after closure.
+them to newer transitions even after closure. An older withdrawal must not
+replace a newer gate on another PR for the same commit once chuck has
+successfully written that gate's pending or success status.
 
 `auto_advance: false` turns every `Launch` into `items.pending_stage`; the
 dashboard shows a Run button, which submits a `RunStage` input. That is
@@ -391,8 +394,9 @@ that:
   the recorded approval. A missed retarget gets the same base check. If
   the head moved without a matching delivery, chuck escalates instead of
   guessing who pushed. A later signed delivery from the assigned builder
-  or a human for the latest live head can resolve this escalation if WIP
-  allows. Approval records missing the base also escalate;
+  or a human for the latest live head can resolve this escalation. If WIP
+  is full, retain the verified sender and SHA and recheck them on the tick.
+  Approval records missing the base also escalate;
   a missing SHA leaves withdrawal visibly incomplete.
 - `.claude/**` and `.github/**` are owned in `CODEOWNERS` and the ruleset
   requires code-owner review. This makes a human review of a `loop.json`

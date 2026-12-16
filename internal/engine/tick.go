@@ -390,6 +390,20 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 		}
 	}
 	switch state {
+	case loop.StateNeedsHuman:
+		tr, err := e.Store.LatestTransition(ctx, it.ID)
+		if err != nil {
+			return err
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			if r.Kind == loop.EffectStateLabel && r.DeferredPusher != 0 && r.SHA == pr.Head.SHA {
+				return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request", Action: "synchronize", Number: it.Number, SenderID: r.DeferredPusher, SHA: r.SHA})
+			}
+		}
 	case loop.StateMerging:
 		// A lost synchronize or edited delivery must not leave a green
 		// status on a stale revision. We cannot infer the pusher here.
