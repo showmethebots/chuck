@@ -113,7 +113,7 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 	if launch {
 		if stage, ok := stageFor(to); ok {
 			if t.cfg.AutoAdvance {
-				t.effect(Effect{Kind: EffectLaunch, Item: key, Stage: stage})
+				t.effect(Effect{Kind: EffectLaunch, Item: key, Stage: stage, SHA: label.SHA, BaseRef: label.BaseRef})
 			} else {
 				c.PendingStage = stage
 			}
@@ -314,6 +314,8 @@ func (t *txn) approveMerge(item *Item, sha string) {
 	switch {
 	case pr == nil || !pr.Open:
 		t.skip("PR is not open")
+	case pr.Draft:
+		t.returnForHandoff(*item, "PR is a draft; mark ready before approval")
 	case sha == "" || sha != pr.HeadSHA:
 		t.skip("approval is for %s, not the head %s", short(sha), short(pr.HeadSHA))
 	case sha != t.f.ReviewedSHA:
@@ -324,7 +326,7 @@ func (t *txn) approveMerge(item *Item, sha string) {
 		// A retarget whose edited delivery was missed: never merge
 		// anywhere but the default branch, and never a diff the review
 		// did not see.
-		t.wrongBase(*item, "approved, but "+t.baseProblem(pr, t.f.ReviewedBase))
+		t.returnForHandoff(*item, "approved, but "+t.baseProblem(pr, t.f.ReviewedBase))
 	default:
 		t.move(*item, StateMerging, "merge approved for "+short(sha), false)
 		t.approveHead(*item, pr, "approved by a human")
@@ -468,7 +470,17 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		return
 	}
 	humanPush := human && w.Action == "synchronize"
+	b, builder := t.repo.builderByBot(w.SenderID)
+	assigned := builder && b.Name == item.Builder
 	switch {
+	case item.State == StateNeedsHuman && w.Action == "synchronize" && w.SHA != "" &&
+		w.SHA == t.f.UnattributedHead && t.f.PR != nil && t.f.PR.Open && w.SHA == t.f.PR.HeadSHA:
+		// The earlier notification saw this head but could not name its
+		// pusher. Only its own signed event can resolve that escalation.
+		if (!assigned && !humanPush) || t.active >= t.cfg.WIPLimit {
+			t.skip("push still needs a human or a free review slot")
+			return
+		}
 	case item.State == StateReview, item.State == StateAwaitingMerge, item.State == StateMerging:
 	case item.State == StateChangesRequested && humanPush:
 	default:
@@ -478,8 +490,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 	// Ready may arrive before a push or retarget already covered by the
 	// accepted revision. Compare against the live base, not the edit's
 	// destination. Only the assigned builder gets the push exception.
-	b, builder := t.repo.builderByBot(w.SenderID)
-	assigned := builder && b.Name == item.Builder
+	var unattributed string
 	acceptedHead, acceptedBase := t.f.ReviewedSHA, t.f.ReviewedBase
 	if item.State == StateReview {
 		acceptedHead, acceptedBase = t.f.ReviewHead, t.f.ReviewBase
@@ -491,6 +502,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		}
 		// A different live revision needs attention, but the old delivery
 		// cannot identify its sender, even if that delivery was human.
+		unattributed = pr.HeadSHA
 		humanPush, assigned = false, false
 	}
 	if pr := t.f.PR; pr != nil && acceptedBase != "" && acceptedBase == pr.BaseRef {
@@ -507,7 +519,20 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 	}
 	switch {
 	case w.Action == "edited":
-		t.wrongBase(*item, "base changed; mark ready when done")
+		t.returnForHandoff(*item, "base changed; mark ready when done")
+	case unattributed != "":
+		t.move(*item, StateNeedsHuman, "head moved; waiting for the current push to identify its sender", false)
+		for i, ef := range t.res.Effects {
+			if ef.Kind == EffectStateLabel && ef.Item == item.Key() {
+				t.res.Effects[i].SHA = unattributed
+			}
+		}
+	case humanPush && t.f.PR != nil && t.f.PR.Draft:
+		const reason = "human push on a draft; the assigned builder must mark the PR ready for review"
+		t.returnForHandoff(*item, reason)
+		if item.Builder != "" {
+			t.effect(Effect{Kind: EffectMention, Item: item.Key(), State: StateChangesRequested, Text: reason})
+		}
 	case humanPush:
 		t.reviewAgain("pushed by a human")
 		if t.res.Changes[0].To == StateReview {
@@ -654,7 +679,7 @@ func (t *txn) verdict(v VerdictInput) {
 	if v.SameAttempt {
 		// Relaunch is not a handoff. Only re-record a matching revision.
 		if v.Stage == config.StageReview && t.reviewMoved() {
-			t.wrongBase(it, "head or base changed before review retry; mark ready when done")
+			t.returnForHandoff(it, "head or base changed before review retry; mark ready when done")
 			return
 		}
 		t.move(it, it.State, "relaunch as the same attempt: "+v.Err, true)
@@ -740,7 +765,7 @@ func (t *txn) reviewVerdict(v *ReviewVerdict) {
 		return
 	}
 	if t.reviewMoved() {
-		t.wrongBase(it, "head or base changed since handoff; mark ready when done")
+		t.returnForHandoff(it, "head or base changed since handoff; mark ready when done")
 		return
 	}
 	// The sha the review reports is checked against GitHub's head here, so
@@ -787,12 +812,16 @@ func (t *txn) readyToMerge(it Item, pr *PRFacts, v *ReviewVerdict) {
 		t.move(it, StateNeedsHuman, "review clean, but the PR is not open", false)
 		return
 	}
+	if pr.Draft {
+		t.returnForHandoff(it, "review clean, but the PR is a draft; mark ready when done")
+		return
+	}
 	reviewedBase := ""
 	if t.f.OpenRun != nil {
 		reviewedBase = t.f.OpenRun.BaseRef
 	}
 	if why := t.baseProblem(pr, reviewedBase); why != "" {
-		t.wrongBase(it, "review clean, but "+why)
+		t.returnForHandoff(it, "review clean, but "+why)
 		return
 	}
 	if held := t.holds(pr, v); len(held) > 0 {
@@ -856,9 +885,9 @@ func (t *txn) baseProblem(pr *PRFacts, reviewedBase string) string {
 	return ""
 }
 
-// wrongBase sends a PR on the wrong base back to its builder, or to a
+// returnForHandoff sends a PR needing a fresh handoff to its builder, or a
 // human when it has none.
-func (t *txn) wrongBase(it Item, reason string) {
+func (t *txn) returnForHandoff(it Item, reason string) {
 	if it.Builder == "" {
 		t.move(it, StateNeedsHuman, reason, false)
 		return
@@ -1020,7 +1049,7 @@ func (t *txn) runStage(item *Item, stage config.Stage) {
 	launch := Effect{Kind: EffectLaunch, Item: item.Key(), Stage: stage}
 	if stage == config.StageReview {
 		if t.reviewMoved() {
-			t.wrongBase(*item, "head or base changed before manual review; mark ready when done")
+			t.returnForHandoff(*item, "head or base changed before manual review; mark ready when done")
 			return
 		}
 		launch.SHA, launch.BaseRef = t.f.ReviewHead, t.f.ReviewBase

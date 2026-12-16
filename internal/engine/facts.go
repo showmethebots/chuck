@@ -152,7 +152,7 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 	case !errors.Is(err, memory.ErrNotFound):
 		return f, err
 	}
-	if state == loop.StateReview {
+	if state == loop.StateReview || state == loop.StateNeedsHuman {
 		tr, err := e.Store.LatestTransition(ctx, item.ID)
 		if err != nil {
 			return f, err
@@ -162,6 +162,10 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 			return f, err
 		}
 		for _, r := range rs {
+			if r.Kind == loop.EffectStateLabel && r.State == loop.StateNeedsHuman {
+				f.UnattributedHead = r.SHA
+				break
+			}
 			if (r.Kind == loop.EffectStateLabel || r.Kind == loop.EffectLaunch) && r.SHA != "" {
 				f.ReviewHead, f.ReviewBase = r.SHA, r.BaseRef
 				break

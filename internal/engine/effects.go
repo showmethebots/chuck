@@ -159,7 +159,7 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 			return failed(errors.New("no worker launcher is configured"))
 		}
 		err = e.Launcher.Launch(ctx, LaunchRequest{Repo: rc.row, Config: rc.cfg, Item: it, Stage: ef.Stage,
-			API: rc.api})
+			API: rc.api, ReviewHead: ef.SHA, ReviewBase: ef.BaseRef})
 		var esc *Escalation
 		if errors.As(err, &esc) {
 			return outcome{status: statusAbandoned, detail: esc.Reason, escalate: esc.Reason}
@@ -375,6 +375,9 @@ func (e *Engine) mergeTarget(ctx context.Context, rc *repoCtx, ef loop.Effect) (
 		return pr, &outcome{status: statusOK, detail: "already merged"}
 	case pr.State != "open":
 		return pr, &outcome{status: statusAbandoned, detail: "PR is closed"}
+	case pr.Draft:
+		const reason = "not merged: PR is a draft; mark it ready before approval"
+		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
 	case ef.SHA == "" || pr.Head.SHA != ef.SHA:
 		reason := fmt.Sprintf("not merged: the head moved from %s to %s after the review cleared it", short(ef.SHA), short(pr.Head.SHA))
 		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}

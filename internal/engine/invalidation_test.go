@@ -299,6 +299,39 @@ func TestApprovalDrift(t *testing.T) {
 	}
 }
 
+func TestConsecutivePushes(t *testing.T) {
+	for _, sender := range []int64{tinkerBot, human, stranger} {
+		fx, pr := approvedFixture(t)
+		pr.Head.SHA = newHead
+		fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, tinkerBot, false), head, strings.Repeat("3", 40), 1))
+		if fx.state("pr", 13) != "needs-human" || pr.AutoMerge != nil || !slices.Contains(fx.gh.setStatus, head+" failure") {
+			t.Fatal("old approval survived push with unknown sender")
+		}
+		fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, sender, false), head, newHead, 1))
+		want := map[int64]string{tinkerBot: "changes-requested", human: "review", stranger: "needs-human"}[sender]
+		if state := fx.state("pr", 13); state != want || pr.Draft != (sender == tinkerBot) {
+			t.Fatalf("sender %d: state %s draft %t", sender, state, pr.Draft)
+		}
+	}
+}
+
+func TestHumanPushOnDraft(t *testing.T) {
+	fx, pr := handoffFixture(t)
+	fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	pr.Head.SHA = newHead
+	fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, tinkerBot, false), head, newHead, 1))
+	pr.Head.SHA = head
+	fx.deliver("pull_request", "synchronize", prEvent(13, human, true))
+	if !pr.Draft || fx.state("pr", 13) != "changes-requested" || len(fx.lnch.launched) != 1 || len(fx.gh.setStatus) != 0 {
+		t.Fatal("human push launched review of draft")
+	}
+	pr.Draft = false
+	fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	if len(fx.lnch.launched) != 2 {
+		t.Fatal("ready did not start next review")
+	}
+}
+
 func TestLegacyRequeueWithdrawal(t *testing.T) {
 	fx, pr := approvedFixture(t)
 	id := fx.item("pr", 13).ID

@@ -316,9 +316,12 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 		if err != nil {
 			return p, err
 		}
-		p.ref = pr.Head.Ref
 		if req.Stage == config.StageReview {
-			p.baseRef = pr.Base.Ref
+			if pr.State != "open" || pr.Draft || (req.ReviewHead != "" && (req.ReviewHead != pr.Head.SHA || req.ReviewBase != pr.Base.Ref)) {
+				return p, &engine.Escalation{Reason: "review launch: PR is no longer ready on the accepted head and base"}
+			}
+			// A branch can move again between this read and worker checkout.
+			p.ref, p.baseRef = pr.Head.SHA, pr.Base.Ref
 		}
 		if req.Stage == config.StageValidate {
 			if !pr.Merged || pr.MergeSHA == "" {

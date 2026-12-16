@@ -264,7 +264,8 @@ them. Every row below applies to every repo.
 | verdict review `posted` | `review`, head moved since launch | → `changes-requested`, convert PR to draft |
 | verdict review `failed` | `review` | → `needs-human` |
 | `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge`, `merging`; current head not already handed off on this base | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status on the new head |
-| `pull_request.synchronize` by a human | `review`, `changes-requested`, `awaiting-merge`, `merging`; rounds < `review_rounds` | → `review`, launch review, disable auto-merge; `chuck/loop` pending on the new head |
+| `pull_request.synchronize` by a human | draft PR with a builder in `review`, `changes-requested`, `awaiting-merge`, `merging` | → `changes-requested`, ask for a ready handoff instead of launching |
+| `pull_request.synchronize` by a human | non-draft in `review`, `changes-requested`, `awaiting-merge`, `merging`; rounds < `review_rounds` | → `review`, launch review, disable auto-merge; `chuck/loop` pending on the new head |
 | `pull_request.synchronize` by a human | same states, rounds ≥ `review_rounds` | → `needs-human`, disable auto-merge |
 | `pull_request.synchronize` by any other sender | `review`, `awaiting-merge`, `merging` | → `needs-human`, "pushed by someone other than the builder or a human", disable auto-merge; no `chuck/loop` status on the new head |
 | `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge`, `merging`; live base differs from the accepted base | → `changes-requested`, convert PR to draft, disable auto-merge; from `merging`, fail `chuck/loop` on the approved commit |
@@ -291,7 +292,9 @@ them. Every row below applies to every repo.
 | anything else | | no transition; reason on the webhook row |
 
 A handoff names the head SHA and base branch in the signed delivery. Both
-must still match GitHub, including at manual launch and verdict. Delayed
+must still match GitHub, including at manual launch, retry and verdict.
+Review workers check out the accepted commit SHA, not a moving branch.
+A human push on a draft waits for the builder to mark it ready. Delayed
 builder pushes and base edits already covered by that handoff do nothing.
 
 Leaving `merging` without merging withdraws approval with `failure` on the
@@ -386,7 +389,9 @@ that:
   commit can merge on it. Each tick checks an open `merging` PR against
   the recorded approval. A missed retarget gets the same base check. If
   the head moved without a matching delivery, chuck escalates instead of
-  guessing who pushed. Approval records missing the base also escalate;
+  guessing who pushed. A later signed delivery from the assigned builder
+  or a human for that exact live head can resolve this escalation if WIP
+  allows. Approval records missing the base also escalate;
   a missing SHA leaves withdrawal visibly incomplete.
 - `.claude/**` and `.github/**` are owned in `CODEOWNERS` and the ruleset
   requires code-owner review. This makes a human review of a `loop.json`

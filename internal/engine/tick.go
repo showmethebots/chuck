@@ -408,7 +408,9 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 		if target.SHA == "" {
 			e.escalate(ctx, rc, it, "cannot find approved SHA in transition history")
 		} else if target.SHA != pr.Head.SHA {
-			e.escalate(ctx, rc, it, "head moved since approval; push sender unknown")
+			// No signed push yet: leave SHA and sender empty. A later
+			// delivery for the live SHA can resolve this escalation.
+			return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request", Action: "synchronize", Number: it.Number})
 		} else if target.BaseRef == "" || (target.BaseRef == pr.Base.Ref && pr.Base.Ref != rc.cfg.DefaultBranch) {
 			e.escalate(ctx, rc, it, "cannot confirm approval on the default base")
 		} else if target.BaseRef != pr.Base.Ref {

@@ -42,6 +42,8 @@ type LaunchRequest struct {
 	Item   memory.Item
 	Stage  config.Stage
 	API    RepoAPI
+	// The accepted revision for a review, including a retried launch.
+	ReviewHead, ReviewBase string
 }
 
 // Escalation is an error a Launcher returns when the launch must not be
