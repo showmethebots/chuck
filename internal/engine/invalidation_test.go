@@ -250,6 +250,82 @@ func TestWithdrawalSurvivesSupersedingClose(t *testing.T) {
 	}
 }
 
+func TestSameAttemptKeepsRevision(t *testing.T) {
+	for _, change := range []string{"head", "base", "neither"} {
+		t.Run(change, func(t *testing.T) {
+			fx, pr := handoffFixture(t)
+			fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+			run := openRun(t, fx, fx.item("pr", 13).ID, "review")
+			switch change {
+			case "head":
+				pr.Head.SHA = newHead
+			case "base":
+				pr.Base.Ref = "other"
+			}
+			if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, SameAttempt: true, Err: "never started"}, memory.RunEnd{Status: "failed"}); err != nil {
+				t.Fatal(err)
+			}
+			if change == "neither" {
+				if len(fx.lnch.launched) != 2 || fx.state("pr", 13) != "review" {
+					t.Fatal("matching review did not retry")
+				}
+			} else if len(fx.lnch.launched) != 1 || !pr.Draft || fx.state("pr", 13) != "changes-requested" {
+				t.Fatal("retry substituted a new revision")
+			}
+		})
+	}
+}
+
+func TestApprovalDrift(t *testing.T) {
+	for _, change := range []string{"late human push", "lost push", "lost retarget"} {
+		t.Run(change, func(t *testing.T) {
+			fx, pr := approvedFixture(t)
+			want := "needs-human"
+			if change == "lost retarget" {
+				pr.Base.Ref = "other"
+				want = "changes-requested"
+			} else {
+				pr.Head.SHA = newHead
+			}
+			if change == "late human push" {
+				fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, human, false), head, strings.Repeat("3", 40), 1))
+			} else {
+				fx.tick()
+			}
+			if fx.state("pr", 13) != want || pr.AutoMerge != nil || !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success", head + " failure"}) {
+				t.Fatalf("state %s auto-merge %v statuses %v", fx.state("pr", 13), pr.AutoMerge, fx.gh.setStatus)
+			}
+		})
+	}
+}
+
+func TestLegacyRequeueWithdrawal(t *testing.T) {
+	fx, pr := approvedFixture(t)
+	id := fx.item("pr", 13).ID
+	for _, states := range [][2]string{{"merging", "needs-human"}, {"needs-human", "merging"}} {
+		if _, err := fx.store.Commit(fx.ctx, fx.now, memory.Change{ItemID: id, From: states[0], To: states[1], InputKind: "dashboard", Actor: "test"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pr.Head.SHA = newHead
+	fx.tick()
+	if pr.AutoMerge != nil || !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success", head + " failure"}) {
+		t.Fatalf("lost original approval: %v", fx.gh.setStatus)
+	}
+}
+
+func TestWithdrawalMissingTarget(t *testing.T) {
+	fx, pr := approvedFixture(t)
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := effectRecord{Effect: loop.Effect{Item: loop.Key{Kind: "pr", Number: 13}, Kind: loop.EffectWithdrawApproval}}
+	if o := fx.e.run(fx.ctx, rc, &rec, 1, 0); o.err == nil || rec.StatusWithdrawn || pr.AutoMerge != nil {
+		t.Fatalf("missing target: %+v, auto-merge %v", o, pr.AutoMerge)
+	}
+}
+
 func TestRequeueNeedsFreshApproval(t *testing.T) {
 	fx, pr := approvedFixture(t)
 	fx.now = fx.now.Add(48 * time.Hour)

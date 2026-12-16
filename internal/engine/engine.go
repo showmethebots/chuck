@@ -61,7 +61,8 @@ type Ratchet interface {
 const defaultTick = 30 * time.Minute
 
 // EscalateAfter is how many ticks an effect may fail, or an item's facts
-// may fail to read, before the item escalates to needs-human.
+// may fail to read, before the item escalates to needs-human. Approval
+// withdrawal logs the failure instead and continues retrying.
 const EscalateAfter = 3
 
 // Engine runs the loop for every enabled repo.

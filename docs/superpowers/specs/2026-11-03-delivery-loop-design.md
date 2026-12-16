@@ -369,7 +369,8 @@ that:
   The label names no sha, so the tick replays it only when it was added
   after the PR reached `awaiting-merge`; one left from an earlier head
   approves nothing. Approval of any other sha is ignored. A human push
-  resets the status to pending and relaunches review. A push by anyone
+  resets the status to pending and relaunches review below the round
+  limit; at the limit it goes to `needs-human`. A push by anyone
   else leaves the new head with no `chuck/loop` status, so it cannot
   merge.
 - chuck sets `chuck/loop` `success`, and enables auto-merge, only when
@@ -382,7 +383,11 @@ that:
   state but `merged` (a push, a retarget, a close, an escalation), chuck
   sets `chuck/loop` failure ("approval withdrawn") on the sha it approved
   and disables auto-merge, so neither that PR nor a new one from the same
-  commit can merge on it.
+  commit can merge on it. Each tick checks an open `merging` PR against
+  the recorded approval. A missed retarget gets the same base check. If
+  the head moved without a matching delivery, chuck escalates instead of
+  guessing who pushed. Approval records missing the base also escalate;
+  a missing SHA leaves withdrawal visibly incomplete.
 - `.claude/**` and `.github/**` are owned in `CODEOWNERS` and the ruleset
   requires code-owner review. This makes a human review of a `loop.json`
   change a GitHub rule rather than a chuck rule, so neither a worker nor a
@@ -475,11 +480,12 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   approve nothing and never reach a prompt. Review prompts carry feedback
   from `humans` only (see "Trusted text").
 - **A push by the builder is not a handoff.** `synchronize` from the
-  builder in `review`, `awaiting-merge` or `merging` → `changes-requested`,
+  builder for a new head in `review`, `awaiting-merge` or `merging` → `changes-requested`,
   PR to draft, "head moved; mark ready when done". No `chuck/loop` status
   is set on the new head, so it cannot merge. A review verdict whose
   `reviewed_sha` is no longer the head → `changes-requested` the same way.
-  A push by a human → `review`, launch review. A push by anyone else
+  A push by a human → `review` below the round limit, `needs-human` at it.
+  A push by anyone else
   (another App, or a user not in `humans`) → `needs-human`, auto-merge
   off and no `chuck/loop` status on the new head, rather than waiting out
   `stale_hours`.
@@ -488,7 +494,8 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   that already holds unreviewed commits against another branch of its
   own, pass review on the small diff, then point the PR at the default
   branch with the same head. `pull_request.edited` with a base change,
-  by any sender, in `review`, `awaiting-merge` or `merging` →
+  by any sender, when the live base still differs from the accepted base
+  in `review`, `awaiting-merge` or `merging` →
   `changes-requested`, PR to draft, "base changed; mark ready when done".
   The next handoff must pass every check above, the base check included,
   and the merge rule in "Who can merge" re-checks the base as well.
@@ -912,7 +919,7 @@ the transition row, idempotent effects are retried on the tick, and
 | GitHub | Duplicate delivery | No-op on the unique delivery id |
 | GitHub | Unexpected event (non-human label, wrong state, fork PR) | No transition; reason on the webhook row |
 | GitHub | PR merged from a state other than `merging` | `needs-human`, "merged outside the loop" |
-| GitHub | API error during an effect | Retried on the tick; escalates after three ticks |
+| GitHub | API error during an effect | Retried on the tick; after three failing ticks approval withdrawal logs and keeps retrying, other effects escalate |
 | GitHub | `loop.json` missing or invalid | Repo shown as config invalid; nothing launches |
 | Worker | Machine never starts | Run failed; relaunched on the tick as the same attempt |
 | Worker | Worker hits its deadline | Posts `error`/`timeout`; the item escalates |

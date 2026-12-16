@@ -57,8 +57,9 @@ true, not before.
   of that exact head, on the same bases, turns it green. Leaving `merging`
   except for `merged` withdraws that success on the original SHA and
   disables auto-merge. Re-queue opens a fresh approval gate, not a merge.
-  A builder's push or a base change sends the PR back to draft; only a
-  human push can start another review without a ready handoff. A review with
+  A builder's push or base change not already covered by the accepted
+  revision sends the PR back to draft. Only a human push below the round
+  limit can start another round without a ready handoff. A review with
   findings sets no status, so the builder fixes them and marks the PR
   ready for the next review. A failure status (findings a sweep left
   before #73) cannot be approved past. A hold is never a model's

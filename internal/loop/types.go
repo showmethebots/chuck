@@ -290,8 +290,8 @@ type PRFacts struct {
 	// LoopStatus is the chuck/loop status on the head: "" when there is
 	// none. Only chuck sets it, so at awaiting-merge "pending" means a
 	// clean review is held for a human's approval (risk paths, auto_merge
-	// off, or another hold), and "failure" that a sweep from before #73
-	// left findings.
+	// off, or another hold). A failure blocks approval: legacy sweep
+	// findings require review; withdrawal must first return to pending.
 	LoopStatus string
 }
 

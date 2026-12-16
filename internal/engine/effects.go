@@ -38,8 +38,8 @@ type effectResult struct {
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
 	Error  string `json:"error,omitempty"`
-	// Ticks counts failed retries on the tick; at EscalateAfter the item
-	// escalates.
+	// Ticks counts failed retries. At EscalateAfter withdrawals log and
+	// continue; other failures escalate.
 	Ticks int    `json:"ticks,omitempty"`
 	At    string `json:"at,omitempty"`
 }
@@ -108,7 +108,9 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 		// One cleanup effect: neither control should wait for the other
 		// to recover. An error from either blocks subsequent work.
 		var statusErr, disableErr error
-		if !rec.StatusWithdrawn && ef.SHA != "" {
+		if ef.SHA == "" {
+			statusErr = errors.New("cannot withdraw approval: no approved SHA in transition history")
+		} else if !rec.StatusWithdrawn {
 			statusErr = rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, "")
 			rec.StatusWithdrawn = statusErr == nil
 		}
@@ -419,6 +421,36 @@ func (e *Engine) toDraft(ctx context.Context, rc *repoCtx, ef loop.Effect) outco
 	return ok("converted to draft")
 }
 
+// approvalTarget normally finds the approval on the current merging
+// row. Before #73 a re-queue could return to merging with only a label;
+// look back to the most recent actual approval in that case.
+func (e *Engine) approvalTarget(ctx context.Context, id int64, latest []effectRecord) (loop.Effect, error) {
+	for _, r := range latest {
+		if r.Kind == loop.EffectEnableAutoMerge {
+			return r.Effect, nil
+		}
+	}
+	history, err := e.Store.Transitions(ctx, id)
+	if err != nil {
+		return loop.Effect{}, err
+	}
+	for i := len(history) - 2; i >= 0; i-- {
+		if history[i].To != string(loop.StateMerging) {
+			continue
+		}
+		rs, err := decodeRecords(history[i].Effects)
+		if err != nil {
+			return loop.Effect{}, err
+		}
+		for _, r := range rs {
+			if r.Kind == loop.EffectEnableAutoMerge {
+				return r.Effect, nil
+			}
+		}
+	}
+	return loop.Effect{}, nil // withdrawal still disables auto-merge and reports the missing SHA
+}
+
 // reviewCleanup binds a withdrawal to the SHA of the previous merge
 // effect, never the current PR head. Even an escalation without GitHub
 // facts has that durable record. Carry unfinished cleanup to the new
@@ -438,14 +470,17 @@ func (e *Engine) reviewCleanup(ctx context.Context, changes []loop.Change, effec
 		if err != nil {
 			return nil, err
 		}
+		for i, ef := range effects {
+			if ef.Item == c.Item.Key() && ef.Kind == loop.EffectWithdrawApproval {
+				target, err := e.approvalTarget(ctx, c.Item.ID, rs)
+				if err != nil {
+					return nil, err
+				}
+				effects[i].SHA = target.SHA
+			}
+		}
 		for _, r := range rs {
 			switch r.Kind {
-			case loop.EffectEnableAutoMerge:
-				for i, ef := range effects {
-					if ef.Item == c.Item.Key() && ef.Kind == loop.EffectWithdrawApproval {
-						effects[i].SHA = r.SHA
-					}
-				}
 			case loop.EffectWithdrawApproval, loop.EffectDisableAutoMerge, loop.EffectDestroyMachine:
 				if r.Result.open() && !slices.Contains(effects, r.Effect) {
 					pending = append(pending, r)

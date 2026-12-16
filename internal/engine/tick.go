@@ -390,6 +390,30 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 		}
 	}
 	switch state {
+	case loop.StateMerging:
+		// A lost synchronize or edited delivery must not leave a green
+		// status on a stale revision. We cannot infer the pusher here.
+		tr, err := e.Store.LatestTransition(ctx, it.ID)
+		if err != nil {
+			return err
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			return err
+		}
+		target, err := e.approvalTarget(ctx, it.ID, rs)
+		if err != nil {
+			return err
+		}
+		if target.SHA == "" {
+			e.escalate(ctx, rc, it, "cannot find approved SHA in transition history")
+		} else if target.SHA != pr.Head.SHA {
+			e.escalate(ctx, rc, it, "head moved since approval; push sender unknown")
+		} else if target.BaseRef == "" || (target.BaseRef == pr.Base.Ref && pr.Base.Ref != rc.cfg.DefaultBranch) {
+			e.escalate(ctx, rc, it, "cannot confirm approval on the default base")
+		} else if target.BaseRef != pr.Base.Ref {
+			return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request", Action: "edited", Number: it.Number, BaseChanged: true})
+		}
 	case loop.StateAwaitingMerge:
 		if pr.State != "open" {
 			return nil

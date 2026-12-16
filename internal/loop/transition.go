@@ -304,8 +304,8 @@ func (t *txn) promote(item *Item) {
 
 // approveMerge is a human's approval of the reviewed head of a PR that a
 // clean review left pending (see holds): chuck/loop turns green on that
-// head and chuck merges it. A PR held by a failure status (findings a
-// sweep left, from before #73) needs a new review, not a human's say-so.
+// head and chuck merges it. Failure blocks approval: sweep findings from
+// before #73 need a new review; withdrawal needs a re-queue to pending.
 func (t *txn) approveMerge(item *Item, sha string) {
 	if !t.is(item, KindPR, StateAwaitingMerge) {
 		return
@@ -475,10 +475,6 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		t.skip("%s in %s", w.Action, item.State)
 		return
 	}
-	if w.Action == "synchronize" && t.f.PR != nil && w.SHA != t.f.PR.HeadSHA {
-		t.skip("push is not for the current head")
-		return
-	}
 	// Ready may arrive before a push or retarget already covered by the
 	// accepted revision. Compare against the live base, not the edit's
 	// destination. Only the assigned builder gets the push exception.
@@ -487,6 +483,15 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 	acceptedHead, acceptedBase := t.f.ReviewedSHA, t.f.ReviewedBase
 	if item.State == StateReview {
 		acceptedHead, acceptedBase = t.f.ReviewHead, t.f.ReviewBase
+	}
+	if pr := t.f.PR; pr != nil && w.Action == "synchronize" && w.SHA != pr.HeadSHA {
+		if item.State == StateChangesRequested || (pr.HeadSHA == acceptedHead && pr.BaseRef == acceptedBase) {
+			t.skip("push is not for the current head")
+			return
+		}
+		// A different live revision needs attention, but the old delivery
+		// cannot identify its sender, even if that delivery was human.
+		humanPush, assigned = false, false
 	}
 	if pr := t.f.PR; pr != nil && acceptedBase != "" && acceptedBase == pr.BaseRef {
 		if w.Action == "edited" || (assigned && w.SHA != "" && w.SHA == acceptedHead) {
@@ -647,6 +652,11 @@ func (t *txn) verdict(v VerdictInput) {
 		return
 	}
 	if v.SameAttempt {
+		// Relaunch is not a handoff. Only re-record a matching revision.
+		if v.Stage == config.StageReview && t.reviewMoved() {
+			t.wrongBase(it, "head or base changed before review retry; mark ready when done")
+			return
+		}
 		t.move(it, it.State, "relaunch as the same attempt: "+v.Err, true)
 		return
 	}
