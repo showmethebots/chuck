@@ -227,7 +227,15 @@ func toLoop(it *memory.Item) *loop.Item {
 // apply decides and commits one input, then runs its effects.
 func (e *Engine) apply(ctx context.Context, rc *repoCtx, item *memory.Item, in loop.Input, m meta) (loop.Result, error) {
 	res := loop.Transition(toLoop(item), rc.loop, rc.cfg, in, e.now())
-	return res, e.commit(ctx, rc, res, m, nil)
+	// Destroying a stale review's Machine alone leaves an open run:
+	// the replacement launch would reuse it and its verdict could win.
+	var ve *verdictEnd
+	for _, ef := range res.Effects {
+		if ef.Kind == loop.EffectDestroyMachine {
+			ve = &verdictEnd{runID: ef.RunID, end: memory.RunEnd{Status: memory.RunCancelled, Reason: res.Reason}}
+		}
+	}
+	return res, e.commit(ctx, rc, res, m, ve)
 }
 
 // verdictEnd ends a run in the same commit as its verdict's changes.
@@ -259,6 +267,14 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 	if len(changes) == 0 && ve == nil {
 		return nil
 	}
+
+	// Bind withdrawals to the approved commit and keep outstanding
+	// cleanup ahead of any replacement effects on the new row.
+	effects, err := e.reviewCleanup(ctx, changes, res.Effects)
+	if err != nil {
+		return err
+	}
+	res.Effects = effects
 
 	// Each item's effects go on its last row of this commit, in order.
 	type slot struct{ row, idx int }
@@ -306,7 +322,6 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 	}
 
 	var done []memory.Committed
-	var err error
 	if ve != nil {
 		done, err = e.Store.CommitVerdict(ctx, now, ve.runID, ve.end, mc...)
 	} else {

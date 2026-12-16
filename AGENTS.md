@@ -54,7 +54,11 @@ true, not before.
   so a consumer repo must require every check that should block a merge.
   Otherwise it sets it pending in
   `awaiting-merge`, naming each hold, and only an approval from `humans`
-  of that exact head, on the same bases, turns it green. A review with
+  of that exact head, on the same bases, turns it green. Leaving `merging`
+  except for `merged` withdraws that success on the original SHA and
+  disables auto-merge. Re-queue opens a fresh approval gate, not a merge.
+  A builder's push or a base change sends the PR back to draft; only a
+  human push can start another review without a ready handoff. A review with
   findings sets no status, so the builder fixes them and marks the PR
   ready for the next review. A failure status (findings a sweep left
   before #73) cannot be approved past. A hold is never a model's

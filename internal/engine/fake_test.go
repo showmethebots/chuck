@@ -403,7 +403,23 @@ func (f *fakeGitHub) AutoMerge(_ context.Context, pr github.PR, sha, method stri
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.merged = append(f.merged, fmt.Sprintf("#%d %s %s", pr.Number, sha, method))
+	f.prs[pr.Number].AutoMerge = &struct{}{}
 	return false, nil
+}
+
+func (f *fakeGitHub) DisableAutoMerge(_ context.Context, nodeID string) error {
+	if err := f.enter("DisableAutoMerge"); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, pr := range f.prs {
+		if pr.NodeID == nodeID {
+			pr.AutoMerge = nil
+			return nil
+		}
+	}
+	return fmt.Errorf("no PR with node id %q", nodeID)
 }
 
 func (f *fakeGitHub) ConvertToDraft(_ context.Context, nodeID string) error {

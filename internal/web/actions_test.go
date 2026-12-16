@@ -139,6 +139,10 @@ func TestButtonsFollowTheState(t *testing.T) {
 	if bs := itemButtons(memory.Repo{}, memory.Item{State: "needs-human"}, nil, ""); bs != nil {
 		t.Errorf("read-only repo: %v", bs)
 	}
+	requeue := itemButtons(rp, memory.Item{Kind: memory.KindPR, State: "needs-human", EscalatedFrom: "merging"}, nil, "")
+	if requeue[0].Label != "Re-queue to awaiting-merge" {
+		t.Errorf("re-queue button: %+v", requeue[0])
+	}
 	bs := itemButtons(rp, memory.Item{Kind: memory.KindPR, State: "awaiting-merge"}, nil, "abc123")
 	if bs[0].SHA != "abc123" || !strings.Contains(bs[0].Confirm, "merges the PR") {
 		t.Errorf("approve merge button: %+v", bs[0])

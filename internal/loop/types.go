@@ -141,14 +141,15 @@ type Input struct {
 // WebhookInput is the part of a GitHub delivery the table reads. The
 // caller maps the payload; Transition trusts only SenderID for identity.
 type WebhookInput struct {
-	Event    string // issues, pull_request, pull_request_review, workflow_run
-	Action   string // labeled, synchronize, closed, submitted, completed
-	Label    string
-	SenderID int64
-	Number   int    // issue or PR number
-	SHA      string // PR head (pull_request), commit_id (review), head_sha (workflow_run)
-	Merged   bool   // pull_request.closed
-	Draft    bool   // pull_request.opened: the PR was opened as a draft
+	Event       string // issues, pull_request, pull_request_review, workflow_run
+	Action      string // labeled, synchronize, closed, submitted, completed
+	Label       string
+	SenderID    int64
+	Number      int    // issue or PR number
+	SHA         string // PR head (pull_request), commit_id (review), head_sha (workflow_run)
+	BaseChanged bool   // pull_request.edited with changes.base
+	Merged      bool   // pull_request.closed
+	Draft       bool   // pull_request.opened: the PR was opened as a draft
 	// pull_request_review.
 	ReviewState string // approved, changes_requested, commented
 	// workflow_run.
@@ -325,6 +326,8 @@ const (
 	EffectLaunch           EffectKind = "launch"
 	EffectSetStatus        EffectKind = "set_status" // chuck/loop on SHA
 	EffectEnableAutoMerge  EffectKind = "enable_auto_merge"
+	EffectDisableAutoMerge EffectKind = "disable_auto_merge"
+	EffectWithdrawApproval EffectKind = "withdraw_approval" // executor binds SHA from the transition into merging
 	EffectDispatchWorkflow EffectKind = "dispatch_workflow"
 	EffectDestroyMachine   EffectKind = "destroy_machine"
 	EffectOpenRatchetIssue EffectKind = "open_ratchet_issue"
@@ -347,6 +350,7 @@ type Effect struct {
 	State    State        `json:"state,omitempty"`
 	Stage    config.Stage `json:"stage,omitempty"`
 	SHA      string       `json:"sha,omitempty"`
+	BaseRef  string       `json:"base_ref,omitempty"` // reviewed base for green status and merge retries
 	Status   string       `json:"status,omitempty"`
 	Text     string       `json:"text,omitempty"`
 	Workflow string       `json:"workflow,omitempty"`

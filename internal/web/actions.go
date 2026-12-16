@@ -56,7 +56,11 @@ func itemButtons(rp memory.Repo, it memory.Item, open *memory.Run, reviewedSHA s
 	case loop.StateNeedsHuman:
 		// A state #73 removed (sweep) is refused by the table, so no button.
 		if it.EscalatedFrom != "" && slices.Contains(loop.States, loop.State(it.EscalatedFrom)) && open == nil {
-			bs = append(bs, button{Action: loop.ActionRequeue, Label: "Re-queue to " + it.EscalatedFrom})
+			to := it.EscalatedFrom
+			if to == string(loop.StateMerging) {
+				to = string(loop.StateAwaitingMerge)
+			}
+			bs = append(bs, button{Action: loop.ActionRequeue, Label: "Re-queue to " + to})
 		}
 		bs = append(bs, button{Action: loop.ActionCloseOut, Label: "Close out",
 			Confirm: "Close this item out of the loop?"})

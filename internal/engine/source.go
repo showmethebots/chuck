@@ -39,6 +39,7 @@ type RepoAPI interface {
 	SetStatus(ctx context.Context, sha, state, description, targetURL string) error
 	DispatchWorkflow(ctx context.Context, workflow, ref string, inputs map[string]string) error
 	AutoMerge(ctx context.Context, pr github.PR, sha, method string) (bool, error)
+	DisableAutoMerge(ctx context.Context, nodeID string) error
 	ConvertToDraft(ctx context.Context, nodeID string) error
 }
 

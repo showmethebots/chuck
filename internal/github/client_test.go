@@ -468,6 +468,27 @@ func TestRevokeToken(t *testing.T) {
 	}
 }
 
+func TestDisableAutoMerge(t *testing.T) {
+	for _, tc := range []struct {
+		response string
+		wantErr  bool
+	}{
+		{`{"data":{"disablePullRequestAutoMerge":{"clientMutationId":null}}}`, false},
+		{`{"errors":[{"message":"refused"}]}`, true},
+	} {
+		f, cl := newClient(t)
+		f.ok("POST /graphql", tc.response)
+		err := cl.DisableAutoMerge(context.Background(), "PR_1")
+		if (err != nil) != tc.wantErr {
+			t.Errorf("err = %v, want error: %v", err, tc.wantErr)
+		}
+		last := f.calls[len(f.calls)-1]
+		if last.Body["variables"].(map[string]any)["id"] != "PR_1" || !strings.Contains(last.Body["query"].(string), "disablePullRequestAutoMerge") {
+			t.Errorf("calls %+v", f.calls)
+		}
+	}
+}
+
 func TestConvertToDraft(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {

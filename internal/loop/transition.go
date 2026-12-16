@@ -98,6 +98,12 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 		t.active++
 	}
 	key := it.Key()
+	// Approval lives on a commit, not the PR. Revoke it even on a
+	// close or an engine escalation, before any cosmetic effects.
+	if it.State == StateMerging && to != StateMerged && to != StateMerging {
+		t.effect(Effect{Kind: EffectWithdrawApproval, Item: key, Status: StatusFailure, Text: "approval withdrawn"})
+		t.effect(Effect{Kind: EffectDisableAutoMerge, Item: key})
+	}
 	t.effect(Effect{Kind: EffectStateLabel, Item: key, State: to})
 	if launch {
 		if stage, ok := stageFor(to); ok {
@@ -253,8 +259,8 @@ func (t *txn) webhook(item *Item, w WebhookInput) {
 		t.approveMerge(item, w.SHA)
 	case w.Event == "pull_request" && (w.Action == "ready_for_review" || w.Action == "opened"):
 		t.handoff(item, w)
-	case w.Event == "pull_request" && w.Action == "synchronize":
-		t.synchronize(item, w, human)
+	case w.Event == "pull_request" && (w.Action == "synchronize" || w.Action == "edited" && w.BaseChanged):
+		t.invalidateReview(item, w, human)
 	case w.Event == "pull_request" && w.Action == "closed":
 		t.prClosed(item, w)
 	case w.Event == "workflow_run" && w.Action == "completed":
@@ -316,9 +322,7 @@ func (t *txn) approveMerge(item *Item, sha string) {
 		t.wrongBase(*item, "approved, but "+t.baseProblem(pr, t.f.ReviewedBase))
 	default:
 		t.move(*item, StateMerging, "merge approved for "+short(sha), false)
-		t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: sha, Status: StatusSuccess,
-			Text: "approved by a human"})
-		t.effect(Effect{Kind: EffectEnableAutoMerge, Item: item.Key(), SHA: sha})
+		t.approveHead(*item, pr, "approved by a human")
 	}
 }
 
@@ -448,31 +452,47 @@ func (t *txn) changesRequested(it Item, reason string) {
 	t.effect(Effect{Kind: EffectConvertToDraft, Item: it.Key()})
 }
 
-func (t *txn) synchronize(item *Item, w WebhookInput, human bool) {
+// invalidateReview handles a push or a retarget. Only a human's push
+// starts another review; a builder hands off by marking the PR ready.
+func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 	if item == nil || item.Kind != KindPR {
 		t.skip("not a loop PR")
 		return
 	}
-	switch item.State {
-	case StateReview, StateAwaitingMerge:
+	humanPush := human && w.Action == "synchronize"
+	switch {
+	case item.State == StateReview, item.State == StateAwaitingMerge, item.State == StateMerging:
+	case item.State == StateChangesRequested && humanPush:
 	default:
-		t.skip("push in %s", item.State)
+		t.skip("%s in %s", w.Action, item.State)
 		return
 	}
-	if !human {
-		// A builder's push gets no status, so its head cannot merge. The
-		// spec's builder-push row (back to changes-requested) comes in a
-		// later #73 PR; until then the item waits and goes stale.
-		t.skip("push by a non-human")
+	if w.Action == "synchronize" && t.f.PR != nil && w.SHA != t.f.PR.HeadSHA {
+		t.skip("push is not for the current head")
 		return
 	}
-	// A review worker still running would act on the old head.
+	if item.State != StateMerging { // move withdraws approval and disables auto-merge there
+		t.effect(Effect{Kind: EffectDisableAutoMerge, Item: item.Key()})
+	}
 	if item.State == StateReview && t.f.OpenRun != nil {
 		t.effect(Effect{Kind: EffectDestroyMachine, Item: item.Key(), RunID: t.f.OpenRun.ID})
 	}
-	t.move(*item, StateReview, "pushed by a human", true)
-	t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: w.SHA, Status: StatusPending,
-		Text: "waiting for review of the new head"})
+	switch {
+	case w.Action == "edited":
+		t.wrongBase(*item, "base changed; mark ready when done")
+	case humanPush:
+		t.reviewAgain("pushed by a human")
+		if t.res.Changes[0].To == StateReview {
+			t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: w.SHA, Status: StatusPending,
+				Text: "waiting for review of the new head"})
+		}
+	default:
+		if b, ok := t.repo.builderByBot(w.SenderID); ok && b.Name == item.Builder {
+			t.changesRequested(*item, "head moved; mark ready when done")
+			return
+		}
+		t.move(*item, StateNeedsHuman, "pushed by someone other than the builder or a human", false)
+	}
 }
 
 func (t *txn) prClosed(item *Item, w WebhookInput) {
@@ -494,7 +514,7 @@ func (t *txn) prClosed(item *Item, w WebhookInput) {
 		}
 		return
 	}
-	if item.State == StateMerging || item.State == StateAwaitingMerge {
+	if item.State == StateMerging {
 		t.move(*item, StateMerged, "merged", false)
 		return
 	}
@@ -733,9 +753,12 @@ func (t *txn) readyToMerge(it Item, pr *PRFacts, v *ReviewVerdict) {
 		return
 	}
 	t.move(it, StateMerging, "review clean, no risk paths: merging "+short(pr.HeadSHA), false)
-	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, Status: StatusSuccess,
-		Text: "reviewed clean; no risk paths"})
-	t.effect(Effect{Kind: EffectEnableAutoMerge, Item: it.Key(), SHA: pr.HeadSHA})
+	t.approveHead(it, pr, "reviewed clean; no risk paths")
+}
+
+func (t *txn) approveHead(it Item, pr *PRFacts, reason string) {
+	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, BaseRef: pr.BaseRef, Status: StatusSuccess, Text: reason})
+	t.effect(Effect{Kind: EffectEnableAutoMerge, Item: it.Key(), SHA: pr.HeadSHA, BaseRef: pr.BaseRef})
 }
 
 // holds lists why a clean review of the head still needs a human's
@@ -975,8 +998,24 @@ func (t *txn) requeue(item *Item) {
 		t.skip("run %d is still open; cancel it before re-queueing", t.f.OpenRun.ID)
 		return
 	}
+	if to == StateMerging {
+		to = StateAwaitingMerge
+	}
 	if to.Active() && t.active >= t.cfg.WIPLimit {
 		t.skip("WIP limit %d reached", t.cfg.WIPLimit)
+		return
+	}
+	if item.EscalatedFrom == StateMerging {
+		// Withdrawal left failure on the approved commit. Reopen the
+		// gate only for that reviewed diff; never restore success here.
+		pr := t.f.PR
+		if pr == nil || !pr.Open || pr.HeadSHA == "" || pr.HeadSHA != t.f.ReviewedSHA || t.baseProblem(pr, t.f.ReviewedBase) != "" {
+			t.skip("cannot re-queue: PR no longer open on the reviewed head and base")
+			return
+		}
+		const reason = "re-queued; a fresh merge approval is required"
+		t.move(*item, StateAwaitingMerge, reason, false)
+		t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: pr.HeadSHA, Status: StatusPending, Text: reason})
 		return
 	}
 	// building waits for the builder's handoff: nothing to launch.

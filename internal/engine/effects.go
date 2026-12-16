@@ -94,9 +94,26 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitio
 		return ok(loop.StateLabel(ef.State))
 	case loop.EffectMention:
 		return e.mention(ctx, rc, ef, transitionID, idx)
-	case loop.EffectSetStatus:
+	case loop.EffectDisableAutoMerge:
+		pr, err := rc.api.PullRequest(ctx, n)
+		if err != nil {
+			return failed(err)
+		}
+		if pr.AutoMerge == nil || pr.State != "open" {
+			return ok("auto-merge already off")
+		}
+		if err := rc.api.DisableAutoMerge(ctx, pr.NodeID); err != nil {
+			return failed(err)
+		}
+		return ok("auto-merge disabled")
+	case loop.EffectSetStatus, loop.EffectWithdrawApproval:
 		if ef.SHA == "" {
 			return outcome{status: statusAbandoned, detail: "no sha to set chuck/loop on"}
+		}
+		if ef.Status == loop.StatusSuccess {
+			if _, stop := e.mergeTarget(ctx, rc, ef); stop != nil {
+				return *stop
+			}
 		}
 		if err := rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, ""); err != nil {
 			return failed(err)
@@ -323,22 +340,31 @@ func quote(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// merge enables auto-merge, or merges, but only while the PR is still open
-// and unmerged at the sha the review cleared. A head that moved is never
-// merged: the item escalates instead, since the new head was not reviewed.
-func (e *Engine) merge(ctx context.Context, rc *repoCtx, ef loop.Effect) outcome {
+// mergeTarget checks again immediately before both success and merge.
+// Either effect can be retried after a push, retarget or config change.
+func (e *Engine) mergeTarget(ctx context.Context, rc *repoCtx, ef loop.Effect) (github.PR, *outcome) {
 	pr, err := rc.api.PullRequest(ctx, ef.Item.Number)
-	if err != nil {
-		return failed(err)
-	}
 	switch {
+	case err != nil:
+		return pr, &outcome{err: err}
 	case pr.Merged:
-		return ok("already merged")
+		return pr, &outcome{status: statusOK, detail: "already merged"}
 	case pr.State != "open":
-		return outcome{status: statusAbandoned, detail: "PR is closed"}
+		return pr, &outcome{status: statusAbandoned, detail: "PR is closed"}
 	case ef.SHA == "" || pr.Head.SHA != ef.SHA:
 		reason := fmt.Sprintf("not merged: the head moved from %s to %s after the review cleared it", short(ef.SHA), short(pr.Head.SHA))
-		return outcome{status: statusAbandoned, detail: reason, escalate: reason}
+		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
+	case ef.BaseRef == "" || pr.Base.Ref != ef.BaseRef || pr.Base.Ref != rc.cfg.DefaultBranch:
+		const reason = "not merged: the base changed or was not recorded at approval"
+		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
+	}
+	return pr, nil
+}
+
+func (e *Engine) merge(ctx context.Context, rc *repoCtx, ef loop.Effect) outcome {
+	pr, stop := e.mergeTarget(ctx, rc, ef)
+	if stop != nil {
+		return *stop
 	}
 	merged, err := rc.api.AutoMerge(ctx, pr, ef.SHA, rc.cfg.MergeMethod)
 	if err != nil {
@@ -369,6 +395,43 @@ func (e *Engine) toDraft(ctx context.Context, rc *repoCtx, ef loop.Effect) outco
 		return failed(err)
 	}
 	return ok("converted to draft")
+}
+
+// reviewCleanup binds a withdrawal to the SHA of the previous merge
+// effect, never the current PR head. Even an escalation without GitHub
+// facts has that durable record. Carry unfinished cleanup to the new
+// row: only the latest row is retried, and a second webhook can arrive
+// before the first retry.
+func (e *Engine) reviewCleanup(ctx context.Context, changes []loop.Change, effects []loop.Effect) ([]loop.Effect, error) {
+	var pending []loop.Effect
+	for _, c := range changes {
+		if c.Item.Kind != loop.KindPR || c.Item.ID == 0 {
+			continue
+		}
+		tr, err := e.Store.LatestTransition(ctx, c.Item.ID)
+		if err != nil {
+			return nil, err
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rs {
+			switch r.Kind {
+			case loop.EffectEnableAutoMerge:
+				for i, ef := range effects {
+					if ef.Item == c.Item.Key() && ef.Kind == loop.EffectWithdrawApproval {
+						effects[i].SHA = r.SHA
+					}
+				}
+			case loop.EffectWithdrawApproval, loop.EffectDisableAutoMerge, loop.EffectDestroyMachine:
+				if r.Result.open() && !slices.Contains(effects, r.Effect) {
+					pending = append(pending, r.Effect)
+				}
+			}
+		}
+	}
+	return append(pending, effects...), nil
 }
 
 // supersede marks a transition's unfinished effects superseded: its item

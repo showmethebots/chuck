@@ -109,12 +109,13 @@ func (c *Client) IssueEvents(ctx context.Context, number int) ([]IssueEvent, err
 
 // Review is one PR review.
 type Review struct {
-	ID       int64  `json:"id"`
-	User     User   `json:"user"`
-	State    string `json:"state"` // APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING
-	CommitID string `json:"commit_id"`
-	Body     string `json:"body"`
-	HTMLURL  string `json:"html_url"`
+	SubmittedAt time.Time `json:"submitted_at"`
+	ID          int64     `json:"id"`
+	User        User      `json:"user"`
+	State       string    `json:"state"` // APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING
+	CommitID    string    `json:"commit_id"`
+	Body        string    `json:"body"`
+	HTMLURL     string    `json:"html_url"`
 }
 
 // Reviews lists a PR's reviews, oldest first.

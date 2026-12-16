@@ -419,7 +419,9 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 			return err
 		}
 		for _, r := range reviews {
-			if strings.EqualFold(r.State, "approved") && r.CommitID == pr.Head.SHA {
+			// A re-queue can reopen the gate on the same commit. Never
+			// replay the approval that was just withdrawn.
+			if strings.EqualFold(r.State, "approved") && r.CommitID == pr.Head.SHA && r.SubmittedAt.After(it.StateSince) {
 				if err := e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request_review", Action: "submitted",
 					ReviewState: "approved", Number: it.Number, SHA: r.CommitID, SenderID: r.User.ID}); err != nil {
 					return err
