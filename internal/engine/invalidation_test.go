@@ -11,6 +11,88 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
+func TestHandoffBindsRevision(t *testing.T) {
+	body := prEvent(13, tinkerBot, false)
+	for _, action := range []string{"ready_for_review", "opened"} {
+		t.Run(action, func(t *testing.T) {
+			fx, pr := handoffFixture(t)
+			pr.Head.SHA = newHead
+			fx.deliver("pull_request", action, body)
+			fx.deliver("pull_request", "ready_for_review", strings.Replace(strings.Replace(body, head, newHead, 1), `"main"`, `"other"`, 1))
+			if fx.state("issue", 12) != "building" || len(fx.lnch.launched) != 0 {
+				t.Fatal("stale handoff accepted")
+			}
+			fresh := strings.Replace(body, head, newHead, 1)
+			fx.deliver("pull_request", "ready_for_review", fresh)
+			fx.deliver("pull_request", "synchronize", fresh)
+			fx.deliver("pull_request", "edited", fresh+`,"changes":{"base":{"ref":{"from":"other"}}}`)
+			if fx.state("pr", 13) != "review" || len(fx.lnch.launched) != 1 || len(fx.lnch.destroyed) != 0 {
+				t.Fatal("late delivery invalidated a matching handoff")
+			}
+		})
+	}
+}
+
+func TestVerdictCannotSubstituteNewHead(t *testing.T) {
+	fx, pr := handoffFixture(t)
+	fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	run := openRun(t, fx, fx.item("pr", 13).ID, "review")
+	// A push reaches the worker and GitHub before synchronize reaches chuck.
+	pr.Head.SHA = newHead
+	v := cleanReview()
+	v.Review.ReviewedSHA = newHead
+	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Verdict: v}, memory.RunEnd{Status: "finished"}); err != nil {
+		t.Fatal(err)
+	}
+	if fx.state("pr", 13) != "changes-requested" || !pr.Draft || len(fx.gh.setStatus) != 0 {
+		t.Fatal("verdict cleared a head not handed off")
+	}
+}
+
+func TestManualReviewKeepsHandoff(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		fx, pr := handoffFixture(t)
+		fx.gh.loopSHA = "manual"
+		fx.gh.loopJSON = strings.Replace(fx.gh.loopJSON, `"auto_advance": true`, `"auto_advance": false`, 1)
+		body := prEvent(13, tinkerBot, false)
+		fx.deliver("pull_request", "ready_for_review", body)
+		if len(fx.lnch.launched) != 0 {
+			t.Fatal("expected manual launch")
+		}
+		if moved {
+			pr.Head.SHA = newHead
+		}
+		if _, err := fx.e.Act(fx.ctx, fx.repo.ID, "pr", 13, loop.DashboardInput{Action: loop.ActionRunStage, Stage: "review", Actor: "human", ActorID: human}); err != nil {
+			t.Fatal(err)
+		}
+		fx.deliver("pull_request", "synchronize", strings.Replace(body, head, pr.Head.SHA, 1))
+		if moved {
+			if len(fx.lnch.launched) != 0 || fx.state("pr", 13) != "changes-requested" {
+				t.Fatal("manual run accepted a new head")
+			}
+		} else if len(fx.lnch.launched) != 1 || fx.state("pr", 13) != "review" {
+			t.Fatal("manual run lost the original handoff")
+		}
+	}
+}
+
+func TestWithdrawalRetriesOnlyUnfinishedControl(t *testing.T) {
+	fx, pr := approvedFixture(t)
+	fx.gh.setFail("DisableAutoMerge", errBoom)
+	pr.Head.SHA = newHead
+	fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, tinkerBot, false), head, newHead, 1))
+	fx.tick()
+	if pr.AutoMerge == nil || fx.gh.count("DisableAutoMerge") != 2 {
+		t.Fatal("did not retry disable")
+	}
+	// A new transition must preserve the successful status write, too.
+	fx.gh.setFail("DisableAutoMerge", nil)
+	fx.deliver("pull_request", "closed", prEvent(13, tinkerBot, false))
+	if pr.AutoMerge != nil || !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success", head + " failure"}) {
+		t.Fatalf("auto-merge %v, statuses %v", pr.AutoMerge, fx.gh.setStatus)
+	}
+}
+
 func TestLateBuilderPushAndReviewClose(t *testing.T) {
 	for _, merged := range []bool{false, true} {
 		fx, _ := handoffFixture(t)
@@ -127,7 +209,7 @@ func TestRetryChecksBaseBeforeSuccessAndMerge(t *testing.T) {
 	pr.Base.Ref = "other"
 	for _, kind := range []loop.EffectKind{loop.EffectSetStatus, loop.EffectEnableAutoMerge} {
 		ef := loop.Effect{Item: loop.Key{Kind: "pr", Number: 13}, Kind: kind, Status: loop.StatusSuccess, SHA: head, BaseRef: "main"}
-		if o := fx.e.run(fx.ctx, rc, ef, 1, 0); o.escalate == "" {
+		if o := fx.e.run(fx.ctx, rc, &effectRecord{Effect: ef}, 1, 0); o.escalate == "" {
 			t.Errorf("%s on wrong base: %+v", kind, o)
 		}
 	}

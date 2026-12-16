@@ -152,7 +152,7 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 	case !errors.Is(err, memory.ErrNotFound):
 		return f, err
 	}
-	if w := in.Webhook; w != nil && w.Action == "synchronize" && state == loop.StateReview {
+	if state == loop.StateReview {
 		tr, err := e.Store.LatestTransition(ctx, item.ID)
 		if err != nil {
 			return f, err
@@ -162,8 +162,9 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 			return f, err
 		}
 		for _, r := range rs {
-			if r.Kind == loop.EffectStateLabel || r.Kind == loop.EffectLaunch && r.SHA != "" {
-				f.ReviewHead = r.SHA
+			if (r.Kind == loop.EffectStateLabel || r.Kind == loop.EffectLaunch) && r.SHA != "" {
+				f.ReviewHead, f.ReviewBase = r.SHA, r.BaseRef
+				break
 			}
 		}
 	}

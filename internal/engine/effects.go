@@ -28,6 +28,10 @@ const (
 type effectRecord struct {
 	loop.Effect
 	Result effectResult `json:"result"`
+	// Withdrawal attempts both controls even on partial failure. Keep
+	// successful steps across retries and superseding transitions.
+	StatusWithdrawn bool `json:"status_withdrawn,omitempty"`
+	AutoMergeOff    bool `json:"auto_merge_off,omitempty"`
 }
 
 type effectResult struct {
@@ -84,7 +88,8 @@ func skipped(detail string) outcome { return outcome{status: statusSkipped, deta
 // run performs one effect. Every effect is safe to run again: labels and
 // statuses converge, a mention checks for its own marker, a launch checks
 // for an open run, and a merge rechecks the PR first.
-func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitionID int64, idx int) outcome {
+func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transitionID int64, idx int) outcome {
+	ef := rec.Effect
 	n := ef.Item.Number
 	switch ef.Kind {
 	case loop.EffectStateLabel:
@@ -102,11 +107,16 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitio
 	case loop.EffectWithdrawApproval:
 		// One cleanup effect: neither control should wait for the other
 		// to recover. An error from either blocks subsequent work.
-		var statusErr error
-		if ef.SHA != "" {
+		var statusErr, disableErr error
+		if !rec.StatusWithdrawn && ef.SHA != "" {
 			statusErr = rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, "")
+			rec.StatusWithdrawn = statusErr == nil
 		}
-		if err := errors.Join(statusErr, disableAutoMerge(ctx, rc, n)); err != nil {
+		if !rec.AutoMergeOff {
+			disableErr = disableAutoMerge(ctx, rc, n)
+			rec.AutoMergeOff = disableErr == nil
+		}
+		if err := errors.Join(statusErr, disableErr); err != nil {
 			return failed(err)
 		}
 		return ok("auto-merge off; approval withdrawn at " + short(ef.SHA))
@@ -414,8 +424,8 @@ func (e *Engine) toDraft(ctx context.Context, rc *repoCtx, ef loop.Effect) outco
 // facts has that durable record. Carry unfinished cleanup to the new
 // row: only the latest row is retried, and a second webhook can arrive
 // before the first retry.
-func (e *Engine) reviewCleanup(ctx context.Context, changes []loop.Change, effects []loop.Effect) ([]loop.Effect, error) {
-	var pending []loop.Effect
+func (e *Engine) reviewCleanup(ctx context.Context, changes []loop.Change, effects []loop.Effect) ([]effectRecord, error) {
+	var pending []effectRecord
 	for _, c := range changes {
 		if c.Item.Kind != loop.KindPR || c.Item.ID == 0 {
 			continue
@@ -438,12 +448,15 @@ func (e *Engine) reviewCleanup(ctx context.Context, changes []loop.Change, effec
 				}
 			case loop.EffectWithdrawApproval, loop.EffectDisableAutoMerge, loop.EffectDestroyMachine:
 				if r.Result.open() && !slices.Contains(effects, r.Effect) {
-					pending = append(pending, r.Effect)
+					pending = append(pending, r)
 				}
 			}
 		}
 	}
-	return append(pending, effects...), nil
+	for _, ef := range effects {
+		pending = append(pending, effectRecord{Effect: ef, Result: effectResult{Status: statusPending}})
+	}
+	return pending, nil
 }
 
 // supersede marks a transition's unfinished effects superseded: its item
@@ -476,7 +489,8 @@ func (e *Engine) transitionByID(ctx context.Context, id int64) (memory.Transitio
 
 // retryEffects runs an item's newest row's unfinished effects again, in
 // order, stopping at the first that still fails. One that has failed
-// EscalateAfter ticks is abandoned and the item escalates.
+// EscalateAfter ticks is abandoned and the item escalates, except that
+// approval withdrawal logs the failure and keeps retrying even after close.
 func (e *Engine) retryEffects(ctx context.Context, rc *repoCtx, it memory.Item) {
 	t, err := e.Store.LatestTransition(ctx, it.ID)
 	if err != nil {
@@ -493,7 +507,7 @@ func (e *Engine) retryEffects(ctx context.Context, rc *repoCtx, it memory.Item) 
 			continue
 		}
 		prev := rs[i].Result
-		o := e.run(ctx, rc, rs[i].Effect, t.ID, i)
+		o := e.run(ctx, rc, &rs[i], t.ID, i)
 		rs[i].Result = o.result(now, prev)
 		escalate := o.escalate
 		if rs[i].Result.Status == statusFailed {

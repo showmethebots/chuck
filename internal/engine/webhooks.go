@@ -41,6 +41,9 @@ type payload struct {
 		Head   struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
 	} `json:"pull_request"`
 	Changes struct {
 		Base *struct{} `json:"base"`
@@ -260,7 +263,7 @@ func (e *Engine) mapWebhook(ctx context.Context, rc *repoCtx, event string, p pa
 			return nil, "no pull request", 0, nil
 		}
 		wi.Number, wi.SHA, wi.Merged = p.PullRequest.Number, p.PullRequest.Head.SHA, p.PullRequest.Merged
-		wi.Draft = p.PullRequest.Draft
+		wi.Draft, wi.BaseRef = p.PullRequest.Draft, p.PullRequest.Base.Ref
 		wi.BaseChanged = p.Changes.Base != nil
 		if p.Action == "edited" && !wi.BaseChanged {
 			return nil, "edit did not change the base", 0, nil

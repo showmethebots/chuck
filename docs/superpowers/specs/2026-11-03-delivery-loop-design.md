@@ -263,11 +263,11 @@ them. Every row below applies to every repo.
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base is not the default branch or not `runs.base_ref` | → `changes-requested`, convert PR to draft (`needs-human` with no builder); no `chuck/loop` status |
 | verdict review `posted` | `review`, head moved since launch | → `changes-requested`, convert PR to draft |
 | verdict review `failed` | `review` | → `needs-human` |
-| `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status on the new head |
+| `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge`, `merging`; current head not already handed off on this base | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status on the new head |
 | `pull_request.synchronize` by a human | `review`, `changes-requested`, `awaiting-merge`, `merging`; rounds < `review_rounds` | → `review`, launch review, disable auto-merge; `chuck/loop` pending on the new head |
 | `pull_request.synchronize` by a human | same states, rounds ≥ `review_rounds` | → `needs-human`, disable auto-merge |
 | `pull_request.synchronize` by any other sender | `review`, `awaiting-merge`, `merging` | → `needs-human`, "pushed by someone other than the builder or a human", disable auto-merge; no `chuck/loop` status on the new head |
-| `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status |
+| `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge`, `merging`; live base differs from the accepted base | → `changes-requested`, convert PR to draft, disable auto-merge; from `merging`, fail `chuck/loop` on the approved commit |
 | `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge`, PR open, approval for the head sha, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
 | the same approval | `awaiting-merge`, approval for the head sha, head = reviewed sha, base is not the default branch or not `runs.base_ref` (a missed `edited` delivery) | → `changes-requested`, convert PR to draft; no `chuck/loop` status |
 | `pull_request.closed` merged | `merging` | → `merged` |
@@ -290,6 +290,16 @@ them. Every row below applies to every repo.
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
 | anything else | | no transition; reason on the webhook row |
 
+A handoff names the head SHA and base branch in the signed delivery. Both
+must still match GitHub, including at manual launch and verdict. Delayed
+builder pushes and base edits already covered by that handoff do nothing.
+
+Leaving `merging` without merging withdraws approval with `failure` on the
+original SHA and disables auto-merge. Re-queue from that escalation can
+restore `pending` only on the same reviewed head and base, not for legacy
+sweep findings. A GitHub review approval or approval label must postdate
+entry to the current `awaiting-merge` gate, even on the same commit.
+
 Any row that moves an item out of `review` without a review verdict (a
 push, a retarget, a close) also ends its open review run in the same
 commit and destroys its Machine, so a late verdict finds no open run and
@@ -306,7 +316,11 @@ row, then runs effects in order with chuck's App token, recording each
 result on the row. It stops at the first failure; the next tick retries the
 idempotent ones (labels, marker-checked comments, workflow dispatch). Merge
 is retried only if the PR is still open and unmerged at the reviewed sha.
-After three ticks without success the item escalates.
+After three ticks without success the item escalates, except for withdrawal
+of merge approval. That effect tries both the failure status on the original
+commit and disabling auto-merge, even if one fails. It logs persistent
+failure at three ticks and keeps retrying only unfinished steps, carrying
+them to newer transitions even after closure.
 
 `auto_advance: false` turns every `Launch` into `items.pending_stage`; the
 dashboard shows a Run button, which submits a `RunStage` input. That is

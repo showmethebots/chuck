@@ -106,8 +106,8 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 	label := Effect{Kind: EffectStateLabel, Item: key, State: to}
 	if to == StateReview && t.f.PR != nil {
 		// Every handoff has a label effect, even a manually stepped
-		// review with no launch yet. Record the accepted head there.
-		label.SHA = t.f.PR.HeadSHA
+		// review with no launch yet. Record the accepted revision there.
+		label.SHA, label.BaseRef = t.f.PR.HeadSHA, t.f.PR.BaseRef
 	}
 	t.effect(label)
 	if launch {
@@ -377,7 +377,7 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 	if is.Builder != b.Name {
 		why = append(why, fmt.Sprintf("#%d is not assigned to %s", is.Number, b.Name))
 	}
-	why = append(why, t.prChecks(b, pr, is.Number)...)
+	why = append(why, t.prChecks(w, b, pr, is.Number)...)
 	if len(why) > 0 {
 		t.skip("not a handoff: %s", strings.Join(why, "; "))
 		return
@@ -390,8 +390,11 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 
 // prChecks are the handoff checks on the PR itself, the same for the
 // first handoff and every later round: what is wrong, or nothing.
-func (t *txn) prChecks(b config.Builder, pr *PRFacts, issue int) []string {
+func (t *txn) prChecks(w WebhookInput, b config.Builder, pr *PRFacts, issue int) []string {
 	var why []string
+	if w.SHA == "" || w.SHA != pr.HeadSHA || w.BaseRef == "" || w.BaseRef != pr.BaseRef {
+		why = append(why, "handoff does not match the current head and base")
+	}
 	if !pr.Open || pr.Draft {
 		why = append(why, "the PR is not open and ready")
 	}
@@ -418,7 +421,7 @@ func (t *txn) prChecks(b config.Builder, pr *PRFacts, issue int) []string {
 // item's own record, then the next review, unless review_rounds reviews
 // have already run.
 func (t *txn) laterRound(item *Item, w WebhookInput) {
-	if item.Kind != KindPR || item.State != StateChangesRequested {
+	if item.Kind != KindPR || item.State != StateChangesRequested || w.Action != "ready_for_review" {
 		t.skip("PR is already in the loop (%s)", item.State)
 		return
 	}
@@ -436,7 +439,7 @@ func (t *txn) laterRound(item *Item, w WebhookInput) {
 	if item.Builder == "" || item.Builder != b.Name {
 		why = append(why, fmt.Sprintf("PR #%d is not assigned to %s", item.Number, b.Name))
 	}
-	why = append(why, t.prChecks(b, pr, item.IssueNumber)...)
+	why = append(why, t.prChecks(w, b, pr, item.IssueNumber)...)
 	if len(why) > 0 {
 		t.skip("not a handoff: %s", strings.Join(why, "; "))
 		return
@@ -476,17 +479,18 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		t.skip("push is not for the current head")
 		return
 	}
-	// A ready event may beat synchronize for the very same commit.
-	// Only the assigned builder gets this handoff exception.
+	// Ready may arrive before a push or retarget already covered by the
+	// accepted revision. Compare against the live base, not the edit's
+	// destination. Only the assigned builder gets the push exception.
 	b, builder := t.repo.builderByBot(w.SenderID)
 	assigned := builder && b.Name == item.Builder
-	if assigned && w.Action == "synchronize" && w.SHA != "" {
-		accepted := t.f.ReviewedSHA
-		if item.State == StateReview {
-			accepted = t.f.ReviewHead
-		}
-		if accepted == w.SHA {
-			t.skip("builder push already handed off for review")
+	acceptedHead, acceptedBase := t.f.ReviewedSHA, t.f.ReviewedBase
+	if item.State == StateReview {
+		acceptedHead, acceptedBase = t.f.ReviewHead, t.f.ReviewBase
+	}
+	if pr := t.f.PR; pr != nil && acceptedBase != "" && acceptedBase == pr.BaseRef {
+		if w.Action == "edited" || (assigned && w.SHA != "" && w.SHA == acceptedHead) {
+			t.skip("revision already handed off for review")
 			return
 		}
 	}
@@ -710,10 +714,23 @@ func (t *txn) intakeVerdict(v *IntakeVerdict) {
 	}
 }
 
+// reviewMoved also catches a push between handoff and worker checkout,
+// even if the worker reports the new head before its webhook arrives.
+// Older reviews without a recorded revision still get the verdict checks.
+func (t *txn) reviewMoved() bool {
+	pr := t.f.PR
+	return t.f.ReviewHead != "" && (pr == nil || pr.HeadSHA != t.f.ReviewHead ||
+		(t.f.ReviewBase != "" && pr.BaseRef != t.f.ReviewBase))
+}
+
 func (t *txn) reviewVerdict(v *ReviewVerdict) {
 	it := t.item
 	if v == nil || v.Outcome != "posted" {
 		t.move(it, StateNeedsHuman, "review failed", false)
+		return
+	}
+	if t.reviewMoved() {
+		t.wrongBase(it, "head or base changed since handoff; mark ready when done")
 		return
 	}
 	// The sha the review reports is checked against GitHub's head here, so
@@ -990,12 +1007,16 @@ func (t *txn) runStage(item *Item, stage config.Stage) {
 		t.skip("run %d is still open", t.f.OpenRun.ID)
 		return
 	}
+	launch := Effect{Kind: EffectLaunch, Item: item.Key(), Stage: stage}
+	if stage == config.StageReview {
+		if t.reviewMoved() {
+			t.wrongBase(*item, "head or base changed before manual review; mark ready when done")
+			return
+		}
+		launch.SHA, launch.BaseRef = t.f.ReviewHead, t.f.ReviewBase
+	}
 	c := Change{Item: *item, To: item.State, Reason: "run " + string(stage)}
 	t.res.Changes = append(t.res.Changes, c)
-	launch := Effect{Kind: EffectLaunch, Item: item.Key(), Stage: stage}
-	if stage == config.StageReview && t.f.PR != nil {
-		launch.SHA = t.f.PR.HeadSHA
-	}
 	t.effect(launch)
 	t.res.Reason = c.Reason
 }

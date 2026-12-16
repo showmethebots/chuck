@@ -147,6 +147,7 @@ type WebhookInput struct {
 	SenderID    int64
 	Number      int    // issue or PR number
 	SHA         string // PR head (pull_request), commit_id (review), head_sha (workflow_run)
+	BaseRef     string // base branch in the signed handoff
 	BaseChanged bool   // pull_request.edited with changes.base
 	Merged      bool   // pull_request.closed
 	Draft       bool   // pull_request.opened: the PR was opened as a draft
@@ -246,8 +247,8 @@ type Facts struct {
 	// exactly one.
 	Claims []int
 	PR     *PRFacts
-	// The head already accepted for this review, including a pending launch.
-	ReviewHead string
+	// The revision accepted for this review, including a pending launch.
+	ReviewHead, ReviewBase string
 	// The head the last review verdict reported.
 	ReviewedSHA string
 	// The PR's base branch when that review launched (runs.base_ref),

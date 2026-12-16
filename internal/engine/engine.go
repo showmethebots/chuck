@@ -274,20 +274,19 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 	if err != nil {
 		return err
 	}
-	res.Effects = effects
 
 	// Each item's effects go on its last row of this commit, in order.
 	type slot struct{ row, idx int }
 	rows := make([][]effectRecord, len(changes))
-	slots := make([]slot, len(res.Effects))
+	slots := make([]slot, len(effects))
 	lastRow := map[loop.Key]int{}
 	for i, c := range changes {
 		lastRow[c.Item.Key()] = i
 	}
-	for i, ef := range res.Effects {
-		r := lastRow[ef.Item]
+	for i, rec := range effects {
+		r := lastRow[rec.Item]
 		slots[i] = slot{r, len(rows[r])}
-		rows[r] = append(rows[r], effectRecord{Effect: ef, Result: effectResult{Status: statusPending}})
+		rows[r] = append(rows[r], rec)
 	}
 
 	mc := make([]memory.Change, 0, len(changes))
@@ -336,10 +335,10 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 
 	// State is committed. Effects run in order and stop at the first
 	// failure; what is left stays pending for the tick.
-	for i, ef := range res.Effects {
+	for i, ef := range effects {
 		s := slots[i]
 		rec := &rows[s.row][s.idx]
-		outcome := e.run(ctx, rc, ef, done[s.row].TransitionID, s.idx)
+		outcome := e.run(ctx, rc, rec, done[s.row].TransitionID, s.idx)
 		rec.Result = outcome.result(now, rec.Result)
 		if err := e.Store.RecordEffects(ctx, done[s.row].TransitionID, encodeRecords(rows[s.row])); err != nil {
 			e.Log.Error("record effect", "transition", done[s.row].TransitionID, "err", err.Error())

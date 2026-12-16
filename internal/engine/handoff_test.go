@@ -32,7 +32,7 @@ func handoffFixture(t *testing.T) (*fixture, *github.PR) {
 }
 
 func prEvent(n int, sender int64, draft bool) string {
-	return fmt.Sprintf(`"number":%d,"pull_request":{"number":%d,"draft":%t,"head":{"sha":%q}},"sender":{"id":%d,"login":"x"}`,
+	return fmt.Sprintf(`"number":%d,"pull_request":{"number":%d,"draft":%t,"head":{"sha":%q},"base":{"ref":"main"}},"sender":{"id":%d,"login":"x"}`,
 		n, n, draft, head, sender)
 }
 
