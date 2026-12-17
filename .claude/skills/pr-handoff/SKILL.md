@@ -10,7 +10,7 @@ description: >
   <n>", "walk me through PR <n>", "make a map of PR <n>", "explain PR <n>
   visually", "quiz me on PR <n>", or "update the map for PR <n>".
 ---
-<!-- vendored from @cwinters8/agent-skills@2.10.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.12.0 — edit upstream, then re-run the sync -->
 
 # PR hand-off
 
@@ -33,8 +33,11 @@ So a hand-off has three parts, in this order of importance:
 
 ## Project profile
 
-This skill reads no profile section. Everything it presents comes from the PR
-itself: the diff, the description, the linked issue, the review comments, the
+This skill reads one profile section, `## Bot identity`, and only for its one
+GitHub write: the `Map:` line it appends to the PR description (§4). Where the
+section is set, that edit goes through its prefix, as `bot-identity` §1
+describes, so it does not go out as the maintainer's own login. Everything it
+presents comes from the PR itself: the diff, the description, the linked issue, the review comments, the
 CI results and, when there is one, the previous version of the map. So it runs
 the same with or without a profile. If the review cycle that preceded it ran
 without one, say so in the map's status, because that is something the

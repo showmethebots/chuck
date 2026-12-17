@@ -10,7 +10,7 @@ description: >
   it's clean", "keep reviewing until it passes", or "don't bring it to me until
   the review passes".
 ---
-<!-- vendored from @cwinters8/agent-skills@2.10.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.12.0 — edit upstream, then re-run the sync -->
 
 # PR review cycle
 
@@ -35,14 +35,19 @@ that everything else serves:
   except a genuine blocker (see §6).
 
 **This session owns the PR.** It fixes, pushes, and decides when the PR is
-ready. The reviewer only reports, as `pr-review` already requires.
+ready. The reviewer only reports, as `pr-review` already requires. Neither one
+approves or merges it, from any identity (`bot-identity` §2): the merge is the
+maintainer's decision, and the hand-off exists so that it stays theirs.
 
 ## Project profile
 
-This skill reads no profile section itself. It sequences other skills, and each
-of them reads the profile it needs: `pr-review` for what to review,
-`review-sweep` for how to triage and when to stop, `pr-handoff` for nothing at
-all. Without a profile, those skills say in their own output what they skipped,
+This skill reads one profile section itself: `## Bot identity`, for its own
+writes (the title fix in §1, the fixes it pushes in §4), which go through that
+section's prefix when it is set, as `bot-identity` §1 describes. Without it they
+go out as the session's own identity. Otherwise it sequences other skills, and
+each of them reads the profile it needs: `pr-review` for what to review,
+`review-sweep` for how to triage and when to stop, `pr-handoff` for
+`## Bot identity` when it edits the PR description. Without a profile, those skills say in their own output what they skipped,
 and this skill passes that on in the hand-off rather than hiding it.
 
 Each skill named below may be absent from a consumer that vendored only some of
@@ -101,7 +106,9 @@ The instructions:
 - Invoke `pr-review` on the PR, with **`security-review` in the review set
   whatever the routing says**. `pr-review` describes that mode under "What
   runs, and who decides".
-- Post the result as `pr-review` always does: one `### PR review` comment.
+- Post the result as `pr-review` always does: one `### PR review` comment,
+  through the `## Bot identity` prefix where the profile has one. Never as a
+  GitHub review, and never approve, from any identity.
 - If the environment lets the reviewer message this session, send back what
   `pr-review` §6 reported, whichever outcome it was: the comment's link when it
   posted, and the outcome itself when it posted nothing (a stop condition, an
