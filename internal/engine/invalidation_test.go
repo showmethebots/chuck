@@ -345,7 +345,7 @@ func TestPushAfterDriftEscalation(t *testing.T) {
 			if stop == nil || stop.movedHead != pr.Head.SHA {
 				t.Fatal("merge check missed drift")
 			}
-			fx.e.escalateKey(fx.ctx, rc, key, stop.escalate, stop.movedHead)
+			fx.e.escalateKey(fx.ctx, rc, key, stop.escalate, stop.movedHead, stop.retargeted)
 		} else {
 			fx.tick()
 		}
@@ -385,11 +385,21 @@ func TestPushWaitsForCapacity(t *testing.T) {
 }
 
 func TestWithdrawalRespectsNewerGate(t *testing.T) {
+	t.Run("before close", func(t *testing.T) { checkNewerGate(t, true) })
+	t.Run("before retry", func(t *testing.T) { checkNewerGate(t, false) })
+}
+
+func checkNewerGate(t *testing.T, beforeClose bool) {
 	fx, pr := approvedFixture(t)
-	fx.gh.setFail("SetStatus", errBoom)
-	pr.State = "closed"
-	fx.deliver("pull_request", "closed", prEvent(13, tinkerBot, false))
-	fx.gh.setFail("SetStatus", nil)
+	closePR := func() {
+		pr.State = "closed"
+		fx.deliver("pull_request", "closed", prEvent(13, tinkerBot, false))
+	}
+	if !beforeClose {
+		fx.gh.setFail("SetStatus", errBoom)
+		closePR()
+		fx.gh.setFail("SetStatus", nil)
+	}
 	// Another PR opens a new gate on the same SHA before the retry.
 	it := fx.seed("pr", 14, 12, "review")
 	fx.gh.openPR(14, 12)
@@ -402,10 +412,22 @@ func TestWithdrawalRespectsNewerGate(t *testing.T) {
 	if err := fx.e.commit(fx.ctx, rc, res, meta{kind: "verdict", actor: "test"}, nil); err != nil {
 		t.Fatal(err)
 	}
+	if beforeClose {
+		closePR()
+	}
 	fx.e.retryEffects(fx.ctx, rc, fx.item("pr", 13))
 	_, rs := fx.latestEffects("pr", 13)
 	if rs[0].Result.Status != statusOK || !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success", head + " pending"}) {
 		t.Fatalf("withdrawal %+v, statuses %v", rs[0], fx.gh.setStatus)
+	}
+}
+
+func TestHumanPushAfterRetarget(t *testing.T) {
+	fx, pr := approvedFixture(t)
+	pr.Head.SHA, pr.Base.Ref = newHead, "other"
+	fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, human, false), head, newHead, 1))
+	if !pr.Draft || fx.state("pr", 13) != "changes-requested" || len(fx.lnch.launched) != 1 || pr.AutoMerge != nil {
+		t.Fatal("human push launched against a different base")
 	}
 }
 

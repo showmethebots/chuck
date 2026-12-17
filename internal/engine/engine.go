@@ -50,8 +50,9 @@ type LaunchRequest struct {
 // retried and a human has to act, such as the spend cap. The launch effect
 // is abandoned and the item goes to needs-human with Reason.
 type Escalation struct {
-	Reason    string
-	MovedHead string // a launch observed a different revision before its webhook
+	Reason     string
+	MovedHead  string // a launch observed a different revision before its webhook
+	Retargeted bool   // the accepted base no longer matches the live PR
 }
 
 func (e *Escalation) Error() string { return e.Reason }
@@ -352,7 +353,7 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 		if outcome.escalate != "" {
 			// The escalation is a newer row for the item; it supersedes
 			// whatever this commit left unrun.
-			e.escalateKey(ctx, rc, ef.Item, outcome.escalate, outcome.movedHead)
+			e.escalateKey(ctx, rc, ef.Item, outcome.escalate, outcome.movedHead, outcome.retargeted)
 			break
 		}
 		if rec.Result.Status == statusFailed {
@@ -374,10 +375,17 @@ func hasChange(cs []loop.Change, k loop.Key) bool {
 }
 
 // escalateKey escalates an item by key after an effect asked for it.
-func (e *Engine) escalateKey(ctx context.Context, rc *repoCtx, k loop.Key, reason, movedHead string) {
+func (e *Engine) escalateKey(ctx context.Context, rc *repoCtx, k loop.Key, reason, movedHead string, retargeted bool) {
 	it, err := e.Store.ItemByNumber(ctx, rc.row.ID, k.Kind, k.Number)
 	if err != nil {
 		e.Log.Error("escalate", "repo", rc.loop.FullName, "item", fmt.Sprintf("%s#%d", k.Kind, k.Number), "err", err.Error())
+		return
+	}
+	if retargeted {
+		res := loop.Retargeted(*toLoop(&it), rc.cfg, reason)
+		if err := e.commit(ctx, rc, res, meta{kind: "tick", ref: "retarget", actor: "chuck"}, nil); err != nil {
+			e.Log.Error("retarget", "item", it.ID, "err", err.Error())
+		}
 		return
 	}
 	e.commitEscalation(ctx, rc, it, reason, movedHead)

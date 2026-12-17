@@ -117,7 +117,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`, and never `contents` write: no worker pushes code. Intake: issues write. Review: pull requests write, to post its findings. Validate: read only. GitHub caps the TTL at 1 h, which a stage's wall clock can pass, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
 | Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. |
-| Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. Their events count only as the handoff in "Builders"; they never count as a human. |
+| Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. The assigned builder can hand off a PR, and its pushes can invalidate a review or resolve an unknown sender. It never counts as a human. |
 | Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
 chuck's own comments carry a hidden marker (`<!-- loop-verdict ... -->`)
@@ -263,7 +263,7 @@ them. Every row below applies to every repo.
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, something holds it | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval: " and each hold) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base is not the default branch or not `runs.base_ref` | → `changes-requested`, convert PR to draft (`needs-human` with no builder); no `chuck/loop` status |
 | verdict review `posted` | `review`, head moved since launch | → `changes-requested`, convert PR to draft |
-| verdict review `failed` | `review` | → `needs-human` |
+| verdict review `failed` | `review` | → `needs-human` unless the revision moved; then require a fresh builder handoff |
 | `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge`, `merging`; current head not already handed off on this base | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status on the new head |
 | `pull_request.synchronize` by a human | draft PR with a builder in `review`, `changes-requested`, `awaiting-merge`, `merging` | → `changes-requested`, ask for a ready handoff instead of launching |
 | `pull_request.synchronize` by a human | non-draft in `review`, `changes-requested`, `awaiting-merge`, `merging`; rounds < `review_rounds` | → `review`, launch review, disable auto-merge; `chuck/loop` pending on the new head |
@@ -932,7 +932,7 @@ the transition row, idempotent effects are retried on the tick, and
 | GitHub | PR merged from a state other than `merging` | `needs-human`, "merged outside the loop" |
 | GitHub | API error during an effect | Retried on the tick; after three failing ticks approval withdrawal logs and keeps retrying, other effects escalate |
 | GitHub | `loop.json` missing or invalid | Repo shown as config invalid; nothing launches |
-| Worker | Machine never starts | Run failed; relaunched on the tick as the same attempt |
+| Worker | Machine never starts | Run failed; relaunch as the same attempt unless the review head or base changed, in which case require a fresh handoff |
 | Worker | Worker hits its deadline | Posts `error`/`timeout`; the item escalates |
 | Worker | Machine gone without a verdict, or ten minutes past the deadline | Stopped with SIGTERM then destroyed; `error` verdict; same retry rule |
 | Worker | Verdict fails schema validation | 422; run becomes failed with the validation error quoted; escalates |
@@ -1094,8 +1094,9 @@ threat model, identity model, secrets policy and trust boundary are
 rewritten to match this document in the same change.
 
 With builders (#73), the changes that make them true add: chuck never
-pushes to a builder's branch; a builder's events count only as the
-handoff, by numeric id, and a builder is never a human; no worker token
+pushes to a builder's branch; a builder's events can hand off a PR,
+invalidate a review or identify a push by numeric id, but never count
+as human approval; no worker token
 carries `contents` write; after approval the criteria are
 `items.criteria`, never the live issue. Removing build and sweep rewords three
 invariants: `chuck/loop` turns `success` only on the reviewed head, on a

@@ -401,7 +401,7 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 		}
 		for _, r := range rs {
 			if r.Kind == loop.EffectStateLabel && r.DeferredPusher != 0 && r.SHA == pr.Head.SHA {
-				return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request", Action: "synchronize", Number: it.Number, SenderID: r.DeferredPusher, SHA: r.SHA})
+				return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request", Action: "synchronize", Number: it.Number, SenderID: r.DeferredPusher, SHA: r.SHA, BaseRef: r.BaseRef})
 			}
 		}
 	case loop.StateMerging:

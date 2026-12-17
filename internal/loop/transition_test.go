@@ -590,7 +590,7 @@ func TestRiskPathHold(t *testing.T) {
 		{name: "late push for an older head is ignored", item: pr(13, 12, StateAwaitingMerge),
 			in: withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA = newHead }), held()), reason: "not for the current head"},
 		{name: "push after approval resets to pending", item: pr(13, 12, StateAwaitingMerge),
-			in:    withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA = newHead }), func() Facts { f := held(); f.PR.HeadSHA = newHead; return f }()),
+			in:    withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA, w.BaseRef = newHead, "main" }), func() Facts { f := held(); f.PR.HeadSHA = newHead; return f }()),
 			moves: []string{"pr#13:review"}, effects: []string{"disable_auto_merge", "launch:review", "set_status:pending"}},
 	})
 }

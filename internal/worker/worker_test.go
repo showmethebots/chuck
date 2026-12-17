@@ -80,7 +80,7 @@ func TestReviewLaunchPinsRevision(t *testing.T) {
 		if err := fx.m.Launch(fx.ctx, req); !errors.As(err, &esc) {
 			t.Fatalf("%s: launch error %v", change, err)
 		}
-		if (change == "head") != (esc.MovedHead != "") {
+		if (change == "head") != (esc.MovedHead != "") || (change == "base") != esc.Retargeted {
 			t.Fatalf("%s: misclassified push: %+v", change, esc)
 		}
 	}

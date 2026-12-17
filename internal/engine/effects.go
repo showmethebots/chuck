@@ -30,7 +30,7 @@ type effectRecord struct {
 	Result effectResult `json:"result"`
 	// Withdrawal attempts both controls even on partial failure. Keep
 	// successful steps across retries and superseding transitions.
-	WithdrawalID    int64 `json:"withdrawal_id,omitempty"` // original transition, even after supersession
+	ApprovalID      int64 `json:"approval_id,omitempty"` // transition that granted the approval being withdrawn
 	StatusWithdrawn bool  `json:"status_withdrawn,omitempty"`
 	AutoMergeOff    bool  `json:"auto_merge_off,omitempty"`
 }
@@ -73,6 +73,7 @@ type outcome struct {
 	err            error
 	escalate       string // non-empty: escalate the effect's item with this reason
 	movedHead      string // merge check found a push before its signed delivery
+	retargeted     bool
 }
 
 func (o outcome) result(at time.Time, prev effectResult) effectResult {
@@ -113,9 +114,6 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 		if ef.SHA == "" {
 			statusErr = errors.New("cannot withdraw approval: no approved SHA in transition history")
 		} else if !rec.StatusWithdrawn {
-			if rec.WithdrawalID == 0 {
-				rec.WithdrawalID = transitionID
-			}
 			var replaced bool
 			replaced, statusErr = e.newerGate(ctx, rc.row.ID, rec)
 			if statusErr == nil && !replaced {
@@ -171,7 +169,7 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 			API: rc.api, ReviewHead: ef.SHA, ReviewBase: ef.BaseRef})
 		var esc *Escalation
 		if errors.As(err, &esc) {
-			return outcome{status: statusAbandoned, detail: esc.Reason, escalate: esc.Reason, movedHead: esc.MovedHead}
+			return outcome{status: statusAbandoned, detail: esc.Reason, escalate: esc.Reason, movedHead: esc.MovedHead, retargeted: esc.Retargeted}
 		}
 		if err != nil {
 			return failed(err)
@@ -392,7 +390,7 @@ func (e *Engine) mergeTarget(ctx context.Context, rc *repoCtx, ef loop.Effect) (
 		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
 	case ef.BaseRef == "" || pr.Base.Ref != ef.BaseRef || pr.Base.Ref != rc.cfg.DefaultBranch:
 		const reason = "not merged: the base changed or was not recorded at approval"
-		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
+		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason, retargeted: ef.BaseRef != "" && ef.BaseRef != pr.Base.Ref}
 	}
 	return pr, nil
 }
@@ -450,7 +448,7 @@ func (e *Engine) newerGate(ctx context.Context, repoID int64, withdrawal *effect
 		if err != nil {
 			return false, err
 		}
-		if tr.ID <= withdrawal.WithdrawalID {
+		if tr.ID <= withdrawal.ApprovalID {
 			continue
 		}
 		rs, err := decodeRecords(tr.Effects)
@@ -504,6 +502,7 @@ func (e *Engine) approvalTarget(ctx context.Context, id int64, latest []effectRe
 // before the first retry.
 func (e *Engine) reviewCleanup(ctx context.Context, changes []loop.Change, effects []loop.Effect) ([]effectRecord, error) {
 	var pending []effectRecord
+	approvalIDs := map[loop.Key]int64{}
 	for _, c := range changes {
 		if c.Item.Kind != loop.KindPR || c.Item.ID == 0 {
 			continue
@@ -523,22 +522,24 @@ func (e *Engine) reviewCleanup(ctx context.Context, changes []loop.Change, effec
 					return nil, err
 				}
 				effects[i].SHA = target.SHA
+				approvalIDs[ef.Item] = tr.ID
 			}
 		}
 		for _, r := range rs {
 			switch r.Kind {
 			case loop.EffectWithdrawApproval, loop.EffectDisableAutoMerge, loop.EffectDestroyMachine:
 				if r.Result.open() && !slices.Contains(effects, r.Effect) {
-					if r.Kind == loop.EffectWithdrawApproval && r.WithdrawalID == 0 {
-						r.WithdrawalID = tr.ID
-					}
 					pending = append(pending, r)
 				}
 			}
 		}
 	}
 	for _, ef := range effects {
-		pending = append(pending, effectRecord{Effect: ef, Result: effectResult{Status: statusPending}})
+		rec := effectRecord{Effect: ef, Result: effectResult{Status: statusPending}}
+		if ef.Kind == loop.EffectWithdrawApproval {
+			rec.ApprovalID = approvalIDs[ef.Item]
+		}
+		pending = append(pending, rec)
 	}
 	return pending, nil
 }
@@ -612,7 +613,7 @@ func (e *Engine) retryEffects(ctx context.Context, rc *repoCtx, it memory.Item) 
 			return
 		}
 		if escalate != "" {
-			e.escalateKey(ctx, rc, rs[i].Item, escalate, o.movedHead)
+			e.escalateKey(ctx, rc, rs[i].Item, escalate, o.movedHead, o.retargeted)
 			return
 		}
 		if rs[i].Result.Status == statusFailed {

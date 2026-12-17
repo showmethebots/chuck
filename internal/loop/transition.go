@@ -490,7 +490,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 			}
 			t.res.Reason = "verified push waiting for WIP"
 			t.res.Changes = append(t.res.Changes, Change{Item: *item, To: item.State, EscalatedFrom: item.EscalatedFrom, Reason: t.res.Reason})
-			t.effect(Effect{Kind: EffectStateLabel, Item: item.Key(), State: item.State, SHA: w.SHA, DeferredPusher: w.SenderID})
+			t.effect(Effect{Kind: EffectStateLabel, Item: item.Key(), State: item.State, SHA: w.SHA, BaseRef: w.BaseRef, DeferredPusher: w.SenderID})
 			return
 		}
 	case item.State == StateReview, item.State == StateAwaitingMerge, item.State == StateMerging:
@@ -517,7 +517,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		unattributed = pr.HeadSHA
 		humanPush, assigned = false, false
 	}
-	if pr := t.f.PR; pr != nil && acceptedBase != "" && acceptedBase == pr.BaseRef {
+	if pr := t.f.PR; item.State != StateNeedsHuman && pr != nil && acceptedBase != "" && acceptedBase == pr.BaseRef {
 		if w.Action == "edited" || ((assigned || humanPush) && item.State != StateChangesRequested && w.SHA != "" && w.SHA == acceptedHead) {
 			t.skip("revision already handed off for review")
 			return
@@ -535,6 +535,8 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 	case unattributed != "":
 		t.move(*item, StateNeedsHuman, "head moved; waiting for the current push to identify its sender", false)
 		t.res.MarkUnattributedPush(item.Key(), unattributed)
+	case humanPush && t.f.PR != nil && (w.BaseRef == "" || w.BaseRef != t.f.PR.BaseRef || w.BaseRef != t.cfg.DefaultBranch):
+		t.returnForHandoff(*item, "human push is not on the accepted default base; mark ready when done")
 	case humanPush && t.f.PR != nil && t.f.PR.Draft:
 		const reason = "human push on a draft; the assigned builder must mark the PR ready for review"
 		t.returnForHandoff(*item, reason)
@@ -1205,6 +1207,14 @@ func Escalate(item Item, cfg *config.Loop, reason string) Result {
 	}
 	t := &txn{cfg: cfg, item: item}
 	t.move(item, StateNeedsHuman, reason, false)
+	return t.res
+}
+
+// Retargeted handles a base change observed during launch or merge,
+// before GitHub delivers the edit. Apply the same rule as a webhook.
+func Retargeted(item Item, cfg *config.Loop, reason string) Result {
+	t := &txn{cfg: cfg, item: item}
+	t.returnForHandoff(item, reason)
 	return t.res
 }
 
