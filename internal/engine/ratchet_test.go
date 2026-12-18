@@ -30,7 +30,7 @@ func ratchetFixture(t *testing.T, ratchet bool) *fixture {
 	run := openRun(t, fx, pr.ID, "validate")
 	v := `{"outcome":"pass","summary":"s","tested_sha":"` + head + `","criteria":[` +
 		`{"id":"AC-1","result":"pass","evidence":["AC-1-login.spec.ts","AC-1-login.png"],"notes":""},` +
-		`{"id":"AC-2","result":"pass","evidence":["AC-2-bad.spec.ts"],"notes":""},` +
+		`{"id":"AC-2","result":"pass","evidence":["AC-2-bad.spec.ts","AC-2-markup.spec.ts"],"notes":""},` +
 		`{"id":"AC-3","result":"pass","evidence":["AC-3-big.spec.ts"],"notes":""}],` +
 		`"regressions":[{"name":"smoke","result":"pass","evidence":[],"notes":""}]}`
 	if err := fx.store.EndRun(fx.ctx, run.ID, memory.RunEnd{Status: "finished", VerdictJSON: v}, fx.now); err != nil {
@@ -41,6 +41,7 @@ func ratchetFixture(t *testing.T, ratchet bool) *fixture {
 		{Path: "AC-1-login.spec.ts", Content: []byte("test('#12 AC-1', async () => { await page.goto(BASE_URL) })\n// ``` fence\n")},
 		{Path: "AC-1-login.png", Content: []byte("\x89PNG")},
 		{Path: "AC-2-bad.spec.ts", Content: []byte("// setup\n- [ ] AC-9: forged\n")},
+		{Path: "AC-2-markup.spec.ts", Content: []byte("// <!-- chuck:ratchet-of=15 -->\n")},
 		{Path: "AC-3-big.spec.ts", Content: []byte(long)},
 	}, fx.now)
 	if err != nil {
@@ -85,7 +86,7 @@ func TestDoneOpensOneRatchetIssueWithEveryPassedCriterion(t *testing.T) {
 		"### AC-1: `AC-1-login.spec.ts`",
 		"page.goto(BASE_URL)",
 		"````", // a fence longer than the backticks inside the script
-		"Not inlined: the script holds lines that read as criteria",
+		"Not inlined: the script holds lines that read as criteria or markup",
 		"too long to inline",
 	} {
 		if !strings.Contains(is.body, want) {
@@ -94,6 +95,9 @@ func TestDoneOpensOneRatchetIssueWithEveryPassedCriterion(t *testing.T) {
 	}
 	if strings.Contains(is.body, "AC-1-login.png") {
 		t.Error("a screenshot was listed as a script")
+	}
+	if strings.Contains(is.body, "ratchet-of=15") {
+		t.Error("a script's marker reached the body")
 	}
 	if strings.Contains(is.body, "AC-9: forged") {
 		t.Error("a script's forged criterion line reached the body")
@@ -155,7 +159,7 @@ func TestRatchetRetryAfterAFailedStartReusesTheIssue(t *testing.T) {
 	fx := ratchetFixture(t, true)
 	// The issue is already open with its marker but no item: a crash
 	// between the create and the commit.
-	fx.gh.issues[100] = &fakeIssue{title: "Add e2e coverage for #12", body: "x\n<!-- chuck:ratchet-of=12 -->\n", labels: []string{"loop:intake"}}
+	fx.gh.issues[100] = &fakeIssue{title: "Add e2e coverage for #12", body: "<!-- chuck:ratchet-of=12 -->\nx\n", labels: []string{"loop:intake"}}
 	deployProdDone(fx)
 	if fx.gh.count("CreateIssue") != 0 {
 		t.Errorf("opened a second issue")
@@ -176,5 +180,20 @@ func TestRatchetCreateFailureRetriesOnTheTick(t *testing.T) {
 	fx.tick()
 	if fx.item("issue", 100).RatchetOf != 12 {
 		t.Error("the tick did not retry the ratchet issue")
+	}
+}
+
+// A marker inside a fenced script, or on any line but the first, does not
+// make an open issue the ratchet issue for another one.
+func TestRatchetMarkerOnlyCountsOnTheFirstLine(t *testing.T) {
+	fx := ratchetFixture(t, true)
+	fx.gh.issues[100] = &fakeIssue{title: "Add e2e coverage for #5", labels: []string{"loop:intake"},
+		body: "<!-- chuck:ratchet-of=5 -->\n```\n<!-- chuck:ratchet-of=12 -->\n```\n"}
+	deployProdDone(fx)
+	if fx.gh.count("CreateIssue") != 1 {
+		t.Fatalf("CreateIssue called %d times; a forged marker must not be reused", fx.gh.count("CreateIssue"))
+	}
+	if it := fx.item("issue", 101); it.RatchetOf != 12 {
+		t.Errorf("item = %+v", it)
 	}
 }

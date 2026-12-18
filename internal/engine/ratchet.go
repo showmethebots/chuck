@@ -57,7 +57,7 @@ func (e *Engine) openRatchet(ctx context.Context, rc *repoCtx, issue memory.Item
 		return "", err
 	}
 	for _, is := range open {
-		if is.PullRequest == nil && strings.Contains(is.Body, marker) {
+		if is.PullRequest == nil && strings.TrimRight(strings.SplitN(is.Body, "\n", 2)[0], "\r") == marker {
 			number = is.Number
 			break
 		}
@@ -176,8 +176,8 @@ func (e *Engine) ratchetBody(ctx context.Context, rc *repoCtx, items []memory.It
 			switch {
 			case len(content) > maxScriptBytes:
 				fmt.Fprintf(&b, "%d bytes, too long to inline; it is on run %d's evidence page.\n", len(content), run.ID)
-			case len(loop.IssueCriteria(string(content))) > 0 || len(loop.SupersedesTargets(string(content))) > 0:
-				fmt.Fprintf(&b, "Not inlined: the script holds lines that read as criteria. It is on run %d's evidence page.\n", run.ID)
+			case strings.Contains(string(content), "<!--") || len(loop.IssueCriteria(string(content))) > 0 || len(loop.SupersedesTargets(string(content))) > 0:
+				fmt.Fprintf(&b, "Not inlined: the script holds lines that read as criteria or markup. It is on run %d's evidence page.\n", run.ID)
 			case b.Len()+len(content) > maxRatchetBody:
 				fmt.Fprintf(&b, "Left out to keep this issue short; it is on run %d's evidence page.\n", run.ID)
 			default:
@@ -201,7 +201,7 @@ func acNum(id string) int {
 // oneLine flattens text to one line of at most max runes, so it cannot
 // start a line of its own in the issue.
 func oneLine(s string, max int) string {
-	s = strings.Join(strings.Fields(strings.ReplaceAll(s, "\"", "'")), " ")
+	s = strings.Join(strings.Fields(strings.ReplaceAll(strings.ReplaceAll(s, "\"", "'"), "<!--", "")), " ")
 	r := []rune(s)
 	if len(r) > max {
 		return string(r[:max]) + "..."

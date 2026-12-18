@@ -134,8 +134,10 @@ true, not before.
   issue, never a worker's notes. Scripts come from the run's evidence,
   which is worker text: they are fenced, and one that holds a line that
   reads as a criterion or a `Supersedes` line, or is long, is named
-  instead of inlined. The body carries a hidden `chuck:ratchet-of`
-  marker, so a retry after a crash reuses the issue it opened, and the
+  instead of inlined (so is one holding an HTML comment). The body's first
+  line is a hidden `chuck:ratchet-of`
+  marker, and only that line counts, so a retry after a crash reuses the
+  issue it opened and no worker text can claim another issue. The
   item is made by the effect itself (`StartIntake` as chuck), not by the
   label webhook, which only trusts humans. A ratchet issue reaching done
   opens nothing.
