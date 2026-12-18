@@ -59,6 +59,44 @@ func TestMachineEnvIsOnlyTheRunVariables(t *testing.T) {
 	}
 }
 
+func TestReviewLaunchPinsRevision(t *testing.T) {
+	fx := newFixture(t)
+	pr := openPR(14)
+	fx.api.prs[14] = pr
+	req := fx.req(fx.item(memory.KindPR, 14, "review"), config.StageReview)
+	req.ReviewHead, req.ReviewBase = pr.Head.SHA, pr.Base.Ref
+	for _, change := range []string{"head", "base", "draft"} {
+		other := pr
+		switch change {
+		case "head":
+			other.Head.SHA = strings.Repeat("2", 40)
+		case "base":
+			other.Base.Ref = "other"
+		case "draft":
+			other.Draft = true
+		}
+		fx.api.prs[14] = other
+		var esc *engine.Escalation
+		if err := fx.m.Launch(fx.ctx, req); !errors.As(err, &esc) {
+			t.Fatalf("%s: launch error %v", change, err)
+		}
+		if (change == "head") != (esc.MovedHead != "") || (change == "base") != esc.Retargeted {
+			t.Fatalf("%s: misclassified push: %+v", change, esc)
+		}
+	}
+	fx.api.prs[14] = pr
+	if err := fx.m.Launch(fx.ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	run, err := fx.store.OpenRun(fx.ctx, req.Item.ID)
+	if !strings.Contains(run.Prompt, "Accepted head SHA: "+req.ReviewHead) || !strings.Contains(run.Prompt, `Accepted base branch: "trunk"`) {
+		t.Error("review prompt missing accepted revision")
+	}
+	if err != nil || run.Ref != req.ReviewHead || run.BaseRef != req.ReviewBase || run.Attempt != 1 {
+		t.Fatalf("review ref %q base %q attempt %d err %v", run.Ref, run.BaseRef, run.Attempt, err)
+	}
+}
+
 func TestSpecPerStage(t *testing.T) {
 	fx := newFixture(t)
 	fx.api.prs[13] = mergedPR(13)
@@ -75,7 +113,7 @@ func TestSpecPerStage(t *testing.T) {
 		env       bool
 	}{
 		{config.StageIntake, memory.KindIssue, 12, "main", "", "claude-sonnet-5-5", 120, 12, 0, false},
-		{config.StageReview, memory.KindPR, 14, "loop/issue-12", "", "claude-opus-5-5", 60, 12, 14, false},
+		{config.StageReview, memory.KindPR, 14, fx.api.prs[14].Head.SHA, "", "claude-opus-5-5", 60, 12, 14, false},
 		{config.StageValidate, memory.KindPR, 13, mergeSHA, mergeSHA, "claude-sonnet-5-5", 60, 12, 13, true},
 	}
 	for _, c := range cases {
@@ -161,10 +199,14 @@ func TestNoWorkerTokenCarriesStatusesAndValidateIsReadOnly(t *testing.T) {
 
 	fx := newFixture(t)
 	fx.api.prs[13] = mergedPR(13)
+	fx.api.prs[14] = openPR(14)
 	for _, stage := range config.Stages {
 		kind, n := memory.KindIssue, 12
-		if stage == config.StageReview || stage == config.StageValidate {
+		switch stage {
+		case config.StageValidate:
 			kind, n = memory.KindPR, 13
+		case config.StageReview:
+			kind, n = memory.KindPR, 14
 		}
 		it, err := fx.store.ItemByNumber(fx.ctx, fx.repo.ID, kind, n)
 		if err != nil {

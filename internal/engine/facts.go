@@ -152,6 +152,26 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 	case !errors.Is(err, memory.ErrNotFound):
 		return f, err
 	}
+	if state == loop.StateReview || state == loop.StateNeedsHuman {
+		tr, err := e.Store.LatestTransition(ctx, item.ID)
+		if err != nil {
+			return f, err
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			return f, err
+		}
+		for _, r := range rs {
+			if r.Kind == loop.EffectStateLabel && r.State == loop.StateNeedsHuman {
+				f.UnattributedHead, f.DeferredPusher = r.SHA, r.DeferredPusher
+				break
+			}
+			if (r.Kind == loop.EffectStateLabel || r.Kind == loop.EffectLaunch) && r.SHA != "" {
+				f.ReviewHead, f.ReviewBase = r.SHA, r.BaseRef
+				break
+			}
+		}
+	}
 	if v := in.Verdict; v != nil && v.Verdict != nil && v.Verdict.Review != nil && v.Verdict.Review.FindingsCount == 0 {
 		if f.ReviewSaysClean, err = e.reviewSaysClean(ctx, rc, item.Number, v.Verdict.Review); err != nil {
 			return f, err

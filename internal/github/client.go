@@ -109,15 +109,16 @@ func (c *Client) SetStatus(ctx context.Context, sha, state, description, targetU
 
 // PR is what chuck reads of a pull request.
 type PR struct {
-	Number   int    `json:"number"`
-	NodeID   string `json:"node_id"`
-	State    string `json:"state"`
-	Merged   bool   `json:"merged"`
-	MergeSHA string `json:"merge_commit_sha"`
-	Body     string `json:"body"`
-	User     User   `json:"user"`
-	Draft    bool   `json:"draft"`
-	Head     struct {
+	Number    int       `json:"number"`
+	NodeID    string    `json:"node_id"`
+	State     string    `json:"state"`
+	Merged    bool      `json:"merged"`
+	MergeSHA  string    `json:"merge_commit_sha"`
+	Body      string    `json:"body"`
+	User      User      `json:"user"`
+	Draft     bool      `json:"draft"`
+	AutoMerge *struct{} `json:"auto_merge"` // null when auto-merge is off
+	Head      struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
 		// Repo is nil when the head repository was deleted.
@@ -277,6 +278,18 @@ func (c *Client) ConvertToDraft(ctx context.Context, nodeID string) error {
 	q := `mutation($id: ID!) {
   convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId }
 }`
+	return c.prMutation(ctx, nodeID, q, "convert to draft")
+}
+
+// DisableAutoMerge cancels an outstanding auto-merge request.
+func (c *Client) DisableAutoMerge(ctx context.Context, nodeID string) error {
+	q := `mutation($id: ID!) {
+  disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId }
+}`
+	return c.prMutation(ctx, nodeID, q, "disable auto-merge")
+}
+
+func (c *Client) prMutation(ctx context.Context, nodeID, q, action string) error {
 	var out struct {
 		Errors []struct {
 			Message string `json:"message"`
@@ -288,7 +301,7 @@ func (c *Client) ConvertToDraft(ctx context.Context, nodeID string) error {
 		return err
 	}
 	if len(out.Errors) > 0 {
-		return fmt.Errorf("convert to draft: %s", out.Errors[0].Message)
+		return fmt.Errorf("%s: %s", action, out.Errors[0].Message)
 	}
 	return nil
 }

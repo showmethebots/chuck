@@ -141,14 +141,16 @@ type Input struct {
 // WebhookInput is the part of a GitHub delivery the table reads. The
 // caller maps the payload; Transition trusts only SenderID for identity.
 type WebhookInput struct {
-	Event    string // issues, pull_request, pull_request_review, workflow_run
-	Action   string // labeled, synchronize, closed, submitted, completed
-	Label    string
-	SenderID int64
-	Number   int    // issue or PR number
-	SHA      string // PR head (pull_request), commit_id (review), head_sha (workflow_run)
-	Merged   bool   // pull_request.closed
-	Draft    bool   // pull_request.opened: the PR was opened as a draft
+	Event       string // issues, pull_request, pull_request_review, workflow_run
+	Action      string // labeled, synchronize, closed, submitted, completed
+	Label       string
+	SenderID    int64
+	Number      int    // issue or PR number
+	SHA         string // PR head (pull_request), commit_id (review), head_sha (workflow_run)
+	BaseRef     string // base branch in the signed handoff
+	BaseChanged bool   // pull_request.edited with changes.base
+	Merged      bool   // pull_request.closed
+	Draft       bool   // pull_request.opened: the PR was opened as a draft
 	// pull_request_review.
 	ReviewState string // approved, changes_requested, commented
 	// workflow_run.
@@ -245,6 +247,12 @@ type Facts struct {
 	// exactly one.
 	Claims []int
 	PR     *PRFacts
+	// The revision accepted for this review, including a pending launch.
+	ReviewHead, ReviewBase string
+	// A head change without a matching push delivery caused this
+	// escalation. A signed delivery for the live head can resolve it.
+	UnattributedHead string
+	DeferredPusher   int64 // verified push on that head waiting for WIP
 	// The head the last review verdict reported.
 	ReviewedSHA string
 	// The PR's base branch when that review launched (runs.base_ref),
@@ -286,8 +294,8 @@ type PRFacts struct {
 	// LoopStatus is the chuck/loop status on the head: "" when there is
 	// none. Only chuck sets it, so at awaiting-merge "pending" means a
 	// clean review is held for a human's approval (risk paths, auto_merge
-	// off, or another hold), and "failure" that a sweep from before #73
-	// left findings.
+	// off, or another hold). A failure blocks approval: legacy sweep
+	// findings require review; withdrawal must first return to pending.
 	LoopStatus string
 }
 
@@ -325,6 +333,8 @@ const (
 	EffectLaunch           EffectKind = "launch"
 	EffectSetStatus        EffectKind = "set_status" // chuck/loop on SHA
 	EffectEnableAutoMerge  EffectKind = "enable_auto_merge"
+	EffectDisableAutoMerge EffectKind = "disable_auto_merge"
+	EffectWithdrawApproval EffectKind = "withdraw_approval" // executor binds SHA from the transition into merging
 	EffectDispatchWorkflow EffectKind = "dispatch_workflow"
 	EffectDestroyMachine   EffectKind = "destroy_machine"
 	EffectOpenRatchetIssue EffectKind = "open_ratchet_issue"
@@ -342,15 +352,17 @@ const (
 
 // Effect is one thing the executor does after committing the changes.
 type Effect struct {
-	Kind     EffectKind   `json:"kind"`
-	Item     Key          `json:"item"`
-	State    State        `json:"state,omitempty"`
-	Stage    config.Stage `json:"stage,omitempty"`
-	SHA      string       `json:"sha,omitempty"`
-	Status   string       `json:"status,omitempty"`
-	Text     string       `json:"text,omitempty"`
-	Workflow string       `json:"workflow,omitempty"`
-	RunID    int64        `json:"run_id,omitempty"`
+	Kind           EffectKind   `json:"kind"`
+	Item           Key          `json:"item"`
+	State          State        `json:"state,omitempty"`
+	Stage          config.Stage `json:"stage,omitempty"`
+	SHA            string       `json:"sha,omitempty"`
+	DeferredPusher int64        `json:"deferred_pusher,omitempty"`
+	BaseRef        string       `json:"base_ref,omitempty"` // reviewed base for green status and merge retries
+	Status         string       `json:"status,omitempty"`
+	Text           string       `json:"text,omitempty"`
+	Workflow       string       `json:"workflow,omitempty"`
+	RunID          int64        `json:"run_id,omitempty"`
 }
 
 // Result is what Transition decided. With no Changes, nothing moves and

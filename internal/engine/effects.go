@@ -28,14 +28,19 @@ const (
 type effectRecord struct {
 	loop.Effect
 	Result effectResult `json:"result"`
+	// Withdrawal attempts both controls even on partial failure. Keep
+	// successful steps across retries and superseding transitions.
+	ApprovalID      int64 `json:"approval_id,omitempty"` // transition that granted the approval being withdrawn
+	StatusWithdrawn bool  `json:"status_withdrawn,omitempty"`
+	AutoMergeOff    bool  `json:"auto_merge_off,omitempty"`
 }
 
 type effectResult struct {
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
 	Error  string `json:"error,omitempty"`
-	// Ticks counts failed retries on the tick; at EscalateAfter the item
-	// escalates.
+	// Ticks counts failed retries. At EscalateAfter withdrawals log and
+	// continue; other failures escalate.
 	Ticks int    `json:"ticks,omitempty"`
 	At    string `json:"at,omitempty"`
 }
@@ -67,6 +72,8 @@ type outcome struct {
 	status, detail string
 	err            error
 	escalate       string // non-empty: escalate the effect's item with this reason
+	movedHead      string // merge check found a push before its signed delivery
+	retargeted     bool
 }
 
 func (o outcome) result(at time.Time, prev effectResult) effectResult {
@@ -84,7 +91,8 @@ func skipped(detail string) outcome { return outcome{status: statusSkipped, deta
 // run performs one effect. Every effect is safe to run again: labels and
 // statuses converge, a mention checks for its own marker, a launch checks
 // for an open run, and a merge rechecks the PR first.
-func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitionID int64, idx int) outcome {
+func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transitionID int64, idx int) outcome {
+	ef := rec.Effect
 	n := ef.Item.Number
 	switch ef.Kind {
 	case loop.EffectStateLabel:
@@ -94,9 +102,47 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitio
 		return ok(loop.StateLabel(ef.State))
 	case loop.EffectMention:
 		return e.mention(ctx, rc, ef, transitionID, idx)
+	case loop.EffectDisableAutoMerge:
+		if err := disableAutoMerge(ctx, rc, n); err != nil {
+			return failed(err)
+		}
+		return ok("auto-merge off")
+	case loop.EffectWithdrawApproval:
+		// One cleanup effect: neither control should wait for the other
+		// to recover. An error from either blocks subsequent work.
+		var statusErr, disableErr error
+		if ef.SHA == "" {
+			statusErr = errors.New("cannot withdraw approval: no approved SHA in transition history")
+		} else if !rec.StatusWithdrawn {
+			var gate *effectRecord
+			if gate, statusErr = e.newerGate(ctx, rc.row.ID, rec); statusErr == nil {
+				if gate != nil {
+					// Another PR on this commit has its own gate: leave
+					// the effective status as that gate's, even if an
+					// older write of this commit's status landed last.
+					statusErr = rc.api.SetStatus(ctx, ef.SHA, gate.Status, gate.Text, "")
+				} else {
+					statusErr = rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, "")
+				}
+			}
+			rec.StatusWithdrawn = statusErr == nil
+		}
+		if !rec.AutoMergeOff {
+			disableErr = disableAutoMerge(ctx, rc, n)
+			rec.AutoMergeOff = disableErr == nil
+		}
+		if err := errors.Join(statusErr, disableErr); err != nil {
+			return failed(err)
+		}
+		return ok("auto-merge off; approval withdrawn at " + short(ef.SHA))
 	case loop.EffectSetStatus:
 		if ef.SHA == "" {
 			return outcome{status: statusAbandoned, detail: "no sha to set chuck/loop on"}
+		}
+		if ef.Status == loop.StatusSuccess {
+			if _, stop := e.mergeTarget(ctx, rc, ef); stop != nil {
+				return *stop
+			}
 		}
 		if err := rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, ""); err != nil {
 			return failed(err)
@@ -126,10 +172,10 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, ef loop.Effect, transitio
 			return failed(errors.New("no worker launcher is configured"))
 		}
 		err = e.Launcher.Launch(ctx, LaunchRequest{Repo: rc.row, Config: rc.cfg, Item: it, Stage: ef.Stage,
-			API: rc.api})
+			API: rc.api, ReviewHead: ef.SHA, ReviewBase: ef.BaseRef})
 		var esc *Escalation
 		if errors.As(err, &esc) {
-			return outcome{status: statusAbandoned, detail: esc.Reason, escalate: esc.Reason}
+			return outcome{status: statusAbandoned, detail: esc.Reason, escalate: esc.Reason, movedHead: esc.MovedHead, retargeted: esc.Retargeted}
 		}
 		if err != nil {
 			return failed(err)
@@ -323,22 +369,42 @@ func quote(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// merge enables auto-merge, or merges, but only while the PR is still open
-// and unmerged at the sha the review cleared. A head that moved is never
-// merged: the item escalates instead, since the new head was not reviewed.
-func (e *Engine) merge(ctx context.Context, rc *repoCtx, ef loop.Effect) outcome {
-	pr, err := rc.api.PullRequest(ctx, ef.Item.Number)
-	if err != nil {
-		return failed(err)
+func disableAutoMerge(ctx context.Context, rc *repoCtx, number int) error {
+	pr, err := rc.api.PullRequest(ctx, number)
+	if err != nil || pr.AutoMerge == nil || pr.State != "open" {
+		return err
 	}
+	return rc.api.DisableAutoMerge(ctx, pr.NodeID)
+}
+
+// mergeTarget checks again immediately before both success and merge.
+// Either effect can be retried after a push, retarget or config change.
+func (e *Engine) mergeTarget(ctx context.Context, rc *repoCtx, ef loop.Effect) (github.PR, *outcome) {
+	pr, err := rc.api.PullRequest(ctx, ef.Item.Number)
 	switch {
+	case err != nil:
+		return pr, &outcome{err: err}
 	case pr.Merged:
-		return ok("already merged")
+		return pr, &outcome{status: statusOK, detail: "already merged"}
 	case pr.State != "open":
-		return outcome{status: statusAbandoned, detail: "PR is closed"}
+		return pr, &outcome{status: statusAbandoned, detail: "PR is closed"}
 	case ef.SHA == "" || pr.Head.SHA != ef.SHA:
 		reason := fmt.Sprintf("not merged: the head moved from %s to %s after the review cleared it", short(ef.SHA), short(pr.Head.SHA))
-		return outcome{status: statusAbandoned, detail: reason, escalate: reason}
+		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason, movedHead: pr.Head.SHA}
+	case pr.Draft:
+		const reason = "not merged: PR is a draft; mark it ready before approval"
+		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason}
+	case ef.BaseRef == "" || pr.Base.Ref != ef.BaseRef || pr.Base.Ref != rc.cfg.DefaultBranch:
+		const reason = "not merged: the base changed or was not recorded at approval"
+		return pr, &outcome{status: statusAbandoned, detail: reason, escalate: reason, retargeted: ef.BaseRef != "" && ef.BaseRef != pr.Base.Ref}
+	}
+	return pr, nil
+}
+
+func (e *Engine) merge(ctx context.Context, rc *repoCtx, ef loop.Effect) outcome {
+	pr, stop := e.mergeTarget(ctx, rc, ef)
+	if stop != nil {
+		return *stop
 	}
 	merged, err := rc.api.AutoMerge(ctx, pr, ef.SHA, rc.cfg.MergeMethod)
 	if err != nil {
@@ -371,6 +437,128 @@ func (e *Engine) toDraft(ctx context.Context, rc *repoCtx, ef loop.Effect) outco
 	return ok("converted to draft")
 }
 
+// newerGate finds another PR's independently established gate on the same
+// commit, if any: the status that PR's newest transition wrote
+// successfully. A later transition alone isn't enough: its status write
+// must have succeeded. Writes to one commit's status can land out of
+// transition order (a retried success can overtake a later pending), so
+// the withdrawal never trusts what is on GitHub: it writes that gate's own
+// status again, which makes the effective status the newest gate's, not
+// whichever write happened to land last. Calls run under the engine's
+// single-writer lock.
+func (e *Engine) newerGate(ctx context.Context, repoID int64, withdrawal *effectRecord) (*effectRecord, error) {
+	items, err := e.Store.Items(ctx, repoID)
+	if err != nil {
+		return nil, err
+	}
+	var gate *effectRecord
+	var gateID int64
+	for _, it := range items {
+		if it.Kind != memory.KindPR || it.Number == withdrawal.Item.Number ||
+			(it.State != string(loop.StateAwaitingMerge) && it.State != string(loop.StateMerging)) {
+			continue
+		}
+		tr, err := e.Store.LatestTransition(ctx, it.ID)
+		if err != nil {
+			return nil, err
+		}
+		if tr.ID <= withdrawal.ApprovalID || tr.ID <= gateID {
+			continue
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rs {
+			if r.Kind == loop.EffectSetStatus && r.SHA == withdrawal.SHA && r.Result.Status == statusOK &&
+				(r.Status == loop.StatusPending || r.Status == loop.StatusSuccess) {
+				r := r
+				gate, gateID = &r, tr.ID
+			}
+		}
+	}
+	return gate, nil
+}
+
+// approvalTarget normally finds the approval on the current merging
+// row. Before #73 a re-queue could return to merging with only a label;
+// look back to the most recent actual approval in that case.
+func (e *Engine) approvalTarget(ctx context.Context, id int64, latest []effectRecord) (loop.Effect, error) {
+	for _, r := range latest {
+		if r.Kind == loop.EffectEnableAutoMerge {
+			return r.Effect, nil
+		}
+	}
+	history, err := e.Store.Transitions(ctx, id)
+	if err != nil {
+		return loop.Effect{}, err
+	}
+	for i := len(history) - 2; i >= 0; i-- {
+		if history[i].To != string(loop.StateMerging) {
+			continue
+		}
+		rs, err := decodeRecords(history[i].Effects)
+		if err != nil {
+			return loop.Effect{}, err
+		}
+		for _, r := range rs {
+			if r.Kind == loop.EffectEnableAutoMerge {
+				return r.Effect, nil
+			}
+		}
+	}
+	return loop.Effect{}, nil // withdrawal still disables auto-merge and reports the missing SHA
+}
+
+// reviewCleanup binds a withdrawal to the SHA of the previous merge
+// effect, never the current PR head. Even an escalation without GitHub
+// facts has that durable record. Carry unfinished cleanup to the new
+// row: only the latest row is retried, and a second webhook can arrive
+// before the first retry.
+func (e *Engine) reviewCleanup(ctx context.Context, changes []loop.Change, effects []loop.Effect) ([]effectRecord, error) {
+	var pending []effectRecord
+	approvalIDs := map[loop.Key]int64{}
+	for _, c := range changes {
+		if c.Item.Kind != loop.KindPR || c.Item.ID == 0 {
+			continue
+		}
+		tr, err := e.Store.LatestTransition(ctx, c.Item.ID)
+		if err != nil {
+			return nil, err
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			return nil, err
+		}
+		for i, ef := range effects {
+			if ef.Item == c.Item.Key() && ef.Kind == loop.EffectWithdrawApproval {
+				target, err := e.approvalTarget(ctx, c.Item.ID, rs)
+				if err != nil {
+					return nil, err
+				}
+				effects[i].SHA = target.SHA
+				approvalIDs[ef.Item] = tr.ID
+			}
+		}
+		for _, r := range rs {
+			switch r.Kind {
+			case loop.EffectWithdrawApproval, loop.EffectDisableAutoMerge, loop.EffectDestroyMachine:
+				if r.Result.open() && !slices.Contains(effects, r.Effect) {
+					pending = append(pending, r)
+				}
+			}
+		}
+	}
+	for _, ef := range effects {
+		rec := effectRecord{Effect: ef, Result: effectResult{Status: statusPending}}
+		if ef.Kind == loop.EffectWithdrawApproval {
+			rec.ApprovalID = approvalIDs[ef.Item]
+		}
+		pending = append(pending, rec)
+	}
+	return pending, nil
+}
+
 // supersede marks a transition's unfinished effects superseded: its item
 // has a newer row, and only the newest row's effects are retried.
 func (e *Engine) supersede(ctx context.Context, transitionID int64) {
@@ -401,7 +589,8 @@ func (e *Engine) transitionByID(ctx context.Context, id int64) (memory.Transitio
 
 // retryEffects runs an item's newest row's unfinished effects again, in
 // order, stopping at the first that still fails. One that has failed
-// EscalateAfter ticks is abandoned and the item escalates.
+// EscalateAfter ticks is abandoned and the item escalates, except that
+// approval withdrawal logs the failure and keeps retrying even after close.
 func (e *Engine) retryEffects(ctx context.Context, rc *repoCtx, it memory.Item) {
 	t, err := e.Store.LatestTransition(ctx, it.ID)
 	if err != nil {
@@ -418,12 +607,18 @@ func (e *Engine) retryEffects(ctx context.Context, rc *repoCtx, it memory.Item) 
 			continue
 		}
 		prev := rs[i].Result
-		o := e.run(ctx, rc, rs[i].Effect, t.ID, i)
+		o := e.run(ctx, rc, &rs[i], t.ID, i)
 		rs[i].Result = o.result(now, prev)
 		escalate := o.escalate
 		if rs[i].Result.Status == statusFailed {
 			rs[i].Result.Ticks++
-			if rs[i].Result.Ticks >= EscalateAfter {
+			if rs[i].Kind == loop.EffectWithdrawApproval {
+				// A green status can be reused even after the PR closes.
+				// Never abandon revocation or rely on escalating a terminal item.
+				if rs[i].Result.Ticks == EscalateAfter {
+					e.Log.Error("approval withdrawal still failing; will keep retrying", "item", it.ID, "sha", rs[i].SHA, "err", rs[i].Result.Error)
+				}
+			} else if rs[i].Result.Ticks >= EscalateAfter {
 				rs[i].Result.Status = statusAbandoned
 				escalate = fmt.Sprintf("%s failed %d ticks running: %s", rs[i].Kind, rs[i].Result.Ticks, rs[i].Result.Error)
 			}
@@ -433,7 +628,7 @@ func (e *Engine) retryEffects(ctx context.Context, rc *repoCtx, it memory.Item) 
 			return
 		}
 		if escalate != "" {
-			e.escalateKey(ctx, rc, rs[i].Item, escalate)
+			e.escalateKey(ctx, rc, rs[i].Item, escalate, o.movedHead, o.retargeted)
 			return
 		}
 		if rs[i].Result.Status == statusFailed {

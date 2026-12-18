@@ -87,7 +87,7 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 	c := Change{Item: it, To: to, Reason: reason}
 	if to == StateNeedsHuman {
 		c.EscalatedFrom = it.State
-		if it.State == StateNeedsHuman || it.State == "" {
+		if it.State == StateNeedsHuman || it.State == "" || (it.State == StateAwaitingMerge && it.EscalatedFrom == StateMerging) {
 			c.EscalatedFrom = it.EscalatedFrom
 		}
 	}
@@ -98,11 +98,22 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 		t.active++
 	}
 	key := it.Key()
-	t.effect(Effect{Kind: EffectStateLabel, Item: key, State: to})
+	// Approval lives on a commit, not the PR. Revoke it even on a
+	// close or an engine escalation, before any cosmetic effects.
+	if it.State == StateMerging && to != StateMerged && to != StateMerging {
+		t.effect(Effect{Kind: EffectWithdrawApproval, Item: key, Status: StatusFailure, Text: "approval withdrawn"})
+	}
+	label := Effect{Kind: EffectStateLabel, Item: key, State: to}
+	if to == StateReview && t.f.PR != nil {
+		// Every handoff has a label effect, even a manually stepped
+		// review with no launch yet. Record the accepted revision there.
+		label.SHA, label.BaseRef = t.f.PR.HeadSHA, t.f.PR.BaseRef
+	}
+	t.effect(label)
 	if launch {
 		if stage, ok := stageFor(to); ok {
 			if t.cfg.AutoAdvance {
-				t.effect(Effect{Kind: EffectLaunch, Item: key, Stage: stage})
+				t.effect(Effect{Kind: EffectLaunch, Item: key, Stage: stage, SHA: label.SHA, BaseRef: label.BaseRef})
 			} else {
 				c.PendingStage = stage
 			}
@@ -253,8 +264,8 @@ func (t *txn) webhook(item *Item, w WebhookInput) {
 		t.approveMerge(item, w.SHA)
 	case w.Event == "pull_request" && (w.Action == "ready_for_review" || w.Action == "opened"):
 		t.handoff(item, w)
-	case w.Event == "pull_request" && w.Action == "synchronize":
-		t.synchronize(item, w, human)
+	case w.Event == "pull_request" && (w.Action == "synchronize" || w.Action == "edited" && w.BaseChanged):
+		t.invalidateReview(item, w, human)
 	case w.Event == "pull_request" && w.Action == "closed":
 		t.prClosed(item, w)
 	case w.Event == "workflow_run" && w.Action == "completed":
@@ -293,8 +304,8 @@ func (t *txn) promote(item *Item) {
 
 // approveMerge is a human's approval of the reviewed head of a PR that a
 // clean review left pending (see holds): chuck/loop turns green on that
-// head and chuck merges it. A PR held by a failure status (findings a
-// sweep left, from before #73) needs a new review, not a human's say-so.
+// head and chuck merges it. Failure blocks approval: sweep findings from
+// before #73 need a new review; withdrawal needs a re-queue to pending.
 func (t *txn) approveMerge(item *Item, sha string) {
 	if !t.is(item, KindPR, StateAwaitingMerge) {
 		return
@@ -303,6 +314,8 @@ func (t *txn) approveMerge(item *Item, sha string) {
 	switch {
 	case pr == nil || !pr.Open:
 		t.skip("PR is not open")
+	case pr.Draft:
+		t.returnForHandoff(*item, "PR is a draft; mark ready before approval")
 	case sha == "" || sha != pr.HeadSHA:
 		t.skip("approval is for %s, not the head %s", short(sha), short(pr.HeadSHA))
 	case sha != t.f.ReviewedSHA:
@@ -313,12 +326,10 @@ func (t *txn) approveMerge(item *Item, sha string) {
 		// A retarget whose edited delivery was missed: never merge
 		// anywhere but the default branch, and never a diff the review
 		// did not see.
-		t.wrongBase(*item, "approved, but "+t.baseProblem(pr, t.f.ReviewedBase))
+		t.returnForHandoff(*item, "approved, but "+t.baseProblem(pr, t.f.ReviewedBase))
 	default:
 		t.move(*item, StateMerging, "merge approved for "+short(sha), false)
-		t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: sha, Status: StatusSuccess,
-			Text: "approved by a human"})
-		t.effect(Effect{Kind: EffectEnableAutoMerge, Item: item.Key(), SHA: sha})
+		t.approveHead(*item, pr, "approved by a human")
 	}
 }
 
@@ -368,7 +379,7 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 	if is.Builder != b.Name {
 		why = append(why, fmt.Sprintf("#%d is not assigned to %s", is.Number, b.Name))
 	}
-	why = append(why, t.prChecks(b, pr, is.Number)...)
+	why = append(why, t.prChecks(w, b, pr, is.Number)...)
 	if len(why) > 0 {
 		t.skip("not a handoff: %s", strings.Join(why, "; "))
 		return
@@ -381,8 +392,11 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 
 // prChecks are the handoff checks on the PR itself, the same for the
 // first handoff and every later round: what is wrong, or nothing.
-func (t *txn) prChecks(b config.Builder, pr *PRFacts, issue int) []string {
+func (t *txn) prChecks(w WebhookInput, b config.Builder, pr *PRFacts, issue int) []string {
 	var why []string
+	if w.SHA == "" || w.SHA != pr.HeadSHA || w.BaseRef == "" || w.BaseRef != pr.BaseRef {
+		why = append(why, "handoff does not match the current head and base")
+	}
 	if !pr.Open || pr.Draft {
 		why = append(why, "the PR is not open and ready")
 	}
@@ -409,7 +423,7 @@ func (t *txn) prChecks(b config.Builder, pr *PRFacts, issue int) []string {
 // item's own record, then the next review, unless review_rounds reviews
 // have already run.
 func (t *txn) laterRound(item *Item, w WebhookInput) {
-	if item.Kind != KindPR || item.State != StateChangesRequested {
+	if item.Kind != KindPR || item.State != StateChangesRequested || w.Action != "ready_for_review" {
 		t.skip("PR is already in the loop (%s)", item.State)
 		return
 	}
@@ -427,7 +441,7 @@ func (t *txn) laterRound(item *Item, w WebhookInput) {
 	if item.Builder == "" || item.Builder != b.Name {
 		why = append(why, fmt.Sprintf("PR #%d is not assigned to %s", item.Number, b.Name))
 	}
-	why = append(why, t.prChecks(b, pr, item.IssueNumber)...)
+	why = append(why, t.prChecks(w, b, pr, item.IssueNumber)...)
 	if len(why) > 0 {
 		t.skip("not a handoff: %s", strings.Join(why, "; "))
 		return
@@ -441,38 +455,121 @@ func (t *txn) laterRound(item *Item, w WebhookInput) {
 }
 
 // changesRequested sends a builder's PR back to its builder. The PR goes
-// to draft, so only the builder marking it ready again starts the next
-// round. No chuck/loop status is set, so the head cannot merge.
+// to draft. The builder marks it ready again to start another round;
+// a human push can also start one within the review limit.
 func (t *txn) changesRequested(it Item, reason string) {
+	if !it.State.Active() && t.active >= t.cfg.WIPLimit {
+		// An inactive item (awaiting-merge, needs-human) must not take
+		// an active slot the repo does not have. Cleanup stays
+		// immediate: the PR still goes to draft, and a human re-queues it.
+		t.move(it, StateNeedsHuman, reason+"; the repo is at its WIP limit, so re-queue when a slot frees", false)
+		t.effect(Effect{Kind: EffectConvertToDraft, Item: it.Key()})
+		return
+	}
 	t.move(it, StateChangesRequested, reason, false)
 	t.effect(Effect{Kind: EffectConvertToDraft, Item: it.Key()})
 }
 
-func (t *txn) synchronize(item *Item, w WebhookInput, human bool) {
+// invalidateReview handles a push or a retarget. Only a human's push
+// starts another review; a builder hands off by marking the PR ready.
+func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 	if item == nil || item.Kind != KindPR {
 		t.skip("not a loop PR")
 		return
 	}
-	switch item.State {
-	case StateReview, StateAwaitingMerge:
+	humanPush := human && w.Action == "synchronize"
+	b, builder := t.repo.builderByBot(w.SenderID)
+	assigned := builder && b.Name == item.Builder
+	switch {
+	case item.State == StateNeedsHuman && w.Action == "synchronize" && w.SHA != "" &&
+		t.f.UnattributedHead != "" && t.f.PR != nil && t.f.PR.Open && w.SHA == t.f.PR.HeadSHA:
+		// The earlier notification saw this head but could not name its
+		// pusher. Only its own signed event can resolve that escalation.
+		if !assigned && !humanPush {
+			t.skip("push still needs a human")
+			return
+		}
+		if t.active >= t.cfg.WIPLimit {
+			// Keep the verified sender on a same-state row. Reconciliation
+			// rechecks the live head, permissions and capacity on every tick.
+			if t.f.DeferredPusher == w.SenderID && t.f.UnattributedHead == w.SHA {
+				t.skip("push waiting for WIP")
+				return
+			}
+			t.res.Reason = "verified push waiting for WIP"
+			t.res.Changes = append(t.res.Changes, Change{Item: *item, To: item.State, EscalatedFrom: item.EscalatedFrom, Reason: t.res.Reason})
+			t.effect(Effect{Kind: EffectStateLabel, Item: item.Key(), State: item.State, SHA: w.SHA, BaseRef: w.BaseRef, DeferredPusher: w.SenderID})
+			return
+		}
+	case item.State == StateReview, item.State == StateAwaitingMerge, item.State == StateMerging:
+	case item.State == StateChangesRequested && humanPush:
 	default:
-		t.skip("push in %s", item.State)
+		t.skip("%s in %s", w.Action, item.State)
 		return
 	}
-	if !human {
-		// A builder's push gets no status, so its head cannot merge. The
-		// spec's builder-push row (back to changes-requested) comes in a
-		// later #73 PR; until then the item waits and goes stale.
-		t.skip("push by a non-human")
-		return
+	// Ready may arrive before a push or retarget already covered by the
+	// accepted revision. Compare against the live base, not the edit's
+	// destination. Only the assigned builder and humans get the push exception.
+	var unattributed string
+	acceptedHead, acceptedBase := t.f.ReviewedSHA, t.f.ReviewedBase
+	if item.State == StateReview {
+		acceptedHead, acceptedBase = t.f.ReviewHead, t.f.ReviewBase
 	}
-	// A review worker still running would act on the old head.
+	if pr := t.f.PR; pr != nil && w.Action == "synchronize" && w.SHA != pr.HeadSHA {
+		if item.State == StateChangesRequested || (pr.HeadSHA == acceptedHead && pr.BaseRef == acceptedBase) {
+			t.skip("push is not for the current head")
+			return
+		}
+		// A different live revision needs attention, but the old delivery
+		// cannot identify its sender, even if that delivery was human.
+		unattributed = pr.HeadSHA
+		humanPush, assigned = false, false
+	}
+	if pr := t.f.PR; item.State != StateNeedsHuman && pr != nil && acceptedBase != "" && acceptedBase == pr.BaseRef {
+		if w.Action == "edited" || ((assigned || humanPush) && item.State != StateChangesRequested && w.SHA != "" && w.SHA == acceptedHead) {
+			t.skip("revision already handed off for review")
+			return
+		}
+	}
+	if item.State != StateMerging { // move withdraws approval and disables auto-merge there
+		t.effect(Effect{Kind: EffectDisableAutoMerge, Item: item.Key()})
+	}
 	if item.State == StateReview && t.f.OpenRun != nil {
 		t.effect(Effect{Kind: EffectDestroyMachine, Item: item.Key(), RunID: t.f.OpenRun.ID})
 	}
-	t.move(*item, StateReview, "pushed by a human", true)
-	t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: w.SHA, Status: StatusPending,
-		Text: "waiting for review of the new head"})
+	switch {
+	case w.Action == "edited":
+		t.returnForHandoff(*item, "base changed; mark ready when done")
+	case unattributed != "":
+		t.move(*item, StateNeedsHuman, "head moved; waiting for the current push to identify its sender", false)
+		t.res.MarkUnattributedPush(item.Key(), unattributed)
+	case humanPush && t.f.PR != nil && (w.BaseRef == "" || w.BaseRef != t.f.PR.BaseRef || w.BaseRef != t.cfg.DefaultBranch):
+		t.returnForHandoff(*item, "human push is not on the accepted default base; mark ready when done")
+	case humanPush && t.f.PR != nil && t.f.PR.Draft:
+		const reason = "human push on a draft; the assigned builder must mark the PR ready for review"
+		t.returnForHandoff(*item, reason)
+		if item.Builder != "" {
+			t.effect(Effect{Kind: EffectMention, Item: item.Key(), State: StateChangesRequested, Text: reason})
+		}
+	case humanPush:
+		t.reviewAgain("pushed by a human")
+		if t.res.Changes[0].To == StateReview {
+			t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: w.SHA, Status: StatusPending,
+				Text: "waiting for review of the new head"})
+		}
+	default:
+		if assigned {
+			t.changesRequested(*item, "head moved; mark ready when done")
+			return
+		}
+		t.move(*item, StateNeedsHuman, "pushed by someone other than the builder or a human", false)
+		if item.State == StateMerging && w.Action == "synchronize" && w.SHA != "" {
+			// Remember the untrusted head: a later signed push by the
+			// builder or a human resolves this hold through a fresh
+			// handoff or review. It never restores a withdrawn approval.
+			t.res.MarkUnattributedPush(item.Key(), w.SHA)
+		}
+	}
 }
 
 func (t *txn) prClosed(item *Item, w WebhookInput) {
@@ -484,6 +581,9 @@ func (t *txn) prClosed(item *Item, w WebhookInput) {
 		t.skip("PR already %s", item.State)
 		return
 	}
+	if t.f.OpenRun != nil && t.f.OpenRun.Stage == config.StageReview {
+		t.effect(Effect{Kind: EffectDestroyMachine, Item: item.Key(), RunID: t.f.OpenRun.ID})
+	}
 	issue := t.f.Linked
 	if !w.Merged {
 		t.move(*item, StateClosed, "PR closed without merging", false)
@@ -494,7 +594,7 @@ func (t *txn) prClosed(item *Item, w WebhookInput) {
 		}
 		return
 	}
-	if item.State == StateMerging || item.State == StateAwaitingMerge {
+	if item.State == StateMerging {
 		t.move(*item, StateMerged, "merged", false)
 		return
 	}
@@ -601,10 +701,21 @@ func (t *txn) verdict(v VerdictInput) {
 		return
 	}
 	if v.SameAttempt {
+		// Relaunch is not a handoff. Only re-record a matching revision.
+		if v.Stage == config.StageReview && t.reviewMoved() {
+			t.returnForHandoff(it, "head or base changed before review retry; mark ready when done")
+			return
+		}
 		t.move(it, it.State, "relaunch as the same attempt: "+v.Err, true)
 		return
 	}
 	if v.Verdict == nil {
+		// A worker that died without a verdict may have run past a push
+		// whose webhook has not arrived: check the revision here too.
+		if v.Stage == config.StageReview && t.reviewMoved() {
+			t.returnForHandoff(it, "head or base changed before the review failed; mark ready when done")
+			return
+		}
 		t.stageError(v)
 		return
 	}
@@ -668,8 +779,21 @@ func (t *txn) intakeVerdict(v *IntakeVerdict) {
 	}
 }
 
+// reviewMoved also catches a push between handoff and worker checkout,
+// even if the worker reports the new head before its webhook arrives.
+// Older reviews without a recorded revision still get the verdict checks.
+func (t *txn) reviewMoved() bool {
+	pr := t.f.PR
+	return t.f.ReviewHead != "" && (pr == nil || pr.HeadSHA != t.f.ReviewHead ||
+		(t.f.ReviewBase != "" && pr.BaseRef != t.f.ReviewBase))
+}
+
 func (t *txn) reviewVerdict(v *ReviewVerdict) {
 	it := t.item
+	if t.reviewMoved() {
+		t.returnForHandoff(it, "head or base changed since handoff; mark ready when done")
+		return
+	}
 	if v == nil || v.Outcome != "posted" {
 		t.move(it, StateNeedsHuman, "review failed", false)
 		return
@@ -718,12 +842,16 @@ func (t *txn) readyToMerge(it Item, pr *PRFacts, v *ReviewVerdict) {
 		t.move(it, StateNeedsHuman, "review clean, but the PR is not open", false)
 		return
 	}
+	if pr.Draft {
+		t.returnForHandoff(it, "review clean, but the PR is a draft; mark ready when done")
+		return
+	}
 	reviewedBase := ""
 	if t.f.OpenRun != nil {
 		reviewedBase = t.f.OpenRun.BaseRef
 	}
 	if why := t.baseProblem(pr, reviewedBase); why != "" {
-		t.wrongBase(it, "review clean, but "+why)
+		t.returnForHandoff(it, "review clean, but "+why)
 		return
 	}
 	if held := t.holds(pr, v); len(held) > 0 {
@@ -733,9 +861,12 @@ func (t *txn) readyToMerge(it Item, pr *PRFacts, v *ReviewVerdict) {
 		return
 	}
 	t.move(it, StateMerging, "review clean, no risk paths: merging "+short(pr.HeadSHA), false)
-	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, Status: StatusSuccess,
-		Text: "reviewed clean; no risk paths"})
-	t.effect(Effect{Kind: EffectEnableAutoMerge, Item: it.Key(), SHA: pr.HeadSHA})
+	t.approveHead(it, pr, "reviewed clean; no risk paths")
+}
+
+func (t *txn) approveHead(it Item, pr *PRFacts, reason string) {
+	t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, BaseRef: pr.BaseRef, Status: StatusSuccess, Text: reason})
+	t.effect(Effect{Kind: EffectEnableAutoMerge, Item: it.Key(), SHA: pr.HeadSHA, BaseRef: pr.BaseRef})
 }
 
 // holds lists why a clean review of the head still needs a human's
@@ -784,9 +915,9 @@ func (t *txn) baseProblem(pr *PRFacts, reviewedBase string) string {
 	return ""
 }
 
-// wrongBase sends a PR on the wrong base back to its builder, or to a
+// returnForHandoff sends a PR needing a fresh handoff to its builder, or a
 // human when it has none.
-func (t *txn) wrongBase(it Item, reason string) {
+func (t *txn) returnForHandoff(it Item, reason string) {
 	if it.Builder == "" {
 		t.move(it, StateNeedsHuman, reason, false)
 		return
@@ -798,6 +929,10 @@ func (t *txn) wrongBase(it Item, reason string) {
 // review_rounds cap.
 func (t *txn) reviewAgain(reason string) {
 	it := t.item
+	if !it.State.Active() && t.active >= t.cfg.WIPLimit {
+		t.move(it, StateNeedsHuman, reason+"; the repo is at its WIP limit, so re-queue when a slot frees", false)
+		return
+	}
 	if rounds := t.f.Attempts[config.StageReview]; rounds >= t.cfg.Limits.ReviewRounds {
 		t.move(it, StateNeedsHuman, fmt.Sprintf("%s, but %d of %d review rounds are used", reason, rounds, t.cfg.Limits.ReviewRounds), false)
 		return
@@ -945,9 +1080,17 @@ func (t *txn) runStage(item *Item, stage config.Stage) {
 		t.skip("run %d is still open", t.f.OpenRun.ID)
 		return
 	}
+	launch := Effect{Kind: EffectLaunch, Item: item.Key(), Stage: stage}
+	if stage == config.StageReview {
+		if t.reviewMoved() {
+			t.returnForHandoff(*item, "head or base changed before manual review; mark ready when done")
+			return
+		}
+		launch.SHA, launch.BaseRef = t.f.ReviewHead, t.f.ReviewBase
+	}
 	c := Change{Item: *item, To: item.State, Reason: "run " + string(stage)}
 	t.res.Changes = append(t.res.Changes, c)
-	t.effect(Effect{Kind: EffectLaunch, Item: item.Key(), Stage: stage})
+	t.effect(launch)
 	t.res.Reason = c.Reason
 }
 
@@ -975,8 +1118,31 @@ func (t *txn) requeue(item *Item) {
 		t.skip("run %d is still open; cancel it before re-queueing", t.f.OpenRun.ID)
 		return
 	}
+	if t.f.UnattributedHead != "" {
+		t.skip("waiting for a signed push and a free review slot")
+		return
+	}
+	if to == StateMerging {
+		to = StateAwaitingMerge
+	}
 	if to.Active() && t.active >= t.cfg.WIPLimit {
 		t.skip("WIP limit %d reached", t.cfg.WIPLimit)
+		return
+	}
+	if item.EscalatedFrom == StateMerging {
+		// Withdrawal left failure on the approved commit. Reopen the
+		// gate only for that reviewed diff; never restore success here.
+		pr := t.f.PR
+		if pr == nil || !pr.Open || pr.HeadSHA == "" || pr.HeadSHA != t.f.ReviewedSHA || t.baseProblem(pr, t.f.ReviewedBase) != "" {
+			t.skip("cannot re-queue: PR no longer open on the reviewed head and base")
+			return
+		}
+		const reason = "re-queued; a fresh merge approval is required"
+		t.move(*item, StateAwaitingMerge, reason, false)
+		// Preserve the origin if opening this gate itself escalates:
+		// the next re-queue must retry pending, not bypass a failure.
+		t.fixEscalation(item.Key(), StateMerging)
+		t.effect(Effect{Kind: EffectSetStatus, Item: item.Key(), SHA: pr.HeadSHA, Status: StatusPending, Text: reason})
 		return
 	}
 	// building waits for the builder's handoff: nothing to launch.
@@ -1066,6 +1232,25 @@ func Escalate(item Item, cfg *config.Loop, reason string) Result {
 	t := &txn{cfg: cfg, item: item}
 	t.move(item, StateNeedsHuman, reason, false)
 	return t.res
+}
+
+// Retargeted handles a base change observed during launch or merge,
+// before GitHub delivers the edit. Apply the same rule as a webhook.
+func Retargeted(item Item, cfg *config.Loop, reason string) Result {
+	t := &txn{cfg: cfg, item: item}
+	t.returnForHandoff(item, reason)
+	return t.res
+}
+
+// MarkUnattributedPush distinguishes a push observed before its delivery
+// from an ordinary human hold. Store the observation on the durable label
+// effect, whether it came from a webhook, the tick or a merge recheck.
+func (r *Result) MarkUnattributedPush(key Key, head string) {
+	for i, ef := range r.Effects {
+		if ef.Kind == EffectStateLabel && ef.State == StateNeedsHuman && ef.Item == key {
+			r.Effects[i].SHA = head
+		}
+	}
 }
 
 // StateLabel is the loop:* label that mirrors a state on GitHub.

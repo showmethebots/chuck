@@ -91,6 +91,7 @@ func TestParseVerdictRejects(t *testing.T) {
 		{"unknown outcome", config.StageReview, `{"outcome":"approved","summary":"","reviewed_sha":` + sha + `,"comment_url":"","comment_sha256":"","findings_count":0,"skills_not_run":[]}`, "outcome"},
 		{"extra field", config.StageReview, `{"outcome":"posted","summary":"","reviewed_sha":` + sha + `,"comment_url":"","comment_sha256":"","findings_count":0,"skills_not_run":[],"merge":true}`, "merge"},
 		{"missing field", config.StageReview, `{"outcome":"posted","summary":"","comment_url":"","comment_sha256":"","findings_count":0,"skills_not_run":[]}`, "reviewed_sha"},
+		{"posted with no reviewed sha", config.StageReview, `{"outcome":"posted","summary":"","reviewed_sha":"","comment_url":"","comment_sha256":"","findings_count":0,"skills_not_run":[]}`, "needs reviewed_sha"},
 		{"ready with nothing", config.StageIntake, `{"outcome":"ready_for_approval","summary":"","criteria_ids":[],"sub_issues":[],"supersedes":[],"questions":[]}`, "needs criteria_ids"},
 		{"supersedes an unwritten criterion", config.StageIntake, `{"outcome":"ready_for_approval","summary":"","criteria_ids":["AC-1"],"sub_issues":[],"supersedes":[{"criterion":"AC-2","test":"#4 AC-1"}],"questions":[]}`, "AC-2 is not in criteria_ids"},
 		{"bad supersedes target", config.StageIntake, `{"outcome":"ready_for_approval","summary":"","criteria_ids":["AC-1"],"sub_issues":[],"supersedes":[{"criterion":"AC-1","test":"AC-1"}],"questions":[]}`, "test"},

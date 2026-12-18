@@ -117,7 +117,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`, and never `contents` write: no worker pushes code. Intake: issues write. Review: pull requests write, to post its findings. Validate: read only. GitHub caps the TTL at 1 h, which a stage's wall clock can pass, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
 | Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. |
-| Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. Their events count only as the handoff in "Builders"; they never count as a human. |
+| Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. The assigned builder can hand off a PR, and its pushes can invalidate a review or resolve an unknown sender. It never counts as a human. |
 | Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
 chuck's own comments carry a hidden marker (`<!-- loop-verdict ... -->`)
@@ -257,17 +257,20 @@ them. Every row below applies to every repo.
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
+| clean review verdict or human approval | PR is a draft | → `changes-requested` for a fresh ready handoff, or `needs-human` without a builder; only a non-draft can proceed to merge |
 | verdict review `posted`, `findings_count` > 0 | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, nothing holds it (see "Who can merge") | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, something holds it | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval: " and each hold) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base is not the default branch or not `runs.base_ref` | → `changes-requested`, convert PR to draft (`needs-human` with no builder); no `chuck/loop` status |
 | verdict review `posted` | `review`, head moved since launch | → `changes-requested`, convert PR to draft |
-| verdict review `failed` | `review` | → `needs-human` |
-| `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status on the new head |
-| `pull_request.synchronize` by a human | `review`, `changes-requested`, `awaiting-merge`, `merging`; rounds < `review_rounds` | → `review`, launch review, disable auto-merge; `chuck/loop` pending on the new head |
+| verdict review `failed`, or a run that ended with no verdict | `review` | → `needs-human` unless the revision moved (even if the push webhook has not arrived); then require a fresh builder handoff. A `failed` verdict may leave `reviewed_sha` empty when no review began; `posted` always names one |
+| `pull_request.synchronize` by the item's builder | `review`, `awaiting-merge`, `merging`; current head not already handed off on this base | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status on the new head |
+| `pull_request.synchronize` by a human | draft PR with a builder in `review`, `changes-requested`, `awaiting-merge`, `merging` | → `changes-requested`, ask for a ready handoff instead of launching |
+| `pull_request.synchronize` by a human | non-draft in `review`, `changes-requested`, `awaiting-merge`, `merging`; rounds < `review_rounds` | → `review`, launch review, disable auto-merge; `chuck/loop` pending on the new head |
 | `pull_request.synchronize` by a human | same states, rounds ≥ `review_rounds` | → `needs-human`, disable auto-merge |
-| `pull_request.synchronize` by any other sender | `review`, `awaiting-merge`, `merging` | → `needs-human`, "pushed by someone other than the builder or a human", disable auto-merge; no `chuck/loop` status on the new head |
-| `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge; no `chuck/loop` status |
+| `pull_request.synchronize` by any other sender | `review`, `awaiting-merge`, `merging` | → `needs-human`, "pushed by someone other than the builder or a human", disable auto-merge; no `chuck/loop` status on the new head. From `merging` the pushed head is remembered, so a later signed push by the builder or a human resolves the hold through a handoff or a review, never by restoring the withdrawn approval |
+| any push or base change above | `awaiting-merge` or `needs-human`, and the repo is at `wip_limit` | cleanup is immediate (disable auto-merge, convert to draft), but the item goes to `needs-human` instead of taking an active slot; a human re-queues it when one frees |
+| `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge`, `merging`; live base differs from the accepted base | → `changes-requested`, convert PR to draft, disable auto-merge; from `merging`, fail `chuck/loop` on the approved commit |
 | `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge`, PR open, approval for the head sha, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
 | the same approval | `awaiting-merge`, approval for the head sha, head = reviewed sha, base is not the default branch or not `runs.base_ref` (a missed `edited` delivery) | → `changes-requested`, convert PR to draft; no `chuck/loop` status |
 | `pull_request.closed` merged | `merging` | → `merged` |
@@ -290,6 +293,18 @@ them. Every row below applies to every repo.
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
 | anything else | | no transition; reason on the webhook row |
 
+A handoff names the head SHA and base branch in the signed delivery. Both
+must still match GitHub, including at manual launch, retry and verdict.
+Review workers check out the accepted commit SHA, not a moving branch.
+A human push on a draft waits for the builder to mark it ready. Delayed
+builder or human pushes and base edits already covered by that handoff do nothing.
+
+Leaving `merging` without merging withdraws approval with `failure` on the
+original SHA and disables auto-merge. Re-queue from that escalation can
+restore `pending` only on the same reviewed head and base, not for legacy
+sweep findings. A GitHub review approval or approval label must postdate
+entry to the current `awaiting-merge` gate, even on the same commit.
+
 Any row that moves an item out of `review` without a review verdict (a
 push, a retarget, a close) also ends its open review run in the same
 commit and destroys its Machine, so a late verdict finds no open run and
@@ -306,7 +321,13 @@ row, then runs effects in order with chuck's App token, recording each
 result on the row. It stops at the first failure; the next tick retries the
 idempotent ones (labels, marker-checked comments, workflow dispatch). Merge
 is retried only if the PR is still open and unmerged at the reviewed sha.
-After three ticks without success the item escalates.
+After three ticks without success the item escalates, except for withdrawal
+of merge approval. That effect tries both the failure status on the original
+commit and disabling auto-merge, even if one fails. It logs persistent
+failure at three ticks and keeps retrying only unfinished steps, carrying
+them to newer transitions even after closure. An older withdrawal must not
+replace a newer gate on another PR for the same commit once chuck has
+successfully written that gate's pending or success status.
 
 `auto_advance: false` turns every `Launch` into `items.pending_stage`; the
 dashboard shows a Run button, which submits a `RunStage` input. That is
@@ -354,8 +375,10 @@ that:
   a user in `humans`, or dashboard Approve merge, of the reviewed head.
   The label names no sha, so the tick replays it only when it was added
   after the PR reached `awaiting-merge`; one left from an earlier head
-  approves nothing. Approval of any other sha is ignored. A human push
-  resets the status to pending and relaunches review. A push by anyone
+  approves nothing. Approval of any other sha is ignored. A new human push
+  on a ready PR resets the status to pending and relaunches review below
+  the round limit; at the limit it goes to `needs-human`. A draft waits
+  for the builder to mark it ready instead. A push by anyone
   else leaves the new head with no `chuck/loop` status, so it cannot
   merge.
 - chuck sets `chuck/loop` `success`, and enables auto-merge, only when
@@ -368,7 +391,14 @@ that:
   state but `merged` (a push, a retarget, a close, an escalation), chuck
   sets `chuck/loop` failure ("approval withdrawn") on the sha it approved
   and disables auto-merge, so neither that PR nor a new one from the same
-  commit can merge on it.
+  commit can merge on it. Each tick checks an open `merging` PR against
+  the recorded approval. A missed retarget gets the same base check. If
+  the head moved without a matching delivery, chuck escalates instead of
+  guessing who pushed. A later signed delivery from the assigned builder
+  or a human for the latest live head can resolve this escalation. If WIP
+  is full, retain the verified sender and SHA and recheck them on the tick.
+  Approval records missing the base also escalate;
+  a missing SHA leaves withdrawal visibly incomplete.
 - `.claude/**` and `.github/**` are owned in `CODEOWNERS` and the ruleset
   requires code-owner review. This makes a human review of a `loop.json`
   change a GitHub rule rather than a chuck rule, so neither a worker nor a
@@ -461,11 +491,13 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   approve nothing and never reach a prompt. Review prompts carry feedback
   from `humans` only (see "Trusted text").
 - **A push by the builder is not a handoff.** `synchronize` from the
-  builder in `review`, `awaiting-merge` or `merging` → `changes-requested`,
+  builder for a new head in `review`, `awaiting-merge` or `merging` → `changes-requested`,
   PR to draft, "head moved; mark ready when done". No `chuck/loop` status
   is set on the new head, so it cannot merge. A review verdict whose
   `reviewed_sha` is no longer the head → `changes-requested` the same way.
-  A push by a human → `review`, launch review. A push by anyone else
+  A new human push on a ready PR → `review` below the round limit,
+  `needs-human` at it. On a draft, wait for the builder's ready event.
+  A push by anyone else
   (another App, or a user not in `humans`) → `needs-human`, auto-merge
   off and no `chuck/loop` status on the new head, rather than waiting out
   `stale_hours`.
@@ -474,7 +506,8 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   that already holds unreviewed commits against another branch of its
   own, pass review on the small diff, then point the PR at the default
   branch with the same head. `pull_request.edited` with a base change,
-  by any sender, in `review`, `awaiting-merge` or `merging` →
+  by any sender, when the live base still differs from the accepted base
+  in `review`, `awaiting-merge` or `merging` →
   `changes-requested`, PR to draft, "base changed; mark ready when done".
   The next handoff must pass every check above, the base check included,
   and the merge rule in "Who can merge" re-checks the base as well.
@@ -717,8 +750,9 @@ builds a prompt, and the prompt never sees the rest:
   name. Everything else is omitted from the prompt and listed on the item
   page as "ignored feedback" with the author.
 - `issues.labeled` and `pull_request.labeled` transition only when the
-  sender is in `humans`, and `pull_request.synchronize` only when the
-  sender is in `humans` or is the item's builder, as the table says.
+  sender is in `humans`. For `pull_request.synchronize`, a human can start
+  a review, the item's builder goes back to draft, and any other sender
+  escalates an active review or merge to `needs-human`, as the table says.
 - The issue body itself is read by intake whoever wrote it; that is what
   `awaiting-approval` is for.
 - After approval, the criteria are the snapshot in `items.criteria`, not
@@ -897,9 +931,9 @@ the transition row, idempotent effects are retried on the tick, and
 | GitHub | Duplicate delivery | No-op on the unique delivery id |
 | GitHub | Unexpected event (non-human label, wrong state, fork PR) | No transition; reason on the webhook row |
 | GitHub | PR merged from a state other than `merging` | `needs-human`, "merged outside the loop" |
-| GitHub | API error during an effect | Retried on the tick; escalates after three ticks |
+| GitHub | API error during an effect | Retried on the tick; after three failing ticks approval withdrawal logs and keeps retrying, other effects escalate |
 | GitHub | `loop.json` missing or invalid | Repo shown as config invalid; nothing launches |
-| Worker | Machine never starts | Run failed; relaunched on the tick as the same attempt |
+| Worker | Machine never starts | Run failed; relaunch as the same attempt unless the review head or base changed, in which case require a fresh handoff |
 | Worker | Worker hits its deadline | Posts `error`/`timeout`; the item escalates |
 | Worker | Machine gone without a verdict, or ten minutes past the deadline | Stopped with SIGTERM then destroyed; `error` verdict; same retry rule |
 | Worker | Verdict fails schema validation | 422; run becomes failed with the validation error quoted; escalates |
@@ -1061,8 +1095,9 @@ threat model, identity model, secrets policy and trust boundary are
 rewritten to match this document in the same change.
 
 With builders (#73), the changes that make them true add: chuck never
-pushes to a builder's branch; a builder's events count only as the
-handoff, by numeric id, and a builder is never a human; no worker token
+pushes to a builder's branch; a builder's events can hand off a PR,
+invalidate a review or identify a push by numeric id, but never count
+as human approval; no worker token
 carries `contents` write; after approval the criteria are
 `items.criteria`, never the live issue. Removing build and sweep rewords three
 invariants: `chuck/loop` turns `success` only on the reviewed head, on a

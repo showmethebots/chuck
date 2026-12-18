@@ -29,7 +29,7 @@ func assigned(s State) *Item {
 
 func handoffInput(action string, mod func(*WebhookInput), facts func(*Facts)) Input {
 	in := webhook("pull_request", action, func(w *WebhookInput) {
-		w.Number, w.SHA, w.SenderID = 13, head, tinkerBot
+		w.Number, w.SHA, w.BaseRef, w.SenderID = 13, head, "main", tinkerBot
 		if mod != nil {
 			mod(w)
 		}
@@ -270,6 +270,8 @@ func TestLaterRoundRefusals(t *testing.T) {
 			"PR #13 is not assigned to other"},
 		{"no builder on the PR", pr(13, 12, StateChangesRequested), nil, nil, "PR #13 is not assigned to tinker"},
 		{"PR unread", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR = nil }, "could not be read"},
+		{"old ready", builderItem(StateChangesRequested), func(w *WebhookInput) { w.SHA = newHead }, nil, "handoff does not match"},
+		{"old open", builderItem(StateChangesRequested), func(w *WebhookInput) { w.Action = "opened" }, nil, "already in the loop"},
 		{"still a draft", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR.Draft = true }, "not open and ready"},
 		{"retargeted", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR.BaseRef = "tinker/base" }, `base "tinker/base" is not "main"`},
 		{"author changed", builderItem(StateChangesRequested), nil, func(f *Facts) { f.PR.AuthorID = human }, "author is not tinker"},

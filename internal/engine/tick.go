@@ -390,6 +390,46 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 		}
 	}
 	switch state {
+	case loop.StateNeedsHuman:
+		tr, err := e.Store.LatestTransition(ctx, it.ID)
+		if err != nil {
+			return err
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			if r.Kind == loop.EffectStateLabel && r.DeferredPusher != 0 && r.SHA == pr.Head.SHA {
+				return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request", Action: "synchronize", Number: it.Number, SenderID: r.DeferredPusher, SHA: r.SHA, BaseRef: r.BaseRef})
+			}
+		}
+	case loop.StateMerging:
+		// A lost synchronize or edited delivery must not leave a green
+		// status on a stale revision. We cannot infer the pusher here.
+		tr, err := e.Store.LatestTransition(ctx, it.ID)
+		if err != nil {
+			return err
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			return err
+		}
+		target, err := e.approvalTarget(ctx, it.ID, rs)
+		if err != nil {
+			return err
+		}
+		if target.SHA == "" {
+			e.escalate(ctx, rc, it, "cannot find approved SHA in transition history")
+		} else if target.SHA != pr.Head.SHA {
+			// No signed push yet: leave SHA and sender empty. A later
+			// delivery for the live SHA can resolve this escalation.
+			return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request", Action: "synchronize", Number: it.Number})
+		} else if target.BaseRef == "" || (target.BaseRef == pr.Base.Ref && pr.Base.Ref != rc.cfg.DefaultBranch) {
+			e.escalate(ctx, rc, it, "cannot confirm approval on the default base")
+		} else if target.BaseRef != pr.Base.Ref {
+			return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request", Action: "edited", Number: it.Number, BaseChanged: true})
+		}
 	case loop.StateAwaitingMerge:
 		if pr.State != "open" {
 			return nil
@@ -419,7 +459,9 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 			return err
 		}
 		for _, r := range reviews {
-			if strings.EqualFold(r.State, "approved") && r.CommitID == pr.Head.SHA {
+			// A re-queue can reopen the gate on the same commit. Never
+			// replay the approval that was just withdrawn.
+			if strings.EqualFold(r.State, "approved") && r.CommitID == pr.Head.SHA && r.SubmittedAt.After(it.StateSince) {
 				if err := e.replay(ctx, rc, &it, loop.WebhookInput{Event: "pull_request_review", Action: "submitted",
 					ReviewState: "approved", Number: it.Number, SHA: r.CommitID, SenderID: r.User.ID}); err != nil {
 					return err

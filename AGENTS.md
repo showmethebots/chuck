@@ -54,7 +54,12 @@ true, not before.
   so a consumer repo must require every check that should block a merge.
   Otherwise it sets it pending in
   `awaiting-merge`, naming each hold, and only an approval from `humans`
-  of that exact head, on the same bases, turns it green. A review with
+  of that exact head, on the same bases, turns it green. Leaving `merging`
+  except for `merged` withdraws that success on the original SHA and
+  disables auto-merge. Re-queue opens a fresh approval gate, not a merge.
+  A builder's push or base change not already covered by the accepted
+  revision sends the PR back to draft. Only a human push below the round
+  limit can start another round without a ready handoff. A review with
   findings sets no status, so the builder fixes them and marks the PR
   ready for the next review. A failure status (findings a sweep left
   before #73) cannot be approved past. A hold is never a model's
@@ -67,7 +72,12 @@ true, not before.
   and records each result there, stopping at the first failure. A failed
   effect never rolls the state back; the tick retries the item's newest
   row, abandons an effect after three failing ticks and escalates the
-  item. So every effect must be safe to run twice: a merge re-reads the
+  item. The exception is withdrawing approval: it attempts both the failure
+  status and disabling auto-merge even if one fails, logs a persistent
+  failure and keeps retrying, including on closed PRs. When another PR holds
+  its own gate on the same commit, it rewrites that gate's status instead of
+  failing the commit. Unfinished cleanup
+  travels to the newest row. Every effect must be safe to run twice: a merge re-reads the
   PR and is never retried once the head has moved from the reviewed sha.
 - **A worker's commands run confined, never as root.** `chuck-worker`
   starts as root only to build the egress namespace and proxy

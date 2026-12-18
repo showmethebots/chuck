@@ -41,11 +41,18 @@ type payload struct {
 		Head   struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
 	} `json:"pull_request"`
+	Changes struct {
+		Base *struct{} `json:"base"`
+	} `json:"changes"`
 	Review *struct {
-		State    string      `json:"state"`
-		CommitID string      `json:"commit_id"`
-		User     github.User `json:"user"`
+		SubmittedAt time.Time   `json:"submitted_at"`
+		State       string      `json:"state"`
+		CommitID    string      `json:"commit_id"`
+		User        github.User `json:"user"`
 	} `json:"review"`
 	WorkflowRun *github.WorkflowRun `json:"workflow_run"`
 }
@@ -56,6 +63,7 @@ var loopActions = map[string]bool{
 	"issues.labeled":                true,
 	"pull_request.labeled":          true,
 	"pull_request.synchronize":      true,
+	"pull_request.edited":           true,
 	"pull_request.opened":           true,
 	"pull_request.ready_for_review": true,
 	"pull_request.closed":           true,
@@ -187,6 +195,23 @@ func (e *Engine) handleWebhook(ctx context.Context, w memory.Webhook) (string, e
 			return "", retry(err)
 		}
 	}
+	if item != nil && item.State == string(loop.StateAwaitingMerge) {
+		// A delayed delivery must not restore a withdrawn approval.
+		switch {
+		case w.Event == "pull_request_review" && !p.Review.SubmittedAt.After(item.StateSince):
+			return "review predates this approval gate", nil
+		case in.Webhook.Label == loop.LabelApproveMerge:
+			// Delivery time alone does not date a label: GitHub can
+			// redeliver it. Use the same event as tick reconciliation.
+			events, err := rc.api.IssueEvents(ctx, item.Number)
+			if err != nil {
+				return "", retry(err)
+			}
+			if sender, ok := approvalLabeler(events, loop.LabelApproveMerge, *item); !ok || sender != p.Sender.ID {
+				return "no matching label in this approval gate", nil
+			}
+		}
+	}
 	res, err := e.input(ctx, rc, item, *in, meta{kind: "webhook", ref: w.DeliveryID, actor: "chuck"})
 	if err != nil {
 		return "", err
@@ -238,7 +263,11 @@ func (e *Engine) mapWebhook(ctx context.Context, rc *repoCtx, event string, p pa
 			return nil, "no pull request", 0, nil
 		}
 		wi.Number, wi.SHA, wi.Merged = p.PullRequest.Number, p.PullRequest.Head.SHA, p.PullRequest.Merged
-		wi.Draft = p.PullRequest.Draft
+		wi.Draft, wi.BaseRef = p.PullRequest.Draft, p.PullRequest.Base.Ref
+		wi.BaseChanged = p.Changes.Base != nil
+		if p.Action == "edited" && !wi.BaseChanged {
+			return nil, "edit did not change the base", 0, nil
+		}
 		if (p.Action == "opened" || p.Action == "ready_for_review") && !rc.isBuilder(p.Sender.ID) {
 			// Most PRs are not handoffs; say so before spending a GitHub read.
 			return nil, "not sent by a builder", 0, nil

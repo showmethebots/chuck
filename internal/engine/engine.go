@@ -42,12 +42,18 @@ type LaunchRequest struct {
 	Item   memory.Item
 	Stage  config.Stage
 	API    RepoAPI
+	// The accepted revision for a review, including a retried launch.
+	ReviewHead, ReviewBase string
 }
 
 // Escalation is an error a Launcher returns when the launch must not be
 // retried and a human has to act, such as the spend cap. The launch effect
 // is abandoned and the item goes to needs-human with Reason.
-type Escalation struct{ Reason string }
+type Escalation struct {
+	Reason     string
+	MovedHead  string // a launch observed a different revision before its webhook
+	Retargeted bool   // the accepted base no longer matches the live PR
+}
 
 func (e *Escalation) Error() string { return e.Reason }
 
@@ -61,7 +67,8 @@ type Ratchet interface {
 const defaultTick = 30 * time.Minute
 
 // EscalateAfter is how many ticks an effect may fail, or an item's facts
-// may fail to read, before the item escalates to needs-human.
+// may fail to read, before the item escalates to needs-human. Approval
+// withdrawal logs the failure instead and continues retrying.
 const EscalateAfter = 3
 
 // Engine runs the loop for every enabled repo.
@@ -227,7 +234,15 @@ func toLoop(it *memory.Item) *loop.Item {
 // apply decides and commits one input, then runs its effects.
 func (e *Engine) apply(ctx context.Context, rc *repoCtx, item *memory.Item, in loop.Input, m meta) (loop.Result, error) {
 	res := loop.Transition(toLoop(item), rc.loop, rc.cfg, in, e.now())
-	return res, e.commit(ctx, rc, res, m, nil)
+	// Destroying a stale review's Machine alone leaves an open run:
+	// the replacement launch would reuse it and its verdict could win.
+	var ve *verdictEnd
+	for _, ef := range res.Effects {
+		if ef.Kind == loop.EffectDestroyMachine {
+			ve = &verdictEnd{runID: ef.RunID, end: memory.RunEnd{Status: memory.RunCancelled, Reason: res.Reason}}
+		}
+	}
+	return res, e.commit(ctx, rc, res, m, ve)
 }
 
 // verdictEnd ends a run in the same commit as its verdict's changes.
@@ -260,18 +275,25 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 		return nil
 	}
 
+	// Bind withdrawals to the approved commit and keep outstanding
+	// cleanup ahead of any replacement effects on the new row.
+	effects, err := e.reviewCleanup(ctx, changes, res.Effects)
+	if err != nil {
+		return err
+	}
+
 	// Each item's effects go on its last row of this commit, in order.
 	type slot struct{ row, idx int }
 	rows := make([][]effectRecord, len(changes))
-	slots := make([]slot, len(res.Effects))
+	slots := make([]slot, len(effects))
 	lastRow := map[loop.Key]int{}
 	for i, c := range changes {
 		lastRow[c.Item.Key()] = i
 	}
-	for i, ef := range res.Effects {
-		r := lastRow[ef.Item]
+	for i, rec := range effects {
+		r := lastRow[rec.Item]
 		slots[i] = slot{r, len(rows[r])}
-		rows[r] = append(rows[r], effectRecord{Effect: ef, Result: effectResult{Status: statusPending}})
+		rows[r] = append(rows[r], rec)
 	}
 
 	mc := make([]memory.Change, 0, len(changes))
@@ -306,7 +328,6 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 	}
 
 	var done []memory.Committed
-	var err error
 	if ve != nil {
 		done, err = e.Store.CommitVerdict(ctx, now, ve.runID, ve.end, mc...)
 	} else {
@@ -321,10 +342,10 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 
 	// State is committed. Effects run in order and stop at the first
 	// failure; what is left stays pending for the tick.
-	for i, ef := range res.Effects {
+	for i, ef := range effects {
 		s := slots[i]
 		rec := &rows[s.row][s.idx]
-		outcome := e.run(ctx, rc, ef, done[s.row].TransitionID, s.idx)
+		outcome := e.run(ctx, rc, rec, done[s.row].TransitionID, s.idx)
 		rec.Result = outcome.result(now, rec.Result)
 		if err := e.Store.RecordEffects(ctx, done[s.row].TransitionID, encodeRecords(rows[s.row])); err != nil {
 			e.Log.Error("record effect", "transition", done[s.row].TransitionID, "err", err.Error())
@@ -332,7 +353,7 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 		if outcome.escalate != "" {
 			// The escalation is a newer row for the item; it supersedes
 			// whatever this commit left unrun.
-			e.escalateKey(ctx, rc, ef.Item, outcome.escalate)
+			e.escalateKey(ctx, rc, ef.Item, outcome.escalate, outcome.movedHead, outcome.retargeted)
 			break
 		}
 		if rec.Result.Status == statusFailed {
@@ -354,18 +375,33 @@ func hasChange(cs []loop.Change, k loop.Key) bool {
 }
 
 // escalateKey escalates an item by key after an effect asked for it.
-func (e *Engine) escalateKey(ctx context.Context, rc *repoCtx, k loop.Key, reason string) {
+func (e *Engine) escalateKey(ctx context.Context, rc *repoCtx, k loop.Key, reason, movedHead string, retargeted bool) {
 	it, err := e.Store.ItemByNumber(ctx, rc.row.ID, k.Kind, k.Number)
 	if err != nil {
 		e.Log.Error("escalate", "repo", rc.loop.FullName, "item", fmt.Sprintf("%s#%d", k.Kind, k.Number), "err", err.Error())
 		return
 	}
-	e.escalate(ctx, rc, it, reason)
+	if retargeted {
+		res := loop.Retargeted(*toLoop(&it), rc.cfg, reason)
+		if err := e.commit(ctx, rc, res, meta{kind: "tick", ref: "retarget", actor: "chuck"}, nil); err != nil {
+			e.Log.Error("retarget", "item", it.ID, "err", err.Error())
+		}
+		return
+	}
+	e.commitEscalation(ctx, rc, it, reason, movedHead)
 }
 
 // escalate moves an item to needs-human for a reason the engine found.
 func (e *Engine) escalate(ctx context.Context, rc *repoCtx, it memory.Item, reason string) {
-	res := loop.Escalate(*toLoop(&it), rc.cfg, reason)
+	e.commitEscalation(ctx, rc, it, reason, "")
+}
+
+func (e *Engine) commitEscalation(ctx context.Context, rc *repoCtx, it memory.Item, reason, movedHead string) {
+	item := toLoop(&it)
+	res := loop.Escalate(*item, rc.cfg, reason)
+	if movedHead != "" {
+		res.MarkUnattributedPush(item.Key(), movedHead)
+	}
 	if len(res.Changes) == 0 {
 		e.Log.Warn("not escalated", "repo", rc.loop.FullName, "item", it.ID, "why", res.Reason, "reason", reason)
 		return
