@@ -261,6 +261,7 @@ func TestRESTCalls(t *testing.T) {
 	f.ok("POST /repos/showmethebots/demos/statuses/abc123", `{}`)
 	f.ok("POST /repos/showmethebots/demos/actions/workflows/deploy-prod.yml/dispatches", ``)
 	f.ok("GET /repos/showmethebots/demos/pulls/13", `{"number":13,"node_id":"PR_1","state":"open","head":{"sha":"abc123","ref":"loop/issue-12"},"user":{"id":99,"login":"chuck[bot]"}}`)
+	f.ok("POST /repos/showmethebots/demos/issues", `{"number":14,"title":"Add e2e coverage for #12","state":"open"}`)
 	f.ok("GET /repos/showmethebots/demos/issues/12", `{"number":12,"title":"t","body":"AC-1","state":"open","labels":[{"name":"loop:intake"}]}`)
 
 	check := func(name string, err error, method, path string, body map[string]any) {
@@ -280,6 +281,11 @@ func TestRESTCalls(t *testing.T) {
 		}
 	}
 	check("add label", c.AddLabel(ctx, 12, "loop:intake"), "POST", "/repos/showmethebots/demos/issues/12/labels", map[string]any{"labels": []string{"loop:intake"}})
+	created, err := c.CreateIssue(ctx, "Add e2e coverage for #12", "body", []string{"loop:intake"})
+	check("create issue", err, "POST", "/repos/showmethebots/demos/issues", map[string]any{"title": "Add e2e coverage for #12", "labels": []string{"loop:intake"}})
+	if created.Number != 14 {
+		t.Errorf("created issue = %+v", created)
+	}
 	check("remove label", c.RemoveLabel(ctx, 12, "loop:ready"), "DELETE", "/repos/showmethebots/demos/issues/12/labels/loop:ready", nil)
 	if err := c.RemoveLabel(ctx, 12, "absent"); err != nil {
 		t.Errorf("removing an absent label: %v", err)

@@ -34,3 +34,11 @@ func TestClosesIssue(t *testing.T) {
 		}
 	}
 }
+
+func TestCriterionTexts(t *testing.T) {
+	body := "- [ ] AC-1:  home loads \n  - [x] AC-2: empty state\n* [ ] AC-1: again\n- AC-3: not a checkbox\n"
+	got := CriterionTexts(body)
+	if len(got) != 2 || got["AC-1"] != "home loads" || got["AC-2"] != "empty state" {
+		t.Errorf("CriterionTexts = %v", got)
+	}
+}
