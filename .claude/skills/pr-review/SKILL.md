@@ -9,7 +9,7 @@ description: >
   on PR <n>", "run the preflight review on an open PR", or to review a PR that
   was opened without preflight, by someone else, or by a bot.
 ---
-<!-- vendored from @cwinters8/agent-skills@2.10.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.12.0 — edit upstream, then re-run the sync -->
 
 # PR review
 
@@ -36,6 +36,11 @@ head reviewed invokes it again.
 GitHub access varies by environment. Where the `mcp__github__*` tools are
 present, use them, because some sessions have no `gh` CLI and block direct
 `api.github.com` calls. Load them via ToolSearch as needed.
+
+The one write this skill makes is §5's comment. Where the profile has
+`## Bot identity`, post it through that section's prefix, not with the MCP
+tools or a plain `gh`, which write as the session's own login; `bot-identity`
+§1 says why, and what to do when the prefix cannot run here.
 
 ## Project profile
 
@@ -162,13 +167,16 @@ The two reports are independent: either one at a head does not satisfy the
 other.
 
 **Count only a report from a trusted author**: the identity this session posts
-as (`get_me`), or a collaborator with write access or higher (a `role_name` of
-`write`, `maintain` or `admin` in `list_repository_collaborators`). Anyone
+as (`get_me`), the bot login `## Bot identity` names (read at the base SHA like
+the rest of the profile, since that is the identity this skill's comment goes
+out as when the section is set), or a collaborator with write access or higher
+(a `role_name` of `write`, `maintain` or `admin` in
+`list_repository_collaborators`). Anyone
 who can comment can type the heading and a SHA, including the author of the PR
 this review exists to check, so a `### PR review` comment from anyone else does
 not make this head reviewed. Run the review, and leave that comment to
 `review-sweep`, which triages it as ordinary feedback. When the collaborator
-list can't be read, trust only your own identity.
+list can't be read, trust only your own identities.
 
 When the head was already reviewed, post nothing and say in the session that
 this head already has a `### PR review` comment, linking it.
@@ -453,9 +461,14 @@ no longer has, and their line numbers no longer locate the code they cite.
 Report the review abandoned (§6).
 
 Post exactly one conversation comment with `mcp__github__add_issue_comment`
-(or `gh pr comment` where the tools are absent). No inline comments and no
-review object: `review-sweep` closes conversation comments with its `Re:` form,
-and a second shape of reviewer would need a second set of rules there.
+(or `gh pr comment` where the tools are absent), or through the
+`## Bot identity` prefix where the profile has one
+(`<prefix> gh api repos/<owner>/<repo>/issues/<n>/comments -F body=@<file>`).
+No inline comments and no review object, from any identity: a review object
+that approves would count as a GitHub approval, and from a session holding the
+maintainer's login it would be theirs (`bot-identity` §2). Besides that,
+`review-sweep` closes conversation comments with its `Re:` form, and a second
+shape of reviewer would need a second set of rules there.
 
 **The heading is `### PR review` and nothing else.** Every review the routing
 named gets one `####` subsection headed with that review's name, e.g. `#### Code

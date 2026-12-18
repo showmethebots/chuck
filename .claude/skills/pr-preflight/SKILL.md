@@ -7,7 +7,7 @@ description: >
   when a change is ready to ship, or when asked to "preflight", "run the QA
   gate", or "get this ready for review".
 ---
-<!-- vendored from @cwinters8/agent-skills@2.10.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.12.0 — edit upstream, then re-run the sync -->
 
 # PR preflight
 
@@ -24,7 +24,7 @@ profile supplies what each step actually does:
 | --- | --- |
 | 1. Mechanical checks | `## Mechanical checks` |
 | 3. Project checks | `## Review focus`, `## Secrets policy`, `## Exemptions`, `## Trust boundary`, `## Local skills` |
-| 5. Ship | `## Ship`, `## Rules source` |
+| 5. Ship | `## Ship`, `## Bot identity`, `## Rules source` |
 
 If the profile is missing, run the generic gate — typecheck/test commands you
 can discover, a `code-review`, a secrets scan — and **state in the PR
@@ -160,13 +160,20 @@ this repo; a harness without it should substitute reasoning through the flow.
   run them again — the gate applies to the exact tree being pushed, not the
   tree that existed at step 1.
 - Commit with a clear message and push with `git push -u origin <branch>`.
+  Where the profile has `## Bot identity`, every write from here on, this push
+  included, goes through that section's prefix, so the maintainer reviews the
+  PR as someone other than its author; `bot-identity` §1 has the commands and
+  says what to do when the prefix cannot run in this session. Without the
+  section, the session's own identity writes, as it always did.
 - If the diff changes a CODEOWNERS file or `## Code owners` and `codeowners`
   is vendored, run its change mode (§3) on the pushed branch now. It needs the
   branch on GitHub, which is why it waits until here. What it reports fails
   the gate: fix, re-run the mechanical checks, push again, and run it again
   before opening the PR.
 - Open the PR the way `## Ship` says. Absent instructions: a PR **ready for
-  review**, using the `mcp__github__*` tools where a session has no `gh` CLI.
+  review**, using the `mcp__github__*` tools where a session has no `gh` CLI
+  (but not where `## Bot identity` is set: those tools write as the session's
+  own login).
   Open a draft only when `## Ship` asks for one. The description should say what
   changed, why, how it was verified, and any known gaps or skipped review
   findings, plus two fields that are easy to leave out and expensive to lose:

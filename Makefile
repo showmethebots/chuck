@@ -31,7 +31,7 @@ deploy:
 # Runs through npm 11 because npm 10 (bundled with Node 22) fails on a
 # full-length SHA in a git spec with "GitFetcher requires an Arborist
 # constructor". Drop the npm@11 wrapper once every machine is on npm 11.
-AGENT_SKILLS = npx -y npm@11 exec -y --package=github:cwinters8/agent-skills\#123d1b4b728bd5291ebfa79bbdbf9fc3c4cdb907 -- agent-skills
+AGENT_SKILLS = npx -y npm@11 exec -y --package=github:cwinters8/agent-skills\#ff5a351f5792a7b178aaf2333113f98427433b3f -- agent-skills
 
 skills-sync:
 	$(AGENT_SKILLS) sync

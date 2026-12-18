@@ -9,7 +9,7 @@ description: >
   repo", "set up code owners", or "why didn't my PR request a code owner
   review".
 ---
-<!-- vendored from @cwinters8/agent-skills@2.10.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.12.0 — edit upstream, then re-run the sync -->
 
 # Code owners
 
@@ -49,6 +49,7 @@ Read `.claude/project-profile.md`:
 | `## Code owners` | The rules to write when the repo has no file, in a fenced block, or `none` |
 | `## Repo` | `owner/repo` |
 | `## Ship` | How to name the branch and open the PR |
+| `## Bot identity` | The prefix the push and the PR go through, when the project writes as a bot |
 
 **Without `## Code owners`**, the owners are a guess, and the skill guesses
 only where the guess is safe:
@@ -241,7 +242,10 @@ in the report instead, and make it only when asked.
    ```
 
 3. **Commit on a new branch cut from the default branch on GitHub, and push
-   it**, following `## Ship` for its name. Fetch the default branch and branch
+   it**, following `## Ship` for its name. Where the profile has
+   `## Bot identity`, this push and every write in step 5 go through that
+   section's prefix, as `bot-identity` §1 describes: a CODEOWNERS PR authored by
+   the maintainer's own login is one the maintainer cannot approve. Fetch the default branch and branch
    from it, never from whatever is checked out: when this skill runs inside
    another piece of work (a preflight, an adoption), the checkout is that
    work's branch, and a CODEOWNERS PR forked from it carries that work's
