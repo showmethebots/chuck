@@ -458,6 +458,14 @@ func (t *txn) laterRound(item *Item, w WebhookInput) {
 // to draft. The builder marks it ready again to start another round;
 // a human push can also start one within the review limit.
 func (t *txn) changesRequested(it Item, reason string) {
+	if !it.State.Active() && t.active >= t.cfg.WIPLimit {
+		// An inactive item (awaiting-merge, needs-human) must not take
+		// an active slot the repo does not have. Cleanup stays
+		// immediate: the PR still goes to draft, and a human re-queues it.
+		t.move(it, StateNeedsHuman, reason+"; the repo is at its WIP limit, so re-queue when a slot frees", false)
+		t.effect(Effect{Kind: EffectConvertToDraft, Item: it.Key()})
+		return
+	}
 	t.move(it, StateChangesRequested, reason, false)
 	t.effect(Effect{Kind: EffectConvertToDraft, Item: it.Key()})
 }
@@ -555,6 +563,12 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 			return
 		}
 		t.move(*item, StateNeedsHuman, "pushed by someone other than the builder or a human", false)
+		if item.State == StateMerging && w.Action == "synchronize" && w.SHA != "" {
+			// Remember the untrusted head: a later signed push by the
+			// builder or a human resolves this hold through a fresh
+			// handoff or review. It never restores a withdrawn approval.
+			t.res.MarkUnattributedPush(item.Key(), w.SHA)
+		}
 	}
 }
 
@@ -696,6 +710,12 @@ func (t *txn) verdict(v VerdictInput) {
 		return
 	}
 	if v.Verdict == nil {
+		// A worker that died without a verdict may have run past a push
+		// whose webhook has not arrived: check the revision here too.
+		if v.Stage == config.StageReview && t.reviewMoved() {
+			t.returnForHandoff(it, "head or base changed before the review failed; mark ready when done")
+			return
+		}
 		t.stageError(v)
 		return
 	}
@@ -909,6 +929,10 @@ func (t *txn) returnForHandoff(it Item, reason string) {
 // review_rounds cap.
 func (t *txn) reviewAgain(reason string) {
 	it := t.item
+	if !it.State.Active() && t.active >= t.cfg.WIPLimit {
+		t.move(it, StateNeedsHuman, reason+"; the repo is at its WIP limit, so re-queue when a slot frees", false)
+		return
+	}
 	if rounds := t.f.Attempts[config.StageReview]; rounds >= t.cfg.Limits.ReviewRounds {
 		t.move(it, StateNeedsHuman, fmt.Sprintf("%s, but %d of %d review rounds are used", reason, rounds, t.cfg.Limits.ReviewRounds), false)
 		return

@@ -114,10 +114,16 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 		if ef.SHA == "" {
 			statusErr = errors.New("cannot withdraw approval: no approved SHA in transition history")
 		} else if !rec.StatusWithdrawn {
-			var replaced bool
-			replaced, statusErr = e.newerGate(ctx, rc.row.ID, rec)
-			if statusErr == nil && !replaced {
-				statusErr = rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, "")
+			var gate *effectRecord
+			if gate, statusErr = e.newerGate(ctx, rc.row.ID, rec); statusErr == nil {
+				if gate != nil {
+					// Another PR on this commit has its own gate: leave
+					// the effective status as that gate's, even if an
+					// older write of this commit's status landed last.
+					statusErr = rc.api.SetStatus(ctx, ef.SHA, gate.Status, gate.Text, "")
+				} else {
+					statusErr = rc.api.SetStatus(ctx, ef.SHA, ef.Status, ef.Text, "")
+				}
 			}
 			rec.StatusWithdrawn = statusErr == nil
 		}
@@ -431,14 +437,22 @@ func (e *Engine) toDraft(ctx context.Context, rc *repoCtx, ef loop.Effect) outco
 	return ok("converted to draft")
 }
 
-// newerGate protects another PR's independently established gate on the
-// same commit. A later transition alone isn't enough: its status write
-// must have succeeded. Calls run under the engine's single-writer lock.
-func (e *Engine) newerGate(ctx context.Context, repoID int64, withdrawal *effectRecord) (bool, error) {
+// newerGate finds another PR's independently established gate on the same
+// commit, if any: the status that PR's newest transition wrote
+// successfully. A later transition alone isn't enough: its status write
+// must have succeeded. Writes to one commit's status can land out of
+// transition order (a retried success can overtake a later pending), so
+// the withdrawal never trusts what is on GitHub: it writes that gate's own
+// status again, which makes the effective status the newest gate's, not
+// whichever write happened to land last. Calls run under the engine's
+// single-writer lock.
+func (e *Engine) newerGate(ctx context.Context, repoID int64, withdrawal *effectRecord) (*effectRecord, error) {
 	items, err := e.Store.Items(ctx, repoID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	var gate *effectRecord
+	var gateID int64
 	for _, it := range items {
 		if it.Kind != memory.KindPR || it.Number == withdrawal.Item.Number ||
 			(it.State != string(loop.StateAwaitingMerge) && it.State != string(loop.StateMerging)) {
@@ -446,23 +460,24 @@ func (e *Engine) newerGate(ctx context.Context, repoID int64, withdrawal *effect
 		}
 		tr, err := e.Store.LatestTransition(ctx, it.ID)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		if tr.ID <= withdrawal.ApprovalID {
+		if tr.ID <= withdrawal.ApprovalID || tr.ID <= gateID {
 			continue
 		}
 		rs, err := decodeRecords(tr.Effects)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		for _, r := range rs {
 			if r.Kind == loop.EffectSetStatus && r.SHA == withdrawal.SHA && r.Result.Status == statusOK &&
 				(r.Status == loop.StatusPending || r.Status == loop.StatusSuccess) {
-				return true, nil
+				r := r
+				gate, gateID = &r, tr.ID
 			}
 		}
 	}
-	return false, nil
+	return gate, nil
 }
 
 // approvalTarget normally finds the approval on the current merging

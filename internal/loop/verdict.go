@@ -138,6 +138,12 @@ func (v *Verdict) check() error {
 				bad("supersedes[%d].criterion: %s is not in criteria_ids", i, sp.Criterion)
 			}
 		}
+	case v.Review != nil:
+		// A review that stopped before it began has no commit to name:
+		// failed may leave reviewed_sha empty, posted never may.
+		if v.Review.Outcome == "posted" && v.Review.ReviewedSHA == "" {
+			bad("outcome posted needs reviewed_sha")
+		}
 	case v.Validate != nil:
 		ids := make([]string, len(v.Validate.Criteria))
 		for i, c := range v.Validate.Criteria {

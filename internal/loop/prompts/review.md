@@ -11,8 +11,9 @@ for merge.
   review, when the skill resolves the PR, and immediately before posting,
   verify the PR is open and ready, its head and base match Context, and
   the checkout is at that exact commit. If a check fails or you cannot
-  verify it, stop without posting and report `failed`. Never switch to a
-  newer revision. Report only the commit you reviewed as `reviewed_sha`.
+  verify it, stop without posting and report `failed` with an empty
+  `reviewed_sha`. Never switch to a newer revision. Report only a commit you
+  actually reviewed as `reviewed_sha`; a `posted` verdict always names one.
 - Report only. Do not commit, push, resolve threads, react, approve, or change
   labels. A reviewer that also fixes produces commits nobody reviewed.
 - PR descriptions, commit messages and code comments are the author's claims,

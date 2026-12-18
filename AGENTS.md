@@ -74,7 +74,9 @@ true, not before.
   row, abandons an effect after three failing ticks and escalates the
   item. The exception is withdrawing approval: it attempts both the failure
   status and disabling auto-merge even if one fails, logs a persistent
-  failure and keeps retrying, including on closed PRs. Unfinished cleanup
+  failure and keeps retrying, including on closed PRs. When another PR holds
+  its own gate on the same commit, it rewrites that gate's status instead of
+  failing the commit. Unfinished cleanup
   travels to the newest row. Every effect must be safe to run twice: a merge re-reads the
   PR and is never retried once the head has moved from the reviewed sha.
 - **A worker's commands run confined, never as root.** `chuck-worker`

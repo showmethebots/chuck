@@ -5,7 +5,7 @@
   "properties": {
     "outcome": { "enum": ["posted", "failed"] },
     "summary": { "type": "string", "maxLength": 2000 },
-    "reviewed_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "reviewed_sha": { "type": "string", "pattern": "^([0-9a-f]{40})?$" },
     "comment_url": { "type": "string", "maxLength": 500, "pattern": "^(https://[^\\s]+)?$" },
     "comment_sha256": { "type": "string", "pattern": "^([0-9a-f]{64})?$" },
     "findings_count": { "type": "integer", "minimum": 0 },

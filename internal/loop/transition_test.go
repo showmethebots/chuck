@@ -592,6 +592,10 @@ func TestRiskPathHold(t *testing.T) {
 		{name: "push after approval resets to pending", item: pr(13, 12, StateAwaitingMerge),
 			in:    withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA, w.BaseRef = newHead, "main" }), func() Facts { f := held(); f.PR.HeadSHA = newHead; return f }()),
 			moves: []string{"pr#13:review"}, effects: []string{"disable_auto_merge", "launch:review", "set_status:pending"}},
+		{name: "human push at the WIP limit takes no slot", item: pr(13, 12, StateAwaitingMerge),
+			in: withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA, w.BaseRef = newHead, "main" }),
+				func() Facts { f := held(); f.PR.HeadSHA = newHead; f.ActiveCount = 1; return f }()),
+			moves: []string{"pr#13:needs-human"}, effects: []string{"disable_auto_merge"}, reason: "WIP limit"},
 	})
 }
 

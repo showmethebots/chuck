@@ -417,7 +417,7 @@ func checkNewerGate(t *testing.T, beforeClose bool) {
 	}
 	fx.e.retryEffects(fx.ctx, rc, fx.item("pr", 13))
 	_, rs := fx.latestEffects("pr", 13)
-	if rs[0].Result.Status != statusOK || !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success", head + " pending"}) {
+	if rs[0].Result.Status != statusOK || !slices.Equal(fx.gh.setStatus, []string{head + " pending", head + " success", head + " pending", head + " pending"}) {
 		t.Fatalf("withdrawal %+v, statuses %v", rs[0], fx.gh.setStatus)
 	}
 }
@@ -494,5 +494,43 @@ func TestRequeueNeedsFreshApproval(t *testing.T) {
 	fx.tick()
 	if fx.state("pr", 13) != "merging" || pr.AutoMerge == nil {
 		t.Fatal("fresh approval did not merge")
+	}
+}
+
+// A stranger's push while merging withdraws approval and escalates. A
+// later signed push by the builder or a human resolves that hold through a
+// fresh handoff or review, never by restoring the withdrawn approval.
+func TestTrustedPushResolvesStrangerPush(t *testing.T) {
+	for _, sender := range []int64{tinkerBot, human} {
+		fx, pr := approvedFixture(t)
+		pr.Head.SHA = newHead
+		fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, stranger, false), head, newHead, 1))
+		if fx.state("pr", 13) != "needs-human" || pr.AutoMerge != nil {
+			t.Fatalf("stranger push left %s, auto-merge %v", fx.state("pr", 13), pr.AutoMerge)
+		}
+		third := strings.Repeat("3", 40)
+		pr.Head.SHA = third
+		fx.deliver("pull_request", "synchronize", strings.Replace(prEvent(13, sender, false), head, third, 1))
+		want := map[int64]string{tinkerBot: "changes-requested", human: "review"}[sender]
+		if state := fx.state("pr", 13); state != want {
+			t.Fatalf("sender %d: state %s, want %s", sender, state, want)
+		}
+		if n := slices.Index(fx.gh.setStatus, head+" success"); slices.Contains(fx.gh.setStatus[n+1:], head+" success") || pr.AutoMerge != nil {
+			t.Fatal("approval came back")
+		}
+	}
+}
+
+// A worker that dies without a verdict after a push must not hide it.
+func TestErroredReviewAfterPush(t *testing.T) {
+	fx, pr := handoffFixture(t)
+	fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	run := openRun(t, fx, fx.item("pr", 13).ID, "review")
+	pr.Head.SHA = newHead
+	if _, err := fx.e.Verdict(fx.ctx, loop.VerdictInput{RunID: run.ID, Err: "timeout"}, memory.RunEnd{Status: "failed"}); err != nil {
+		t.Fatal(err)
+	}
+	if !pr.Draft || fx.state("pr", 13) != "changes-requested" {
+		t.Fatalf("worker error hid a moved head: state %s, draft %t", fx.state("pr", 13), pr.Draft)
 	}
 }
