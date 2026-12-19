@@ -1,11 +1,23 @@
-.PHONY: test lint validate run image worker-image smoke deploy skills-sync skills-check
+.PHONY: test e2e lint vuln validate run image worker-image smoke deploy skills-sync skills-check
 
 test:
 	go vet ./...
 	go test -race ./...
 
-lint:
+# Pinned so a new govulncheck cannot fail a build nobody changed; bump it on purpose.
+GOVULNCHECK = go run golang.org/x/vuln/cmd/govulncheck@v1.1.4
+
+lint: vuln
 	golangci-lint run ./...
+
+vuln:
+	$(GOVULNCHECK) ./...
+
+# One issue from intake to done, and the ratchet issue it opens: the real
+# engine, store, run API and chuck-worker binary (through worker.Local), with
+# a fake GitHub and a fake claude. Behind a build tag so make test stays fast.
+e2e:
+	go test -race -tags e2e -count=1 ./internal/e2e
 
 validate:
 	go run ./cmd/chuck validate

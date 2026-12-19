@@ -115,6 +115,7 @@ internal/memory/    SQLite state (WAL, embedded migrations)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)
+internal/e2e/       the end-to-end loop test, behind the `e2e` build tag (`make e2e`)
 config/             chuck.yaml (chuck-wide, changed by PR) and loop.schema.json (for consumers)
 deploy/             fly.toml, Litestream config, entrypoint, worker image, restore check
 docs/               human steps, specs and plans
@@ -127,7 +128,9 @@ targets, and golangci-lint for `make lint`.
 
 ```sh
 make test       # vet + race tests
-make lint       # golangci-lint
+make lint       # govulncheck (pinned, fetched on use), then golangci-lint
+make vuln       # govulncheck alone
+make e2e        # one issue from intake to done: real engine and worker binary, fake GitHub and claude
 make validate   # check the shipped config
 make run        # chuck locally, state in ./data, no Litestream
 make smoke      # build image, run the Litestream restore check
