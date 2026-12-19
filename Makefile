@@ -5,7 +5,7 @@ test:
 	go test -race ./...
 
 # Pinned so a new govulncheck cannot fail a build nobody changed; bump it on purpose.
-GOVULNCHECK = go run golang.org/x/vuln/cmd/govulncheck@v1.1.4
+GOVULNCHECK = go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
 lint: vuln
 	golangci-lint run ./...
