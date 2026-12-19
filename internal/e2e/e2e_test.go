@@ -167,6 +167,17 @@ func (s *scenario) deliver(event, action, body string) {
 	s.eng.Notify()
 }
 
+// waitFor waits for cond, which an effect of a committed state makes true.
+func (s *scenario) waitFor(what string, cond func() bool) {
+	s.t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	s.t.Fatalf("never saw %s", what)
+}
+
 // waitState waits for an item to reach state, and fails with where it got
 // to and why if it does not.
 func (s *scenario) waitState(kind string, number int, want string) {
@@ -306,6 +317,12 @@ func TestOneIssueFromIntakeToDone(t *testing.T) {
 
 	// 4. A real review worker runs; its clean verdict merges with no human.
 	s.waitState("pr", 13, "merging")
+	// The state commits before its effects run, so wait for them.
+	s.waitFor("the auto-merge and the chuck/loop status", func() bool {
+		s.gh.mu.Lock()
+		defer s.gh.mu.Unlock()
+		return len(s.gh.merged) > 0 && len(s.gh.setStatus) > 0
+	})
 	s.gh.mu.Lock()
 	merged, statuses := append([]string(nil), s.gh.merged...), append([]string(nil), s.gh.setStatus...)
 	s.gh.mu.Unlock()
@@ -341,6 +358,11 @@ func TestOneIssueFromIntakeToDone(t *testing.T) {
 	s.gh.mu.Unlock()
 	s.waitState("pr", 13, "done")
 	s.waitState("issue", 12, "done")
+	s.waitFor("the ratchet issue", func() bool {
+		s.gh.mu.Lock()
+		defer s.gh.mu.Unlock()
+		return s.gh.issues[100] != nil
+	})
 
 	// 7. Done opened the ratchet issue, and it goes through intake itself.
 	s.gh.mu.Lock()
