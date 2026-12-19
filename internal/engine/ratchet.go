@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -168,7 +169,7 @@ func (e *Engine) ratchetBody(ctx context.Context, rc *repoCtx, items []memory.It
 				continue
 			}
 			any = true
-			fmt.Fprintf(&b, "\n### %s: `%s`\n\n", c.ID, p)
+			fmt.Fprintf(&b, "\n### %s: `%s`\n\n", c.ID, shownPath(p))
 			content, err := e.Store.EvidenceContent(ctx, f.ID)
 			if err != nil {
 				return "", 0, err
@@ -201,12 +202,28 @@ func acNum(id string) int {
 // oneLine flattens text to one line of at most max runes, so it cannot
 // start a line of its own in the issue.
 func oneLine(s string, max int) string {
-	s = strings.Join(strings.Fields(strings.ReplaceAll(strings.ReplaceAll(s, "\"", "'"), "<!--", "")), " ")
+	s = strings.ReplaceAll(s, "\"", "'")
+	for strings.Contains(s, "<!--") {
+		s = strings.ReplaceAll(s, "<!--", "")
+	}
+	s = strings.Join(strings.Fields(s), " ")
 	r := []rune(s)
 	if len(r) > max {
 		return string(r[:max]) + "..."
 	}
 	return s
+}
+
+var safePath = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
+// shownPath is an evidence path fit to print in the issue body. The path is
+// worker text, so one with a newline, a backtick or any other odd character
+// is not shown.
+func shownPath(p string) string {
+	if safePath.MatchString(p) {
+		return p
+	}
+	return "(file name not shown)"
 }
 
 // fenceFor is a backtick fence longer than any run of backticks in s.

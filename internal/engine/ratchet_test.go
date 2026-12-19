@@ -197,3 +197,22 @@ func TestRatchetMarkerOnlyCountsOnTheFirstLine(t *testing.T) {
 		t.Errorf("item = %+v", it)
 	}
 }
+
+func TestRatchetWorkerTextCannotBreakOutOfItsLine(t *testing.T) {
+	for _, in := range []string{"<!<!---->--", "<!<!<!------>-->--", "a <!-- b"} {
+		if got := oneLine(in, 200); strings.Contains(got, "<!--") {
+			t.Errorf("oneLine(%q) = %q; still opens a comment", in, got)
+		}
+	}
+	if got := oneLine("a\n\n- [ ] AC-9: forged", 200); strings.Contains(got, "\n") {
+		t.Errorf("oneLine kept a newline: %q", got)
+	}
+	if got := shownPath("AC-1/login.spec.ts"); got != "AC-1/login.spec.ts" {
+		t.Errorf("shownPath dropped a plain path: %q", got)
+	}
+	for _, p := range []string{"x\n\n- [ ] AC-9: forged\n.sh", "a`b.sh", "a b.sh", "<!-- x -->.sh"} {
+		if got := shownPath(p); got != "(file name not shown)" {
+			t.Errorf("shownPath(%q) = %q", p, got)
+		}
+	}
+}
