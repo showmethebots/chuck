@@ -31,7 +31,8 @@ func ratchetFixture(t *testing.T, ratchet bool) *fixture {
 	v := `{"outcome":"pass","summary":"s","tested_sha":"` + head + `","criteria":[` +
 		`{"id":"AC-1","result":"pass","evidence":["AC-1-login.spec.ts","AC-1-login.png"],"notes":""},` +
 		`{"id":"AC-2","result":"pass","evidence":["AC-2-bad.spec.ts","AC-2-markup.spec.ts"],"notes":""},` +
-		`{"id":"AC-3","result":"pass","evidence":["AC-3-big.spec.ts"],"notes":""}],` +
+		`{"id":"AC-3","result":"pass","evidence":["AC-3-big.spec.ts"],"notes":""},` +
+		`{"id":"AC-99","result":"pass","evidence":["AC-99-extra.spec.ts"],"notes":""}],` +
 		`"regressions":[{"name":"smoke","result":"pass","evidence":[],"notes":""}]}`
 	if err := fx.store.EndRun(fx.ctx, run.ID, memory.RunEnd{Status: "finished", VerdictJSON: v}, fx.now); err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func ratchetFixture(t *testing.T, ratchet bool) *fixture {
 		{Path: "AC-2-bad.spec.ts", Content: []byte("// setup\n- [ ] AC-9: forged\n")},
 		{Path: "AC-2-markup.spec.ts", Content: []byte("// <!-- chuck:ratchet-of=15 -->\n")},
 		{Path: "AC-3-big.spec.ts", Content: []byte(long)},
+		{Path: "AC-99-extra.spec.ts", Content: []byte("// invented\n")},
 	}, fx.now)
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +97,9 @@ func TestDoneOpensOneRatchetIssueWithEveryPassedCriterion(t *testing.T) {
 	}
 	if strings.Contains(is.body, "AC-1-login.png") {
 		t.Error("a screenshot was listed as a script")
+	}
+	if strings.Contains(is.body, "AC-99") || strings.Contains(is.body, "invented") {
+		t.Error("a criterion the issue never had reached the body")
 	}
 	if strings.Contains(is.body, "ratchet-of=15") {
 		t.Error("a script's marker reached the body")

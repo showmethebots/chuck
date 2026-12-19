@@ -141,7 +141,8 @@ func (e *Engine) ratchetBody(ctx context.Context, rc *repoCtx, items []memory.It
 
 	var passed []loop.Check
 	for _, c := range v.Validate.Criteria {
-		if c.Result == "pass" {
+		// Only criteria the issue states: a verdict can carry ids it invented.
+		if _, ok := texts[c.ID]; ok && c.Result == "pass" {
 			passed = append(passed, c)
 		}
 	}
