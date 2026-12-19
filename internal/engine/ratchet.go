@@ -165,6 +165,7 @@ func (e *Engine) ratchetBody(ctx context.Context, rc *repoCtx, items []memory.It
 	any := false
 	for _, c := range passed {
 		for _, p := range c.Evidence {
+			p = storedPath(p)
 			f, ok := byPath[p]
 			if !ok || !scriptExts[strings.ToLower(path.Ext(p))] {
 				continue
@@ -213,6 +214,12 @@ func oneLine(s string, max int) string {
 		return string(r[:max]) + "..."
 	}
 	return s
+}
+
+// storedPath is a verdict's evidence path as the worker stores it: cleaned,
+// without a leading ./ or evidence/ (cleanEvidencePath in internal/worker).
+func storedPath(p string) string {
+	return strings.TrimPrefix(path.Clean(strings.TrimPrefix(p, "./")), "evidence/")
 }
 
 var safePath = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)

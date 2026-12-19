@@ -29,7 +29,7 @@ func ratchetFixture(t *testing.T, ratchet bool) *fixture {
 
 	run := openRun(t, fx, pr.ID, "validate")
 	v := `{"outcome":"pass","summary":"s","tested_sha":"` + head + `","criteria":[` +
-		`{"id":"AC-1","result":"pass","evidence":["AC-1-login.spec.ts","AC-1-login.png"],"notes":""},` +
+		`{"id":"AC-1","result":"pass","evidence":["evidence/AC-1-login.spec.ts","./AC-1-login.png"],"notes":""},` +
 		`{"id":"AC-2","result":"pass","evidence":["AC-2-bad.spec.ts","AC-2-markup.spec.ts"],"notes":""},` +
 		`{"id":"AC-3","result":"pass","evidence":["AC-3-big.spec.ts"],"notes":""},` +
 		`{"id":"AC-99","result":"pass","evidence":["AC-99-extra.spec.ts"],"notes":""}],` +
