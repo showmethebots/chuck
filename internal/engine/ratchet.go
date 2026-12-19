@@ -205,6 +205,7 @@ func acNum(id string) int {
 // start a line of its own in the issue.
 func oneLine(s string, max int) string {
 	s = strings.ReplaceAll(s, "\"", "'")
+	s = strings.ReplaceAll(s, "@", "@\u200b")
 	for strings.Contains(s, "<!--") {
 		s = strings.ReplaceAll(s, "<!--", "")
 	}

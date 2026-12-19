@@ -209,6 +209,9 @@ func TestRatchetWorkerTextCannotBreakOutOfItsLine(t *testing.T) {
 			t.Errorf("oneLine(%q) = %q; still opens a comment", in, got)
 		}
 	}
+	if got := oneLine("ping @someone @org/team", 200); strings.Contains(strings.ReplaceAll(got, "@\u200b", ""), "@") {
+		t.Errorf("oneLine left a live mention: %q", got)
+	}
 	if got := oneLine("a\n\n- [ ] AC-9: forged", 200); strings.Contains(got, "\n") {
 		t.Errorf("oneLine kept a newline: %q", got)
 	}
