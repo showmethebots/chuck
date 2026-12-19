@@ -190,17 +190,15 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 		}
 		return ok(fmt.Sprintf("run %d destroyed", ef.RunID))
 	case loop.EffectOpenRatchetIssue:
-		if e.Ratchet == nil {
-			return skipped("ratchet issues are not built yet (#32)")
-		}
 		it, err := e.Store.ItemByNumber(ctx, rc.row.ID, ef.Item.Kind, n)
 		if err != nil {
 			return failed(err)
 		}
-		if err := e.Ratchet.Open(ctx, rc.row, it); err != nil {
+		detail, err := e.openRatchet(ctx, rc, it)
+		if err != nil {
 			return failed(err)
 		}
-		return ok("ratchet issue opened")
+		return ok(detail)
 	case loop.EffectNudge:
 		return e.nudgeBuilder(ctx, rc, ef, transitionID, idx)
 	case loop.EffectBuilderLabel:

@@ -125,7 +125,7 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 			f.Supersedes = loop.SupersedesTargets(is.Body)
 			// The suite's test names are not read yet: SuiteTests stays
 			// empty, so any Supersedes line fails closed to needs-human
-			// until the ratchet (#32) records the suite.
+			// until something reads the suite (not built).
 			if f.SubIssues, err = rc.api.SubIssues(ctx, item.Number); err != nil {
 				return f, err
 			}

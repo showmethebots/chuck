@@ -60,6 +60,16 @@ func (c *Client) AddLabel(ctx context.Context, number int, label string) error {
 		map[string][]string{"labels": {label}}, nil)
 }
 
+// CreateIssue opens an issue carrying labels and returns it. It is not
+// safe to run twice: a caller that may retry looks for its own marker in
+// the body first.
+func (c *Client) CreateIssue(ctx context.Context, title, body string, labels []string) (Issue, error) {
+	var out Issue
+	err := c.call(ctx, http.MethodPost, c.repoPath("/issues"),
+		map[string]any{"title": title, "body": body, "labels": labels}, &out)
+	return out, err
+}
+
 // RemoveLabel removes a label; one that is not there is not an error.
 func (c *Client) RemoveLabel(ctx context.Context, number int, label string) error {
 	seg, err := segment(label)

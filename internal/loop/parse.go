@@ -66,3 +66,17 @@ func appendOnce(xs []string, x string) []string {
 	}
 	return append(xs, x)
 }
+
+var criterionTextRe = regexp.MustCompile(`(?m)^[ \t]*[-*][ \t]*\[[ xX]\][ \t]*(AC-[0-9]+)[ \t]*:[ \t]*(.*)$`)
+
+// CriterionTexts maps each AC-n id in an issue body to the text after its
+// colon, trimmed. The first line for an id wins.
+func CriterionTexts(body string) map[string]string {
+	out := map[string]string{}
+	for _, m := range criterionTextRe.FindAllStringSubmatch(body, -1) {
+		if _, dup := out[m[1]]; !dup {
+			out[m[1]] = strings.TrimSpace(m[2])
+		}
+	}
+	return out
+}

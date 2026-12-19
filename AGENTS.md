@@ -128,6 +128,19 @@ true, not before.
   detached and never pushes. A review with findings goes back to the
   builder (`changes-requested`); with no builder assigned it goes to a
   human.
+- **The ratchet opens its issue once, from facts chuck holds.**
+  `OpenRatchetIssue` (`engine.openRatchet`) lists only criteria the stored
+  validate verdict passed, with the criterion text from the original
+  issue, never a worker's notes. Scripts come from the run's evidence,
+  which is worker text: they are fenced, and one that holds a line that
+  reads as a criterion or a `Supersedes` line, or is long, is named
+  instead of inlined (so is one holding an HTML comment). The body's first
+  line is a hidden `chuck:ratchet-of`
+  marker, and only that line counts, so a retry after a crash reuses the
+  issue it opened and no worker text can claim another issue. The
+  item is made by the effect itself (`StartIntake` as chuck), not by the
+  label webhook, which only trusts humans. A ratchet issue reaching done
+  opens nothing.
 - **Prompts carry no comment text.** No stage's prompt includes an
   issue's or PR's comments; chuck fences what it does pass (the suite's
   test names for intake) as data. This governs chuck's prompt, not what a

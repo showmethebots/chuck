@@ -42,6 +42,7 @@ const validLoop = `{
 }`
 
 type fakeIssue struct {
+	title    string
 	body     string
 	labels   []string
 	comments []github.IssueComment
@@ -209,7 +210,7 @@ func (f *fakeGitHub) OpenIssuesWithLabel(_ context.Context, label string) ([]git
 	for n, is := range f.issues {
 		for _, l := range is.labels {
 			if l == label {
-				g := github.Issue{Number: n}
+				g := github.Issue{Number: n, Title: is.title, Body: is.body, State: "open"}
 				if f.prs[n] != nil {
 					g.PullRequest = &struct{}{}
 				}
@@ -343,6 +344,20 @@ func (f *fakeGitHub) AddLabel(_ context.Context, n int, label string) error {
 	is := f.issue(n)
 	is.labels = append(is.labels, label)
 	return nil
+}
+
+func (f *fakeGitHub) CreateIssue(_ context.Context, title, body string, labels []string) (github.Issue, error) {
+	if err := f.enter("CreateIssue"); err != nil {
+		return github.Issue{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 100
+	for f.issues[n] != nil || f.prs[n] != nil {
+		n++
+	}
+	f.issues[n] = &fakeIssue{title: title, body: body, labels: append([]string(nil), labels...)}
+	return github.Issue{Number: n, Title: title, Body: body, State: "open"}, nil
 }
 
 func (f *fakeGitHub) RemoveLabel(_ context.Context, n int, label string) error {

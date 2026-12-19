@@ -57,12 +57,6 @@ type Escalation struct {
 
 func (e *Escalation) Error() string { return e.Reason }
 
-// Ratchet opens the e2e coverage issue for an item that reached done. It
-// lands with #32.
-type Ratchet interface {
-	Open(ctx context.Context, repo memory.Repo, item memory.Item) error
-}
-
 // defaultTick is the tick when none is configured.
 const defaultTick = 30 * time.Minute
 
@@ -76,7 +70,6 @@ type Engine struct {
 	Store    *memory.Store
 	GitHub   Source
 	Launcher Launcher // nil: launches fail on their rows until one is configured
-	Ratchet  Ratchet  // nil until #32
 	Humans   []int64
 	// Builders are config/chuck.yaml's builder Apps. A loop.json naming
 	// one not listed is invalid, and the repo is off until it is fixed.

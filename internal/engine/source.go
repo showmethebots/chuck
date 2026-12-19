@@ -34,6 +34,7 @@ type RepoAPI interface {
 	AppBySlug(ctx context.Context, slug string) (github.AppInfo, error)
 
 	AddLabel(ctx context.Context, number int, label string) error
+	CreateIssue(ctx context.Context, title, body string, labels []string) (github.Issue, error)
 	RemoveLabel(ctx context.Context, number int, label string) error
 	Comment(ctx context.Context, number int, body, marker string) (string, error)
 	SetStatus(ctx context.Context, sha, state, description, targetURL string) error
