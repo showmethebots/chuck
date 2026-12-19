@@ -359,24 +359,40 @@ func TestOneIssueFromIntakeToDone(t *testing.T) {
 		t.Errorf("ratchet item %+v", it)
 	}
 
-	// Every run ended finished, and every worker was destroyed.
+	// Four runs happened (two intakes, a review, a validate); each ended
+	// finished with a valid verdict, and the watcher recorded its worker
+	// destroyed, as AGENTS.md's "workers are destroyed, not stopped" needs.
+	var runs []memory.Run
 	for _, n := range []struct {
 		kind   string
 		number int
-	}{{"issue", 12}, {"pr", 13}, {"issue", 100}} {
+		stage  string
+	}{{"issue", 12, "intake"}, {"pr", 13, "review"}, {"pr", 13, "validate"}, {"issue", 100, "intake"}} {
 		it, _ := s.store.ItemByNumber(ctx, s.repo.ID, n.kind, n.number)
-		runs, err := s.store.RunsForItem(ctx, it.ID, "")
+		rs, err := s.store.RunsForItem(ctx, it.ID, n.stage)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, r := range runs {
-			if r.Status != memory.RunFinished {
-				t.Errorf("%s #%d %s run %d ended %s", n.kind, n.number, r.Stage, r.ID, r.Status)
+		runs = append(runs, rs...)
+	}
+	if len(runs) != 4 {
+		t.Fatalf("%d runs; want 4", len(runs))
+	}
+	for _, r := range runs {
+		if r.Status != memory.RunFinished {
+			t.Errorf("%s run %d ended %s", r.Stage, r.ID, r.Status)
+		}
+		if !json.Valid([]byte(r.VerdictJSON)) {
+			t.Errorf("run %d verdict %q", r.ID, r.VerdictJSON)
+		}
+		deadline := time.Now().Add(20 * time.Second)
+		for ; time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			if cur, err := s.store.RunByID(ctx, r.ID); err == nil && !cur.DestroyedAt.IsZero() {
+				break
 			}
-			v := json.RawMessage(r.VerdictJSON)
-			if !json.Valid(v) {
-				t.Errorf("run %d verdict %q", r.ID, r.VerdictJSON)
-			}
+		}
+		if cur, err := s.store.RunByID(ctx, r.ID); err != nil || cur.DestroyedAt.IsZero() {
+			t.Errorf("%s run %d: worker never recorded destroyed (%v)", r.Stage, r.ID, err)
 		}
 	}
 }
