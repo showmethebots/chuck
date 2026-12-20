@@ -265,6 +265,15 @@ func TestTransitionTable(t *testing.T) {
 		{name: "merge-only repo: merged ends at done, no ratchet", item: pr(13, 12, StateMerging), cfg: mergeOnlyCfg(t),
 			in:    withFacts(webhook("pull_request", "closed", func(w *WebhookInput) { w.Merged = true }), Facts{ActiveCount: 1, Linked: issue(12, StateInPR)}),
 			moves: []string{"pr#13:done", "issue#12:done"}, reason: "no deploy or validate stage"},
+		{name: "merge-only repo: a workflow run for a merged item is skipped", item: pr(13, 12, StateMerged), cfg: mergeOnlyCfg(t),
+			in: withFacts(webhook("workflow_run", "completed", func(w *WebhookInput) {
+				w.SHA = merge
+				w.Branch = "main"
+				w.RunEvent = "push"
+				w.SameRepo = true
+				w.Conclusion = "success"
+			}), Facts{ActiveCount: 1, PR: mergedPR()}),
+			reason: "no deploy workflow"},
 		{name: "merge-only repo: merge from awaiting-merge is still outside the loop", item: pr(13, 12, StateAwaitingMerge), cfg: mergeOnlyCfg(t),
 			in:    withFacts(webhook("pull_request", "closed", func(w *WebhookInput) { w.Merged = true }), Facts{}),
 			moves: []string{"pr#13:needs-human"}, reason: "merged outside the loop"},

@@ -302,7 +302,7 @@ func TestMergeOnly(t *testing.T) {
 		t.Error("a file with neither deploy nor validate is not merge-only")
 	}
 	if mustLoop(t, "minimal.json").MergeOnly() {
-		t.Error("a file with deploy and validate is merge-only")
+		t.Error("a file with deploy and validate is not merge-only")
 	}
 	if (&Loop{}).MergeOnly() {
 		t.Error("a Loop that did not come from ParseLoop must not be merge-only")

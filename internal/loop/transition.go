@@ -635,6 +635,12 @@ func (t *txn) fixEscalation(k Key, to State) {
 }
 
 func (t *txn) workflowRun(item *Item, w WebhookInput) {
+	if t.cfg.MergeOnly() {
+		// No deploy workflows are named, so an unnamed run (empty workflow)
+		// would otherwise match the empty dev or prod workflow below.
+		t.skip("this repo has no deploy workflow")
+		return
+	}
 	if item == nil || item.Kind != KindPR {
 		t.skip("no loop PR for %s", short(w.SHA))
 		return
