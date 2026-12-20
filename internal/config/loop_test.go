@@ -296,3 +296,21 @@ func TestEgressRefusesPublicSuffixWildcards(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeOnly(t *testing.T) {
+	if !mustLoop(t, "merge-only.json").MergeOnly() {
+		t.Error("a file with neither deploy nor validate is not merge-only")
+	}
+	if mustLoop(t, "minimal.json").MergeOnly() {
+		t.Error("a file with deploy and validate is merge-only")
+	}
+	if (&Loop{}).MergeOnly() {
+		t.Error("a Loop that did not come from ParseLoop must not be merge-only")
+	}
+	for _, f := range []string{"deploy-without-validate.json", "validate-without-deploy.json"} {
+		_, err := ParseLoop(readFixture(t, filepath.Join("testdata", "loop", "invalid", f)))
+		if err == nil || !strings.Contains(err.Error(), "both or neither") {
+			t.Errorf("%s: want the both-or-neither error, got %v", f, err)
+		}
+	}
+}

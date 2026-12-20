@@ -274,6 +274,7 @@ them. Every row below applies to every repo.
 | `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge`, PR open, approval for the head sha, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
 | the same approval | `awaiting-merge`, approval for the head sha, head = reviewed sha, base is not the default branch or not `runs.base_ref` (a missed `edited` delivery) | → `changes-requested`, convert PR to draft; no `chuck/loop` status |
 | `pull_request.closed` merged | `merging` | → `merged` |
+| `pull_request.closed` merged | `merging`, merge-only repo (`loop.json` has no `deploy` or `validate`) | PR and issue → `done`, keeping the approval; no deploy, validation, promotion or ratchet |
 | `pull_request.closed` merged | any other PR state | PR and issue → `needs-human`, "merged outside the loop" |
 | `pull_request.closed` not merged | any PR state | PR → `closed`; issue → `needs-human` |
 | `workflow_run deploy-dev` success for the merge sha | `merged` | → `validating`, launch validate |
@@ -913,6 +914,8 @@ secrets). Strict decoding, every error reported at once, as today.
   }
 }
 ```
+
+**Merge-only repos (#89).** `deploy` and `validate` are optional together: give both or neither. A file with neither is a merge-only repo, which ships from its default branch through its own CI. chuck ends its items at `merged`, then `done`: no deploy-dev, validate, promotion or ratchet, so `auto_promote` and `ratchet` must be off. Everything before the merge is unchanged.
 
 A JSON Schema ships in chuck and is vendored to consumers. A repo whose
 file fails to decode shows as "config invalid" and launches nothing.
