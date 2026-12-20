@@ -20,7 +20,7 @@ test -z "$(gofmt -l .)"
 make test
 make validate
 make lint
-govulncheck ./...
+make e2e
 make worker-image
 make smoke
 make skills-check
@@ -49,8 +49,11 @@ make skills-check
 ## Dependencies
 
 - **Go modules:** `go.mod` and `go.sum` are authoritative. The toolchain is
-  `go 1.27.3`, and it must match the `golang:1.27-*` images in `Dockerfile`
+  `go 1.27.5`, and it must match the `golang:1.27-*` images in `Dockerfile`
   and `deploy/worker.Dockerfile`.
+- **govulncheck:** pinned to `v1.11.0` by `GOVULNCHECK` in `Makefile` and
+  fetched by `go run` on use, so the module proxy and checksum database
+  check it. `make lint` runs it (`make vuln`) before golangci-lint.
 - **Container base images:** `golang:1.27-alpine`, `alpine:3.24`,
   `golang:1.27-trixie` and `node:24-trixie-slim`. These are mutable tags,
   recorded under `## Known gaps`.
