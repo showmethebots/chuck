@@ -73,7 +73,7 @@ spec (#62). Because `loop.json` is a risk path, a repo cannot widen its
 own list without a human approving the change.
 
 `deploy` and `validate` go together: leave both out and the repo is
-merge-only (#89). Its items end at `merged`, then `done`, with no dev
+merge-only (#89). A merged PR goes straight from `merging` to `done`, with no dev
 deploy, validation, promotion or ratchet, so `auto_promote` and `ratchet`
 must be off there; a repo that deploys from its default branch through
 its own CI needs nothing more.

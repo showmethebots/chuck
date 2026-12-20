@@ -915,7 +915,7 @@ secrets). Strict decoding, every error reported at once, as today.
 }
 ```
 
-**Merge-only repos (#89).** `deploy` and `validate` are optional together: give both or neither. A file with neither is a merge-only repo, which ships from its default branch through its own CI. chuck ends its items at `merged`, then `done`: no deploy-dev, validate, promotion or ratchet, so `auto_promote` and `ratchet` must be off. Everything before the merge is unchanged.
+**Merge-only repos (#89).** `deploy` and `validate` are optional together: give both or neither. A file with neither is a merge-only repo, which ships from its default branch through its own CI. a merged PR goes straight from `merging` to `done` (the `merged` state, which waits for deploy-dev, is never entered): no deploy-dev, validate, promotion or ratchet, so `auto_promote` and `ratchet` must be off. Everything before the merge is unchanged.
 
 A JSON Schema ships in chuck and is vendored to consumers. A repo whose
 file fails to decode shows as "config invalid" and launches nothing.
