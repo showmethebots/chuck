@@ -66,8 +66,9 @@ type Loop struct {
 	risk []*regexp.Regexp
 	// mergeOnly is set by ParseLoop when the file has neither "deploy" nor
 	// "validate" (#89): the repo auto-deploys from its default branch through
-	// its own CI, so chuck ends an item at merged, then done. A Loop that did
-	// not come from ParseLoop is never merge-only.
+	// its own CI, so chuck ends an item at done on the merge and never
+	// enters merged. A Loop that did not come from ParseLoop is never
+	// merge-only.
 	mergeOnly bool
 }
 
