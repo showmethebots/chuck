@@ -389,7 +389,8 @@ that:
   and goes back to `changes-requested`.
 - A status lives on a commit, not on a PR, so an approval must not
   outlive the PR it was given on. When an item leaves `merging` for any
-  state but `merged` (a push, a retarget, a close, an escalation), chuck
+  state but `merged` (or, in a merge-only repo, `done` on the merge, #89) (a
+  push, a retarget, a close, an escalation), chuck
   sets `chuck/loop` failure ("approval withdrawn") on the sha it approved
   and disables auto-merge, so neither that PR nor a new one from the same
   commit can merge on it. Each tick checks an open `merging` PR against
