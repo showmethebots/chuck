@@ -103,7 +103,7 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 	key := it.Key()
 	// Approval lives on a commit, not the PR. Revoke it even on a
 	// close or an engine escalation, before any cosmetic effects.
-	if it.State == StateMerging && to != StateMerged && to != StateMerging && !(t.merged && to == StateDone) {
+	if it.State == StateMerging && to != StateMerged && to != StateMerging && (!t.merged || to != StateDone) {
 		t.effect(Effect{Kind: EffectWithdrawApproval, Item: key, Status: StatusFailure, Text: "approval withdrawn"})
 	}
 	label := Effect{Kind: EffectStateLabel, Item: key, State: to}
