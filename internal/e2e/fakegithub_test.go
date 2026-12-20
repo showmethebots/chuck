@@ -35,8 +35,10 @@ type fakeIssue struct {
 	subs     []int
 }
 
-// fakeGitHub is one repository and one App, in memory. fail makes a
-// method return an error until cleared; calls counts every method.
+// fakeGitHub is one repository and one App, in memory. As in the engine's
+// fake, fail holds an error a method returns and calls counts every
+// method; this test sets no failure and reads no count, so the helpers
+// that do are left out (golangci-lint, run with the e2e tag, flags them).
 type fakeGitHub struct {
 	mu       sync.Mutex
 	loopJSON string // "" means no loop.json
@@ -80,22 +82,6 @@ func (f *fakeGitHub) enter(name string) error {
 	defer f.mu.Unlock()
 	f.calls[name]++
 	return f.fail[name]
-}
-
-func (f *fakeGitHub) setFail(name string, err error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err == nil {
-		delete(f.fail, name)
-	} else {
-		f.fail[name] = err
-	}
-}
-
-func (f *fakeGitHub) count(name string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.calls[name]
 }
 
 func (f *fakeGitHub) issue(n int) *fakeIssue {
