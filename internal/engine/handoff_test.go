@@ -155,3 +155,71 @@ func TestBuilderRound(t *testing.T) {
 		t.Errorf("launched %v; want a second review", fx.lnch.launched)
 	}
 }
+
+// selfStartFixture is handoffFixture with no issue in the loop, for a
+// builder that may start its own work (#89): tinker's PR #13 on
+// tinker/12-thing closes issue #12, which chuck has never seen.
+func selfStartFixture(t *testing.T, selfStart bool) (*fixture, *github.PR) {
+	t.Helper()
+	fx := builderFixture(t, map[string]string{"contents": "write", "pull_requests": "write", "issues": "write"})
+	fx.e.Builders[0].SelfStart = selfStart
+	fx.discover()
+	pr := fx.gh.openPR(13, 12)
+	pr.User = github.User{ID: tinkerBot, Login: "tinker-minion[bot]", Type: "Bot"}
+	pr.Head.Ref, pr.Base.Ref = "tinker/12-thing", "main"
+	pr.Head.Repo, pr.Base.Repo = &github.RepoRef{ID: repoGHID}, &github.RepoRef{ID: repoGHID}
+	return fx, pr
+}
+
+func TestSelfStartedPRStartsReview(t *testing.T) {
+	fx, _ := selfStartFixture(t, true)
+	w := fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	if !strings.Contains(w.Result, "issue#12 → in-pr") || !strings.Contains(w.Result, "pr#13 → review") {
+		t.Fatalf("webhook result %q", w.Result)
+	}
+	p := fx.item("pr", 13)
+	if p.State != "review" || p.IssueNumber != 12 || p.Builder != "tinker" {
+		t.Errorf("PR item %+v", p)
+	}
+	if is := fx.item("issue", 12); is.State != "in-pr" || is.Builder != "tinker" {
+		t.Errorf("issue item %+v", is)
+	}
+	if !slices.Equal(fx.lnch.launched, []string{"pr#13:review"}) {
+		t.Errorf("launched %v", fx.lnch.launched)
+	}
+	// A repeat delivery changes nothing.
+	fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+	if len(fx.lnch.launched) != 1 {
+		t.Errorf("launched again: %v", fx.lnch.launched)
+	}
+}
+
+func TestSelfStartNeedsTheFlagAnOpenIssueAndOneClaim(t *testing.T) {
+	cases := []struct {
+		name      string
+		selfStart bool
+		setup     func(*fixture, *github.PR)
+		want      string
+	}{
+		{"builder without the flag", false, nil, "closes no issue in the loop"},
+		{"issue is a pull request", true, func(fx *fixture, _ *github.PR) { fx.gh.issue(12).isPR = true }, "closes no issue in the loop"},
+		{"closes two issues", true, func(_ *fixture, p *github.PR) { p.Body = "Closes #12\nCloses #14" }, "closes no issue in the loop"},
+		{"closes nothing", true, func(_ *fixture, p *github.PR) { p.Body = "no closing line" }, "closes no issue in the loop"},
+		{"issue does not exist", true, func(fx *fixture, _ *github.PR) { fx.gh.issue(12).missing = true }, "closes no issue in the loop"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fx, pr := selfStartFixture(t, c.selfStart)
+			if c.setup != nil {
+				c.setup(fx, pr)
+			}
+			w := fx.deliver("pull_request", "ready_for_review", prEvent(13, tinkerBot, false))
+			if !strings.Contains(w.Result, c.want) {
+				t.Errorf("result %q; want %q", w.Result, c.want)
+			}
+			if fx.hasItem("pr", 13) || fx.hasItem("issue", 12) || len(fx.lnch.launched) != 0 {
+				t.Errorf("an item entered the loop; launched %v", fx.lnch.launched)
+			}
+		})
+	}
+}

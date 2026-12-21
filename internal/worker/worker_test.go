@@ -767,3 +767,34 @@ func TestCleanEvidencePath(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewPromptNamesAnIssueWithNoCriteria(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"intake wrote criteria", "- [ ] AC-1: it works", false},
+		{"self-started issue", "Fix the thing, no checklist.", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := newFixture(t)
+			fx.api.prs[14] = openPR(14)
+			fx.api.issues[12] = github.Issue{Number: 12, State: "open", Body: c.body}
+			req := fx.req(fx.item(memory.KindPR, 14, "review"), config.StageReview)
+			req.ReviewHead, req.ReviewBase = fx.api.prs[14].Head.SHA, fx.api.prs[14].Base.Ref
+			if err := fx.m.Launch(fx.ctx, req); err != nil {
+				t.Fatal(err)
+			}
+			run, err := fx.store.OpenRun(fx.ctx, req.Item.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(run.Prompt, "\n- Issue criteria: none"); got != c.want {
+				t.Errorf("prompt names no criteria = %v; want %v", got, c.want)
+			}
+			if c.body == "Fix the thing, no checklist." && strings.Contains(run.Prompt, c.body) {
+				t.Error("the issue's text reached the prompt")
+			}
+		})
+	}
+}

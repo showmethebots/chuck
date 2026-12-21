@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/showmethebots/chuck/internal/config"
@@ -109,7 +110,7 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 	}
 	if item == nil {
 		if w := in.Webhook; w != nil && w.Event == "pull_request" && (w.Action == "opened" || w.Action == "ready_for_review") {
-			return f, e.handoffFacts(ctx, rc, items, w.Number, &f)
+			return f, e.handoffFacts(ctx, rc, items, w.Number, w.SenderID, &f)
 		}
 		return f, nil
 	}
@@ -191,7 +192,7 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 // issues its body closes, and, when that is exactly one, the issue as
 // Linked and the PR as GitHub has it now. The body only names the claim;
 // Transition decides from ids and chuck's record whether it counts.
-func (e *Engine) handoffFacts(ctx context.Context, rc *repoCtx, items []memory.Item, number int, f *loop.Facts) error {
+func (e *Engine) handoffFacts(ctx context.Context, rc *repoCtx, items []memory.Item, number int, sender int64, f *loop.Facts) error {
 	if number <= 0 {
 		return nil
 	}
@@ -207,6 +208,9 @@ func (e *Engine) handoffFacts(ctx context.Context, rc *repoCtx, items []memory.I
 				claimed = it
 			}
 		}
+	}
+	if len(f.Claims) == 0 {
+		return e.selfStartFacts(ctx, rc, pr, sender, f)
 	}
 	if len(f.Claims) != 1 {
 		return nil
@@ -335,4 +339,38 @@ func containsInt(xs []int, x int) bool {
 		}
 	}
 	return false
+}
+
+// selfStartFacts reads a PR that claims no loop issue for a self_start
+// builder's handoff (#89): when its body closes exactly one issue, and
+// that issue is open, really an issue and has no loop item (the caller
+// has already seen no claim), the issue becomes SelfStartIssue and the PR
+// is read as GitHub has it now. Anyone else's PR, or a PR closing none or
+// several issues, costs no read.
+func (e *Engine) selfStartFacts(ctx context.Context, rc *repoCtx, pr github.PR, sender int64, f *loop.Facts) error {
+	selfStarter := false
+	for _, b := range rc.loop.Builders {
+		if sender > 0 && b.BotID == sender && b.SelfStart {
+			selfStarter = true
+		}
+	}
+	closed := loop.ClosedIssues(pr.Body)
+	if !selfStarter || len(closed) != 1 {
+		return nil
+	}
+	is, err := rc.api.GetIssue(ctx, closed[0])
+	switch {
+	case github.IsStatus(err, http.StatusNotFound):
+		return nil
+	case err != nil:
+		return err
+	case is.State != "open" || is.PullRequest != nil:
+		return nil
+	}
+	p, err := e.prFactsOf(ctx, rc, pr, closed[0])
+	if err != nil {
+		return err
+	}
+	f.SelfStartIssue, f.PR = closed[0], p
+	return nil
 }

@@ -246,7 +246,11 @@ type Facts struct {
 	// ("Closes #n"), for a handoff. Linked is that issue when there is
 	// exactly one.
 	Claims []int
-	PR     *PRFacts
+	// SelfStartIssue is the one open issue a self_start builder's PR closes
+	// that has no item in the loop (#89), or 0. The engine reads it only
+	// when the PR claims no loop issue and closes exactly one issue.
+	SelfStartIssue int
+	PR             *PRFacts
 	// The revision accepted for this review, including a pending launch.
 	ReviewHead, ReviewBase string
 	// A head change without a matching push delivery caused this

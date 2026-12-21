@@ -196,3 +196,22 @@ func TestEmptyListsSayNone(t *testing.T) {
 		t.Error("attempt 0 not shown as 1")
 	}
 }
+
+func TestReviewPromptSaysWhenTheIssueHasNoCriteria(t *testing.T) {
+	c := fullContext()
+	p, err := Prompt(config.StageReview, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(p, "\n- Issue criteria:") {
+		t.Error("the default context relaxes the test-name rule")
+	}
+	c.NoCriteria = true
+	if p, err = Prompt(config.StageReview, c); err != nil || !strings.Contains(p, "\n- Issue criteria: none") {
+		t.Errorf("a context with no criteria says nothing (%v)", err)
+	}
+	// Only review reads it.
+	if p, _ = Prompt(config.StageIntake, c); strings.Contains(p, "Issue criteria") {
+		t.Error("intake prompt names criteria")
+	}
+}

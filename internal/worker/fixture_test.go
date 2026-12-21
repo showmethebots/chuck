@@ -51,6 +51,7 @@ type fakeAPI struct {
 	reviews        map[int][]github.Review
 	reviewComments map[int][]github.ReviewComment
 	prs            map[int]github.PR
+	issues         map[int]github.Issue
 	err            error
 }
 
@@ -62,6 +63,14 @@ func (f *fakeAPI) Reviews(_ context.Context, n int) ([]github.Review, error) {
 }
 func (f *fakeAPI) ReviewComments(_ context.Context, n int) ([]github.ReviewComment, error) {
 	return f.reviewComments[n], f.err
+}
+func (f *fakeAPI) GetIssue(_ context.Context, n int) (github.Issue, error) {
+	is, ok := f.issues[n]
+	if !ok {
+		// By default an issue has criteria, as one that went through intake.
+		is = github.Issue{Number: n, State: "open", Body: "- [ ] AC-1: it works"}
+	}
+	return is, f.err
 }
 func (f *fakeAPI) PullRequest(_ context.Context, n int) (github.PR, error) {
 	pr, ok := f.prs[n]
@@ -146,7 +155,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { _ = s.Close() })
 	fx := &fixture{t: t, ctx: ctx, store: s, fake: &Fake{}, tokens: &fakeTokens{}, now: t0,
 		api: &fakeAPI{issueComments: map[int][]github.IssueComment{}, reviews: map[int][]github.Review{},
-			reviewComments: map[int][]github.ReviewComment{}, prs: map[int]github.PR{}},
+			reviewComments: map[int][]github.ReviewComment{}, prs: map[int]github.PR{}, issues: map[int]github.Issue{}},
 		env: map[string]string{}}
 	clock := func() time.Time { return fx.now }
 	fx.vs = &fakeVerdicts{store: s, now: clock}

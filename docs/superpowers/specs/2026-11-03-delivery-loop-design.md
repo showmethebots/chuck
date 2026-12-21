@@ -255,6 +255,7 @@ them. Every row below applies to every repo.
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, at least one builder in `loop.json` whose App passes the permission check in "Builders" | → `building` with the least-busy of those builders, `items.builder` set, `builder:<name>` label; no launch |
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, no builder in `loop.json` passes the permission check (each fails it, or chuck cannot read its permissions) | → `needs-human` with each builder's reason: the permissions it holds, or the failed read |
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
+| `pull_request.ready_for_review`, or `opened` not as a draft | a `self_start` builder; every other handoff check holds; the PR closes exactly one open issue that has no loop item; active count < `wip_limit` | issue item created → `in-pr`, PR item created → `review`, launch review (see "Self-started work") |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
 | clean review verdict or human approval | PR is a draft | → `changes-requested` for a fresh ready handoff, or `needs-human` without a builder; only a non-draft can proceed to merge |
@@ -467,6 +468,28 @@ label) and `items.nudged_at` is set; still quiet another `stale_hours`
 later → `needs-human`. The nudge changes no state: it records the
 mention and `nudged_at` on a transition row whose from and to state are
 the same. Any change of state clears `nudged_at`.
+
+#### Self-started work (#89)
+
+A builder entry with `self_start: true` may open a PR for an issue chuck
+never assigned it. When its PR passes every other handoff check (sender
+and author are the builder, branch under its prefix, same repo, base is
+the default branch, `Closes #n` in the body), closes exactly one issue
+and that issue is open, is a real issue and has no loop item, chuck
+creates the issue item in `in-pr` and the PR item in `review` in one
+change, both with `items.builder` set, and launches review. The WIP limit
+applies as for any review (past it the handoff is skipped, and the builder
+marks the PR ready again when a slot frees), and so do the spend caps. A
+PR closing more than one issue, or an issue already in the loop, takes the
+ordinary handoff. A builder without the flag keeps today's rule.
+
+This skips the `awaiting-approval` gate for that builder's work, so the
+flag is only for an App whose key nobody else can reach: for Claude the
+approval is Clark asking in chat, and `smtb-claude`'s key never leaves his
+own machine. An App that anyone else can use (a shared builder App) must
+not have it. The review prompt applies the `#N AC-n` test-name rule only
+when the issue has `AC-n` lines; for a self-started issue, Context says
+"Issue criteria: none" and the rule is off.
 
 #### Trust, by author only
 
@@ -882,6 +905,7 @@ builders:                      # Apps that build where loop.json names them (#73
     app_id: 1111111
     bot_id: 2222222            # the <slug>[bot] user id on events
     branch_prefix: tinker/
+    # self_start: true         # may open a PR for an issue chuck never assigned it (#89)
 ```
 
 `${VAR}` is the only substitution and resolves from the environment (Fly

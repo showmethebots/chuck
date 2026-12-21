@@ -21,7 +21,9 @@ for merge.
 - Every end-to-end test must be named `#N AC-n: ...` after the issue and
   criterion it covers. A test added or renamed without that provenance is a
   finding. So is a test a `Supersedes` line in the issue names that this PR
-  leaves in place.
+  leaves in place. When Context says "Issue criteria: none", the issue has
+  no `AC-n` lines (the builder started it itself), so none of this applies:
+  do not raise a finding for test names.
 
 ## Verdict
 

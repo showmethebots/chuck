@@ -359,6 +359,9 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 		return
 	}
 	switch n := len(t.f.Claims); {
+	case n == 0 && b.SelfStart && t.f.SelfStartIssue > 0:
+		t.selfStart(b, w)
+		return
 	case n == 0:
 		t.skip("the PR closes no issue in the loop")
 		return
@@ -389,6 +392,32 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 	}
 	t.move(*is, StateInPR, fmt.Sprintf("PR #%d handed off by %s", pr.Number, b.Name), false)
 	t.move(Item{Kind: KindPR, Number: pr.Number, IssueNumber: is.Number}, StateReview,
+		"ready for review from "+b.Name, true)
+	t.res.Changes[len(t.res.Changes)-1].Builder = b.Name
+}
+
+// selfStart is the handoff of a builder with self_start: its PR closes
+// one open issue that has no loop item, so the issue and the PR enter the
+// loop together, in-pr and review. It skips awaiting-approval, so every
+// other check of a handoff holds, and the PR takes a review slot like any
+// other (WIP applies).
+func (t *txn) selfStart(b config.Builder, w WebhookInput) {
+	pr, n := t.f.PR, t.f.SelfStartIssue
+	if pr == nil || pr.Number != w.Number {
+		t.skip("the PR could not be read")
+		return
+	}
+	if why := t.prChecks(w, b, pr, n); len(why) > 0 {
+		t.skip("not a handoff: %s", strings.Join(why, "; "))
+		return
+	}
+	if t.active >= t.cfg.WIPLimit {
+		t.skip("WIP limit %d reached; mark the PR ready again when a slot frees", t.cfg.WIPLimit)
+		return
+	}
+	t.move(Item{Kind: KindIssue, Number: n}, StateInPR, fmt.Sprintf("PR #%d self-started by %s", pr.Number, b.Name), false)
+	t.res.Changes[len(t.res.Changes)-1].Builder = b.Name
+	t.move(Item{Kind: KindPR, Number: pr.Number, IssueNumber: n}, StateReview,
 		"ready for review from "+b.Name, true)
 	t.res.Changes[len(t.res.Changes)-1].Builder = b.Name
 }
