@@ -17,8 +17,16 @@ apps:
     oauth_client_secret: ${GITHUB_OAUTH_CLIENT_SECRET}
 
 # Builder Apps that open pull requests chuck then reviews and delivers
-# (#73); see config/README.md. None yet.
-builders: []
+# (#73); see config/README.md. chuck labels what it assigns
+# builder:<name>, the label that builder's queue reads, and refuses an App
+# listed twice, so the shared smtb-builder App is one entry, named after
+# the one builder on it that is in a loop: Usher. Not
+# self_start: a shared App's key reaches more than one builder.
+builders:
+  - name: usher
+    app_id: 6176877 # smtb-builder
+    bot_id: 368075152 # smtb-builder[bot]
+    branch_prefix: builders/usher/
 
 workers:
   fly_app: chuck-workers

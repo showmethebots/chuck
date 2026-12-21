@@ -347,10 +347,11 @@ func TestValidateChecksLoopBuildersAgainstChuckYAML(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withTinker := strings.Replace(string(shipped), "\nbuilders: []\n",
+	// Add tinker ahead of whatever builders the shipped file lists.
+	withTinker := strings.Replace(string(shipped), "\nbuilders:\n",
 		"\nbuilders:\n  - {name: tinker, app_id: 11, bot_id: 22, branch_prefix: tinker/}\n", 1)
 	if withTinker == string(shipped) {
-		t.Fatal("the shipped chuck.yaml has no \"builders: []\" line to replace")
+		t.Fatal("the shipped chuck.yaml has no \"builders:\" list to add to")
 	}
 	if err := os.WriteFile(cy, []byte(withTinker), 0o644); err != nil {
 		t.Fatal(err)
