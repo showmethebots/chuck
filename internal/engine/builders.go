@@ -108,7 +108,7 @@ func (e *Engine) builder(name string) (config.Builder, bool) {
 	return config.Builder{}, false
 }
 
-// checkBuilder reads a builder App from GitHub's public App endpoint, by
+// checkBuilder reads a builder App from GitHub's App endpoint, by
 // the login of its bot_id, and refuses it if the App is not app_id or
 // holds a forbidden permission. The refusal text names only what chuck
 // configured and what GitHub's permission map says, never a raw error.
@@ -129,7 +129,7 @@ func (e *Engine) checkBuilder(ctx context.Context, rc *repoCtx, b config.Builder
 	err = e.readBuilder(ctx, func() (err error) { app, err = rc.api.AppBySlug(ctx, slug); return err })
 	if err != nil {
 		e.Log.Warn("builder check: read App", "builder", b.Name, "slug", slug, "err", err.Error())
-		return fmt.Sprintf("chuck could not read its App's permissions (a private App cannot be read) for bot_id %d", b.BotID), transientRead(err)
+		return fmt.Sprintf("chuck could not read its App's permissions (a private App is readable only on its own account) for bot_id %d", b.BotID), transientRead(err)
 	}
 	if app.ID != b.AppID {
 		return fmt.Sprintf("its bot_id %d belongs to App %d, not app_id %d", b.BotID, app.ID, b.AppID), false
