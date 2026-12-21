@@ -127,6 +127,18 @@ to `main` deploys to production through the `production` environment.
 Clark is the only owner. `main`'s ruleset requires a Code Owners review, so
 this one line is what that rule waits for.
 
+## Review loop
+
+Lean review: `### Lean review of`
+Lean author: `smtb-builder[bot]`
+Lean fix cap: 5
+Full fix cap: 3
+
+A builder (Tinker) runs a lean review on each head before the full pr-review
+and posts it as the shared builder App, `smtb-builder[bot]`, which is not a
+trusted author here, so it is named. The lean cap ends lean rounds only; the
+full review keeps its own 3 fix commits, so lean rounds can never spend it.
+
 ## Threat model
 
 The repo ships a container image to a single Fly Machine (`chuck`). Its

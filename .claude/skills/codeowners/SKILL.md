@@ -9,7 +9,7 @@ description: >
   repo", "set up code owners", or "why didn't my PR request a code owner
   review".
 ---
-<!-- vendored from @cwinters8/agent-skills@2.12.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.13.0 — edit upstream, then re-run the sync -->
 
 # Code owners
 
