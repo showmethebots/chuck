@@ -17,8 +17,14 @@ apps:
     oauth_client_secret: ${GITHUB_OAUTH_CLIENT_SECRET}
 
 # Builder Apps that open pull requests chuck then reviews and delivers
-# (#73); see config/README.md. None yet.
-builders: []
+# (#73); see config/README.md. smtb-builder is the one App every builder
+# minion shares (Tinker, Usher); each works under its own builders/<name>/
+# branches. A repo's loop.json names it to staff the repo.
+builders:
+  - name: smtb-builder
+    app_id: 6176877
+    bot_id: 368075152 # smtb-builder[bot]
+    branch_prefix: builders/
 
 workers:
   fly_app: chuck-workers

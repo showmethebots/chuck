@@ -28,7 +28,7 @@ const builderRetryTTL = 2 * time.Minute
 
 // forbiddenBuilderPermissions are the permissions a builder App may not
 // hold, at any level unless the level is named: see the spec's
-// "Builders". statuses or checks write would let it forge chuck/loop,
+// "Builders". statuses write or checks write would let it forge chuck/loop,
 // actions write would let it dispatch deploy-prod with its own head, and
 // workflows or administration would let it change what guards the repo.
 // organization_administration write manages org rulesets, their bypass
@@ -36,15 +36,22 @@ const builderRetryTTL = 2 * time.Minute
 // repos by custom property, so repository_custom_properties write or any
 // organization_custom_properties would let it move the repo out from
 // under a ruleset.
-var forbiddenBuilderPermissions = []struct{ name, level string }{
-	{"statuses", ""},
-	{"checks", "write"},
-	{"actions", "write"},
-	{"workflows", ""},
-	{"administration", ""},
-	{"organization_administration", "write"},
-	{"repository_custom_properties", "write"},
-	{"organization_custom_properties", ""},
+//
+// allow names the one level that is safe though the permission is
+// refused otherwise. statuses read is allowed (#95): reading a commit's
+// statuses cannot forge chuck/loop, only writing one can, and a shared
+// builder App reads them so its host can tell whether a PR is idle. The
+// rest of statuses stays refused, so write, admin and any level GitHub
+// adds later fail closed.
+var forbiddenBuilderPermissions = []struct{ name, level, allow string }{
+	{"statuses", "", "read"},
+	{"checks", "write", ""},
+	{"actions", "write", ""},
+	{"workflows", "", ""},
+	{"administration", "", ""},
+	{"organization_administration", "write", ""},
+	{"repository_custom_properties", "write", ""},
+	{"organization_custom_properties", "", ""},
 }
 
 // builderReadWaits are the pauses before each retry of a builder read
@@ -108,7 +115,7 @@ func (e *Engine) builder(name string) (config.Builder, bool) {
 	return config.Builder{}, false
 }
 
-// checkBuilder reads a builder App from GitHub's public App endpoint, by
+// checkBuilder reads a builder App from GitHub's App endpoint, by
 // the login of its bot_id, and refuses it if the App is not app_id or
 // holds a forbidden permission. The refusal text names only what chuck
 // configured and what GitHub's permission map says, never a raw error.
@@ -129,7 +136,7 @@ func (e *Engine) checkBuilder(ctx context.Context, rc *repoCtx, b config.Builder
 	err = e.readBuilder(ctx, func() (err error) { app, err = rc.api.AppBySlug(ctx, slug); return err })
 	if err != nil {
 		e.Log.Warn("builder check: read App", "builder", b.Name, "slug", slug, "err", err.Error())
-		return fmt.Sprintf("chuck could not read its App's permissions (a private App cannot be read) for bot_id %d", b.BotID), transientRead(err)
+		return fmt.Sprintf("chuck could not read its App's permissions for bot_id %d", b.BotID), transientRead(err)
 	}
 	if app.ID != b.AppID {
 		return fmt.Sprintf("its bot_id %d belongs to App %d, not app_id %d", b.BotID, app.ID, b.AppID), false
@@ -137,7 +144,7 @@ func (e *Engine) checkBuilder(ctx context.Context, rc *repoCtx, b config.Builder
 	var held []string
 	for _, p := range forbiddenBuilderPermissions {
 		level, ok := app.Permissions[p.name]
-		if !ok || (p.level != "" && level != p.level) {
+		if !ok || (p.level != "" && level != p.level) || (p.allow != "" && level == p.allow) {
 			continue
 		}
 		held = append(held, p.name+": "+sanitizeLevel(level))
@@ -190,7 +197,8 @@ func timedOut(err error) bool {
 
 // transientRead says whether a failed GitHub read may pass if tried
 // again: a 5xx, a rate limit (403 or 429), or no answer at all. Any other
-// status, above all the 404 of a private App, is GitHub's answer.
+// status, above all a 404 (no such App, or one chuck's token may not see),
+// is GitHub's answer.
 func transientRead(err error) bool {
 	// http.Client's own timeout also matches DeadlineExceeded; it is a
 	// read that got no answer, so it is checked first.

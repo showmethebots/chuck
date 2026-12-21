@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -347,10 +348,11 @@ func TestValidateChecksLoopBuildersAgainstChuckYAML(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withTinker := strings.Replace(string(shipped), "\nbuilders: []\n",
-		"\nbuilders:\n  - {name: tinker, app_id: 11, bot_id: 22, branch_prefix: tinker/}\n", 1)
+	// Swap the shipped builders for one named tinker.
+	withTinker := regexp.MustCompile(`(?m)^builders:\n(?:[ \t]+.*\n)+`).ReplaceAllLiteralString(string(shipped),
+		"builders:\n  - {name: tinker, app_id: 11, bot_id: 22, branch_prefix: tinker/}\n")
 	if withTinker == string(shipped) {
-		t.Fatal("the shipped chuck.yaml has no \"builders: []\" line to replace")
+		t.Fatal("the shipped chuck.yaml has no builders block to replace")
 	}
 	if err := os.WriteFile(cy, []byte(withTinker), 0o644); err != nil {
 		t.Fatal(err)
