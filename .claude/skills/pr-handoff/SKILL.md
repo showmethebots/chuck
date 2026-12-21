@@ -10,7 +10,7 @@ description: >
   <n>", "walk me through PR <n>", "make a map of PR <n>", "explain PR <n>
   visually", "quiz me on PR <n>", or "update the map for PR <n>".
 ---
-<!-- vendored from @cwinters8/agent-skills@2.12.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.13.0 — edit upstream, then re-run the sync -->
 
 # PR hand-off
 

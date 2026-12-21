@@ -9,7 +9,7 @@ description: >
   on PR <n>", "run the preflight review on an open PR", or to review a PR that
   was opened without preflight, by someone else, or by a bot.
 ---
-<!-- vendored from @cwinters8/agent-skills@2.12.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.13.0 — edit upstream, then re-run the sync -->
 
 # PR review
 
@@ -45,9 +45,11 @@ tools or a plain `gh`, which write as the session's own login; `bot-identity`
 ## Project profile
 
 Read `.claude/project-profile.md` **at the PR's base SHA** (§3 says why). This
-skill reads two things from it directly:
+skill reads three things from it directly:
 
 - `## Repo`: `owner/repo` for the permalinks, or the PR metadata without it.
+- `## Review loop`: whether §2's fix-commit cap is split between lean and
+  full reviews, as `review-sweep` §7 describes.
 - The sections `pr-preflight` reads for its steps 2 and 3. Its profile table
   names them. Read that table there rather than a list kept here, for the
   reason the next section gives.
@@ -192,6 +194,11 @@ that `review-sweep` §7 bounds. So before running anything, defer to
 conditions and how they are counted in that section rather than restating them
 here, since they are expected to change. A stop-condition hand-off comment from
 `review-sweep` on the PR is the plainest evidence.
+
+Where the profile's `## Review loop`, read at the base SHA, splits the
+fix-commit cap, this review is full feedback: the cap that can stop it is the
+full fix cap, and fix commits driven by lean reviews do not bring it closer.
+Count the way `review-sweep` §7 says, not every fix commit on the PR.
 
 At a stop condition, post only findings that rank **Critical** or **High** on
 `security-review`'s severity table. That table ranks every finding here, not

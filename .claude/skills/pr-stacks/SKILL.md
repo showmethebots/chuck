@@ -11,7 +11,7 @@ description: >
   "stacked PRs", "this depends on my other PR", "put this on top of that
   PR", or "why do my PRs keep conflicting".
 ---
-<!-- vendored from @cwinters8/agent-skills@2.12.0 — edit upstream, then re-run the sync -->
+<!-- vendored from @cwinters8/agent-skills@2.13.0 — edit upstream, then re-run the sync -->
 
 # PR stacks
 
