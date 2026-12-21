@@ -117,7 +117,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`, and never `contents` write: no worker pushes code. Intake: issues write. Review: pull requests write, to post its findings. Validate: read only. GitHub caps the TTL at 1 h, which a stage's wall clock can pass, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
 | Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. |
-| Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. The assigned builder can hand off a PR, and its pushes can invalidate a review or resolve an unknown sender. It never counts as a human. |
+| Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. The assigned builder can hand off a PR (a `self_start` builder can also start its own, see "Self-started work"), and its pushes can invalidate a review or resolve an unknown sender. It never counts as a human. |
 | Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
 chuck's own comments carry a hidden marker (`<!-- loop-verdict ... -->`)
@@ -312,7 +312,7 @@ push, a retarget, a close) also ends its open review run in the same
 commit and destroys its Machine, so a late verdict finds no open run and
 does nothing, and the next handoff starts the only review.
 
-`awaiting-approval` stays a human gate in every phase. It is where you
+`awaiting-approval` stays a human gate in every phase, for every issue that goes through intake (the one exception is a `self_start` builder's own PR, see "Self-started work"). It is where you
 decide what gets built, and on a public repo it is what stops a stranger's
 issue from spending credits.
 
@@ -1117,7 +1117,7 @@ never hold chuck's App token or a Claude credential; no worker token
 carries `statuses`; the `chuck/loop` status is set `success` only on a
 reviewed head that nothing holds or a human approved; the validator token is read-only; prompts carry
 feedback only from `humans`; `awaiting-approval` is
-always a human gate; `loop.json` is a risk path; evidence is never served
+always a human gate for an issue that goes through intake (a `self_start` builder's PR is the one way around it); `loop.json` is a risk path; evidence is never served
 inline except as sniffed image or plain-text types; additive migrations
 only for tables a worker callback touches. The
 single-writer, Litestream, single-Machine and immutable-migration
