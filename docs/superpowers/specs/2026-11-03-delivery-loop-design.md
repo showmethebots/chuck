@@ -558,11 +558,12 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     that guard the repo, and the custom-property permissions would let it
     change the property an org ruleset targets the repo by. Before
     it assigns a builder, chuck reads that App's permissions from GitHub's
-    public App endpoint (by the login of its `bot_id`) and refuses one
+    App endpoint, with the repo's installation token (by the login of its
+    `bot_id`), and refuses one
     that asks for any of them, passing over it for another listed builder
     that passed; when none passes, it escalates the issue with each
     builder's reason. A read that fails, including the 404 GitHub returns
-    for a private App, is a refusal too: chuck assigns only a builder
+    for a private App owned by another account, is a refusal too: chuck assigns only a builder
     whose permissions it has seen. A read that fails with a 5xx, a rate
     limit or no answer is retried twice within the input (a timeout is
     not), and one that still fails is trusted for 2 minutes, not 15.
