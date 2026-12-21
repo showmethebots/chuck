@@ -25,6 +25,7 @@ func selfStartInput(action string, mod func(*WebhookInput), facts func(*Facts)) 
 		}
 	}, func(f *Facts) {
 		f.ActiveCount, f.Claims, f.Linked, f.SelfStartIssue = 0, nil, nil, 12
+		f.IssueCriteria = []string{"AC-1"}
 		f.PR.AuthorID, f.PR.HeadRef = claudeBot, "claude/12-thing"
 		if facts != nil {
 			facts(f)
@@ -109,5 +110,19 @@ func TestSelfStartBuilderStillBoundByAssignment(t *testing.T) {
 	}), now)
 	if len(res.Changes) != 0 || !strings.Contains(res.Reason, "#12 is ready, not building") {
 		t.Errorf("changes %+v reason %q", res.Changes, res.Reason)
+	}
+}
+
+// Validate checks every AC-n of an issue after the merge, so an issue with
+// none can start itself only where there is no validate (#89).
+func TestSelfStartWithoutCriteria(t *testing.T) {
+	none := func(f *Facts) { f.IssueCriteria = nil }
+	res := Transition(nil, selfStartRepo, loopCfg(), selfStartInput("ready_for_review", nil, none), now)
+	if len(res.Changes) != 0 || !strings.Contains(res.Reason, "validates after the merge, and #12 has no AC-n criteria") {
+		t.Errorf("a validating repo took an issue with no criteria: %+v (%s)", res.Changes, res.Reason)
+	}
+	res = Transition(nil, selfStartRepo, mergeOnlyCfg(t), selfStartInput("ready_for_review", nil, none), now)
+	if len(res.Changes) != 2 {
+		t.Errorf("a merge-only repo refused an issue with no criteria: %s", res.Reason)
 	}
 }

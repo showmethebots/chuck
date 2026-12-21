@@ -483,6 +483,8 @@ marks the PR ready again when a slot frees), and so do the spend caps. A
 PR closing more than one issue, or an issue already in the loop, takes the
 ordinary handoff. A builder without the flag keeps today's rule.
 
+Where the repo has `validate`, the issue must also have `AC-n` lines (validate checks every one after the merge, and an issue with none could never pass); otherwise the handoff is skipped with that reason. A merge-only repo (#89) needs none.
+
 This skips the `awaiting-approval` gate for that builder's work, so the
 flag is only for an App whose key nobody else can reach: for Claude the
 approval is Clark asking in chat, and `smtb-claude`'s key never leaves his
@@ -501,7 +503,7 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   App included, is not an input; the tick repairs label drift as it does
   for `loop:*`.
 - **A handoff counts only when all of these hold**, checked in
-  `Transition` from the webhook and `Facts`: the sender id is the bot id
+  `Transition` from the webhook and `Facts`: (a `self_start` builder is the one exception to the issue being `building` and assigned: see "Self-started work") the sender id is the bot id
   of a builder in `config/chuck.yaml`; that builder is the one in
   `items.builder` for the issue; the issue is in `building` (first
   handoff) or its PR is in `changes-requested` (later rounds); the PR's

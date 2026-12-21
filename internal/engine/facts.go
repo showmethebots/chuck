@@ -371,6 +371,6 @@ func (e *Engine) selfStartFacts(ctx context.Context, rc *repoCtx, pr github.PR, 
 	if err != nil {
 		return err
 	}
-	f.SelfStartIssue, f.PR = closed[0], p
+	f.SelfStartIssue, f.PR, f.IssueCriteria = closed[0], p, loop.IssueCriteria(is.Body)
 	return nil
 }

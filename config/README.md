@@ -100,6 +100,7 @@ an issue chuck never assigned it (#89): a PR that closes exactly one open
 issue with no loop item starts it in `in-pr` and the PR in `review`, skipping
 the approval gate. Set it only for an App whose key nobody else can reach;
 never for a shared App.
+A self-started issue needs `AC-n` lines in a repo that validates; in a merge-only repo it needs none.
 In a repo with no builders, approved issues wait in `unstaffed` until one
 is named. Otherwise chuck assigns each ready issue, of the builders whose
 App permissions it has checked and passed, the one with the fewest active

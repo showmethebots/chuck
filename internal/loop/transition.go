@@ -411,6 +411,12 @@ func (t *txn) selfStart(b config.Builder, w WebhookInput) {
 		t.skip("not a handoff: %s", strings.Join(why, "; "))
 		return
 	}
+	// After the merge, validate checks every AC-n of the issue, and an issue
+	// with none can never pass it. Only a merge-only repo has no validate.
+	if !t.cfg.MergeOnly() && len(t.f.IssueCriteria) == 0 {
+		t.skip("not a handoff: this repo validates after the merge, and #%d has no AC-n criteria for it to check", n)
+		return
+	}
 	if t.active >= t.cfg.WIPLimit {
 		t.skip("WIP limit %d reached; mark the PR ready again when a slot frees", t.cfg.WIPLimit)
 		return

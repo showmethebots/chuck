@@ -165,6 +165,7 @@ func selfStartFixture(t *testing.T, selfStart bool) (*fixture, *github.PR) {
 	fx.e.Builders[0].SelfStart = selfStart
 	fx.discover()
 	pr := fx.gh.openPR(13, 12)
+	fx.gh.issue(12).body = "- [ ] AC-1: it works"
 	pr.User = github.User{ID: tinkerBot, Login: "tinker-minion[bot]", Type: "Bot"}
 	pr.Head.Ref, pr.Base.Ref = "tinker/12-thing", "main"
 	pr.Head.Repo, pr.Base.Repo = &github.RepoRef{ID: repoGHID}, &github.RepoRef{ID: repoGHID}
@@ -205,6 +206,7 @@ func TestSelfStartNeedsTheFlagAnOpenIssueAndOneClaim(t *testing.T) {
 		{"issue is a pull request", true, func(fx *fixture, _ *github.PR) { fx.gh.issue(12).isPR = true }, "closes no issue in the loop"},
 		{"closes two issues", true, func(_ *fixture, p *github.PR) { p.Body = "Closes #12\nCloses #14" }, "closes no issue in the loop"},
 		{"closes nothing", true, func(_ *fixture, p *github.PR) { p.Body = "no closing line" }, "closes no issue in the loop"},
+		{"no criteria, and the repo validates", true, func(fx *fixture, _ *github.PR) { fx.gh.issue(12).body = "no checklist" }, "has no AC-n criteria for it to check"},
 		{"issue does not exist", true, func(fx *fixture, _ *github.PR) { fx.gh.issue(12).missing = true }, "closes no issue in the loop"},
 	}
 	for _, c := range cases {
