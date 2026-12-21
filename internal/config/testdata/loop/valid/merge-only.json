@@ -1,0 +1,10 @@
+{
+  "default_branch": "main",
+  "wip_limit": 1,
+  "merge_method": "SQUASH",
+  "auto_merge": true,
+  "limits": { "review_rounds": 3, "stale_hours": 48 },
+  "models": { "default": "claude-sonnet-5-5" },
+  "max_turns": { "default": 10 },
+  "machines": { "default": "shared-cpu-1x:1024" }
+}

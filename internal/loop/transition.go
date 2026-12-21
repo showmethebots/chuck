@@ -72,6 +72,9 @@ type txn struct {
 	active int
 	res    Result
 	load   map[string]int // active items per builder, counting this result's assignments
+	// merged is set once the PR in merging is known to have merged, so a move
+	// out of merging to done (a merge-only repo) keeps its approval.
+	merged bool
 }
 
 func (t *txn) skip(format string, a ...any) {
@@ -100,7 +103,7 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 	key := it.Key()
 	// Approval lives on a commit, not the PR. Revoke it even on a
 	// close or an engine escalation, before any cosmetic effects.
-	if it.State == StateMerging && to != StateMerged && to != StateMerging {
+	if it.State == StateMerging && to != StateMerged && to != StateMerging && (!t.merged || to != StateDone) {
 		t.effect(Effect{Kind: EffectWithdrawApproval, Item: key, Status: StatusFailure, Text: "approval withdrawn"})
 	}
 	label := Effect{Kind: EffectStateLabel, Item: key, State: to}
@@ -595,6 +598,16 @@ func (t *txn) prClosed(item *Item, w WebhookInput) {
 		return
 	}
 	if item.State == StateMerging {
+		if t.cfg.MergeOnly() {
+			t.merged = true
+			// No deploy or validate stage (#89): the repo ships from its
+			// default branch through its own CI, so a merge ends the work.
+			t.move(*item, StateDone, "merged; this repo has no deploy or validate stage", false)
+			if issue != nil && !issue.State.Terminal() {
+				t.move(*issue, StateDone, "merged; this repo has no deploy or validate stage", false)
+			}
+			return
+		}
 		t.move(*item, StateMerged, "merged", false)
 		return
 	}
@@ -622,6 +635,12 @@ func (t *txn) fixEscalation(k Key, to State) {
 }
 
 func (t *txn) workflowRun(item *Item, w WebhookInput) {
+	if t.cfg.MergeOnly() {
+		// No deploy workflows are named, so an unnamed run (empty workflow)
+		// would otherwise match the empty dev or prod workflow below.
+		t.skip("this repo has no deploy workflow")
+		return
+	}
 	if item == nil || item.Kind != KindPR {
 		t.skip("no loop PR for %s", short(w.SHA))
 		return

@@ -491,6 +491,9 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 		if state == loop.StatePromoting {
 			want = rc.cfg.Deploy.ProdWorkflow
 		}
+		if want == "" {
+			return nil // a merge-only repo names no deploy workflow
+		}
 		runs, err := rc.api.WorkflowRuns(ctx, pr.MergeSHA)
 		if err != nil {
 			return err

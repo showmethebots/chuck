@@ -64,7 +64,17 @@ type Loop struct {
 	Builders []string `json:"builders"`
 
 	risk []*regexp.Regexp
+	// mergeOnly is set by ParseLoop when the file has neither "deploy" nor
+	// "validate" (#89): the repo auto-deploys from its default branch through
+	// its own CI, so chuck ends an item at done on the merge and never
+	// enters merged. A Loop that did not come from ParseLoop is never
+	// merge-only.
+	mergeOnly bool
 }
+
+// MergeOnly reports whether this repo has no deploy or validate stage: a
+// merged PR is done, with no dev deploy, validation, promotion or ratchet.
+func (l *Loop) MergeOnly() bool { return l.mergeOnly }
 
 // Limits caps attempts, rounds and time.
 type Limits struct {
@@ -119,13 +129,19 @@ func ParseLoop(b []byte) (*Loop, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("%s: trailing data after the object", LoopFile)
 	}
-	if err := l.validate(); err != nil {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(b, &top); err != nil {
+		return nil, fmt.Errorf("%s: %w", LoopFile, err)
+	}
+	_, hasDeploy := top["deploy"]
+	_, hasValidate := top["validate"]
+	if err := l.validate(hasDeploy, hasValidate); err != nil {
 		return nil, err
 	}
 	return &l, nil
 }
 
-func (l *Loop) validate() error {
+func (l *Loop) validate(hasDeploy, hasValidate bool) error {
 	var p problems
 	if l.DefaultBranch == "" || !branchRe.MatchString(l.DefaultBranch) {
 		p.add("default_branch: required, a branch name")
@@ -180,31 +196,27 @@ func (l *Loop) validate() error {
 		l.risk = append(l.risk, re)
 	}
 
-	if u, err := url.Parse(l.Deploy.DevURL); err != nil || u.Scheme != "https" || u.Host == "" {
-		p.add("deploy.dev_url: want an https URL, got %q", l.Deploy.DevURL)
-	}
-	if l.Deploy.DevWorkflow == "" {
-		p.add("deploy.dev_workflow: required")
-	}
-	if l.Deploy.ProdWorkflow == "" {
-		p.add("deploy.prod_workflow: required")
-	}
-	if strings.TrimSpace(l.Validate.E2ECommand) == "" {
-		p.add("validate.e2e_command: required")
-	} else if !e2eRe.MatchString(l.Validate.E2ECommand) {
-		// The validator may run only Bash(npx playwright:*) and
-		// Bash(node:*); chuck-worker sets BASE_URL to the dev URL.
-		p.add("validate.e2e_command: must start with \"npx playwright\" or \"node\" (BASE_URL is already the dev URL)")
-	}
-	if strings.Contains(l.Validate.Setup, "--with-deps") {
-		// Setup runs as the image's non-root user, which cannot install
-		// system packages; the image already has Chromium's.
-		p.add("validate.setup: drop --with-deps; setup runs without root and the image has Chromium's system libraries")
-	}
-	for i, s := range l.Validate.Smoke {
-		if strings.TrimSpace(s) == "" {
-			p.add("validate.smoke[%d]: empty", i)
+	switch {
+	case !hasDeploy && !hasValidate:
+		// Merge-only (#89): nothing to deploy to or validate against, so
+		// nothing past the merge can run, and a flag for it is a mistake.
+		l.mergeOnly = true
+		if l.Ratchet {
+			p.add("ratchet: needs deploy and validate, which this file leaves out")
 		}
+		if l.AutoPromote {
+			p.add("auto_promote: needs deploy and validate, which this file leaves out")
+		}
+	case hasDeploy != hasValidate:
+		p.add("deploy and validate: give both or neither (neither makes the repo merge-only)")
+		if hasDeploy {
+			l.validateDeploy(&p)
+		} else {
+			l.validateValidate(&p)
+		}
+	default:
+		l.validateDeploy(&p)
+		l.validateValidate(&p)
 	}
 	if len(l.Egress) > MaxEgress {
 		p.add("egress: at most %d entries, got %d", MaxEgress, len(l.Egress))
@@ -353,4 +365,36 @@ func (l *Loop) RiskPathsHit(paths []string) []string {
 		}
 	}
 	return hit
+}
+
+func (l *Loop) validateDeploy(p *problems) {
+	if u, err := url.Parse(l.Deploy.DevURL); err != nil || u.Scheme != "https" || u.Host == "" {
+		p.add("deploy.dev_url: want an https URL, got %q", l.Deploy.DevURL)
+	}
+	if l.Deploy.DevWorkflow == "" {
+		p.add("deploy.dev_workflow: required")
+	}
+	if l.Deploy.ProdWorkflow == "" {
+		p.add("deploy.prod_workflow: required")
+	}
+}
+
+func (l *Loop) validateValidate(p *problems) {
+	if strings.TrimSpace(l.Validate.E2ECommand) == "" {
+		p.add("validate.e2e_command: required")
+	} else if !e2eRe.MatchString(l.Validate.E2ECommand) {
+		// The validator may run only Bash(npx playwright:*) and
+		// Bash(node:*); chuck-worker sets BASE_URL to the dev URL.
+		p.add("validate.e2e_command: must start with \"npx playwright\" or \"node\" (BASE_URL is already the dev URL)")
+	}
+	if strings.Contains(l.Validate.Setup, "--with-deps") {
+		// Setup runs as the image's non-root user, which cannot install
+		// system packages; the image already has Chromium's.
+		p.add("validate.setup: drop --with-deps; setup runs without root and the image has Chromium's system libraries")
+	}
+	for i, s := range l.Validate.Smoke {
+		if strings.TrimSpace(s) == "" {
+			p.add("validate.smoke[%d]: empty", i)
+		}
+	}
 }

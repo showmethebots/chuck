@@ -55,8 +55,9 @@ true, not before.
   Otherwise it sets it pending in
   `awaiting-merge`, naming each hold, and only an approval from `humans`
   of that exact head, on the same bases, turns it green. Leaving `merging`
-  except for `merged` withdraws that success on the original SHA and
-  disables auto-merge. Re-queue opens a fresh approval gate, not a merge.
+  except for `merged` (or, in a merge-only repo, `done` on the merge, #89:
+  the PR merged on that exact head, so the success stays) withdraws that
+  success on the original SHA and disables auto-merge. Re-queue opens a fresh approval gate, not a merge.
   A builder's push or base change not already covered by the accepted
   revision sends the PR back to draft. Only a human push below the round
   limit can start another round without a ready handoff. A review with
