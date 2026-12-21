@@ -65,6 +65,14 @@ type Builder struct {
 	BotID int64 `yaml:"bot_id"`
 	// BranchPrefix is where the builder's branches live, ending in "/".
 	BranchPrefix string `yaml:"branch_prefix"`
+	// SelfStart lets the builder open a PR for an issue chuck never
+	// assigned it (#89): the PR's "Closes #N" on an open issue with no loop
+	// item puts the issue in in-pr and the PR in review, skipping the
+	// awaiting-approval gate. That gate is skipped, so set it only for a
+	// builder whose App key is out of everyone else's reach (for Claude,
+	// the key never leaves Clark's own machine). A shared App, or one whose
+	// key anyone else can use, must not have it.
+	SelfStart bool `yaml:"self_start"`
 }
 
 // Workers says where stage workers run.

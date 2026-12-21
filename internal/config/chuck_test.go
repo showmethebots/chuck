@@ -381,3 +381,29 @@ func TestCheckLoopRefusesUnknownBuilders(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestBuilderSelfStart(t *testing.T) {
+	c, err := ParseChuck([]byte(validChuck + validBuilders + "    self_start: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := c.Builder("tinker"); b.SelfStart {
+		t.Error("self_start set on the first builder")
+	}
+	if b, _ := c.Builder("forge-2"); !b.SelfStart {
+		t.Error("self_start: true not read")
+	}
+	// Off unless asked for.
+	if c, err = ParseChuck([]byte(validChuck + validBuilders)); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range c.Builders {
+		if b.SelfStart {
+			t.Errorf("%s starts its own work by default", b.Name)
+		}
+	}
+	// A value that is not a boolean is refused, not read as true.
+	if _, err := ParseChuck([]byte(validChuck + validBuilders + "    self_start: sometimes\n")); err == nil {
+		t.Error("self_start: sometimes accepted")
+	}
+}

@@ -95,6 +95,13 @@ and events, from `gh api '/users/<slug>%5Bbot%5D' --jq .id`), and
 (chuck itself never pushes); a bot is never also in `humans`. At most 20. `builders` in a
 repo's `loop.json` names which of them build there; a name chuck.yaml does
 not list makes the repo's config invalid (`chuck validate` reports it too).
+`self_start: true` on an entry (default false) lets that builder open a PR for
+an issue chuck never assigned it (#89): a PR that closes exactly one open
+issue with no loop item starts it in `in-pr` and the PR in `review`, skipping
+the approval gate. Set it only for an App whose key nobody else can reach;
+never for a shared App.
+The repo's `loop.json` must also name the builder, and its App must pass the permission check, or the PR is not taken.
+A self-started issue needs `AC-n` lines in a repo that validates; in a merge-only repo it needs none.
 In a repo with no builders, approved issues wait in `unstaffed` until one
 is named. Otherwise chuck assigns each ready issue, of the builders whose
 App permissions it has checked and passed, the one with the fewest active

@@ -31,6 +31,10 @@ type Context struct {
 	Attempt int    // attempt, or review round for review
 	SHA     string // review: accepted head; validate: deployed commit
 	BaseRef string // review: accepted base branch
+	// NoCriteria, for review: the issue has no AC-n lines (a self-started
+	// issue, #89), so the test-name rule does not apply. The zero value keeps
+	// the rule on.
+	NoCriteria bool
 
 	// Validate.
 	DevURL     string
@@ -67,6 +71,9 @@ func Prompt(s config.Stage, c Context) (string, error) {
 		line("Review round", fmt.Sprint(attempt))
 		line("Accepted head SHA", c.SHA)
 		line("Accepted base branch", fmt.Sprintf("%q", c.BaseRef))
+		if c.NoCriteria {
+			line("Issue criteria", "none: the issue has no AC-n lines")
+		}
 	} else {
 		line("Attempt", fmt.Sprint(attempt))
 	}

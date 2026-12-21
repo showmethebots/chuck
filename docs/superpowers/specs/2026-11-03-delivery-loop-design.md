@@ -117,7 +117,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`, and never `contents` write: no worker pushes code. Intake: issues write. Review: pull requests write, to post its findings. Validate: read only. GitHub caps the TTL at 1 h, which a stage's wall clock can pass, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
 | Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. |
-| Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. The assigned builder can hand off a PR, and its pushes can invalidate a review or resolve an unknown sender. It never counts as a human. |
+| Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. The assigned builder can hand off a PR (a `self_start` builder can also start its own, see "Self-started work"), and its pushes can invalidate a review or resolve an unknown sender. It never counts as a human. |
 | Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
 chuck's own comments carry a hidden marker (`<!-- loop-verdict ... -->`)
@@ -255,6 +255,7 @@ them. Every row below applies to every repo.
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, at least one builder in `loop.json` whose App passes the permission check in "Builders" | → `building` with the least-busy of those builders, `items.builder` set, `builder:<name>` label; no launch |
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, no builder in `loop.json` passes the permission check (each fails it, or chuck cannot read its permissions) | → `needs-human` with each builder's reason: the permissions it holds, or the failed read |
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
+| `pull_request.ready_for_review`, or `opened` not as a draft | a `self_start` builder; every other handoff check holds; the PR closes exactly one open issue that has no loop item; active count < `wip_limit` | issue item created → `in-pr`, PR item created → `review`, launch review (see "Self-started work") |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
 | clean review verdict or human approval | PR is a draft | → `changes-requested` for a fresh ready handoff, or `needs-human` without a builder; only a non-draft can proceed to merge |
@@ -311,7 +312,7 @@ push, a retarget, a close) also ends its open review run in the same
 commit and destroys its Machine, so a late verdict finds no open run and
 does nothing, and the next handoff starts the only review.
 
-`awaiting-approval` stays a human gate in every phase. It is where you
+`awaiting-approval` stays a human gate in every phase, for every issue that goes through intake (the one exception is a `self_start` builder's own PR, see "Self-started work"). It is where you
 decide what gets built, and on a public repo it is what stops a stranger's
 issue from spending credits.
 
@@ -468,6 +469,32 @@ later → `needs-human`. The nudge changes no state: it records the
 mention and `nudged_at` on a transition row whose from and to state are
 the same. Any change of state clears `nudged_at`.
 
+#### Self-started work (#89)
+
+A builder entry with `self_start: true` may open a PR for an issue chuck
+never assigned it. When its PR passes every other handoff check (sender
+and author are the builder, branch under its prefix, same repo, base is
+the default branch, `Closes #n` in the body), closes exactly one issue
+and that issue is open, is a real issue and has no loop item, chuck
+creates the issue item in `in-pr` and the PR item in `review` in one
+change, both with `items.builder` set, and launches review. The WIP limit
+applies as for any review (past it the handoff is skipped, and the builder
+marks the PR ready again when a slot frees), and so do the spend caps. A
+PR closing more than one issue, or an issue already in the loop, takes the
+ordinary handoff. A builder without the flag keeps today's rule.
+
+The repo's `loop.json` must name the builder (`builders`), and chuck must have read the builder's App permissions and passed them (the check "Builders" describes for assignment): with no assignment to stand on, these are what stop an App that is installed on a repo from skipping its approval gate.
+
+Where the repo has `validate`, the issue must also have `AC-n` lines (validate checks every one after the merge, and an issue with none could never pass); otherwise the handoff is skipped with that reason. A merge-only repo (#89) needs none.
+
+This skips the `awaiting-approval` gate for that builder's work, so the
+flag is only for an App whose key nobody else can reach: for Claude the
+approval is Clark asking in chat, and `smtb-claude`'s key never leaves his
+own machine. An App that anyone else can use (a shared builder App) must
+not have it. The review prompt applies the `#N AC-n` test-name rule only
+when the issue has `AC-n` lines; for a self-started issue, Context says
+"Issue criteria: none" and the rule is off.
+
 #### Trust, by author only
 
 A builder's text never becomes an instruction to chuck. What counts is
@@ -478,7 +505,7 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   App included, is not an input; the tick repairs label drift as it does
   for `loop:*`.
 - **A handoff counts only when all of these hold**, checked in
-  `Transition` from the webhook and `Facts`: the sender id is the bot id
+  `Transition` from the webhook and `Facts`: (a `self_start` builder is the one exception to the issue being `building` and assigned: see "Self-started work") the sender id is the bot id
   of a builder in `config/chuck.yaml`; that builder is the one in
   `items.builder` for the issue; the issue is in `building` (first
   handoff) or its PR is in `changes-requested` (later rounds); the PR's
@@ -882,6 +909,7 @@ builders:                      # Apps that build where loop.json names them (#73
     app_id: 1111111
     bot_id: 2222222            # the <slug>[bot] user id on events
     branch_prefix: tinker/
+    # self_start: true         # may open a PR for an issue chuck never assigned it (#89)
 ```
 
 `${VAR}` is the only substitution and resolves from the environment (Fly
@@ -1089,7 +1117,7 @@ never hold chuck's App token or a Claude credential; no worker token
 carries `statuses`; the `chuck/loop` status is set `success` only on a
 reviewed head that nothing holds or a human approved; the validator token is read-only; prompts carry
 feedback only from `humans`; `awaiting-approval` is
-always a human gate; `loop.json` is a risk path; evidence is never served
+always a human gate for an issue that goes through intake (a `self_start` builder's PR is the one way around it); `loop.json` is a risk path; evidence is never served
 inline except as sniffed image or plain-text types; additive migrations
 only for tables a worker callback touches. The
 single-writer, Litestream, single-Machine and immutable-migration

@@ -48,6 +48,8 @@ type fakeIssue struct {
 	comments []github.IssueComment
 	events   []github.IssueEvent
 	subs     []int
+	isPR     bool // GetIssue answers as a pull request, which is not an issue
+	missing  bool // GetIssue answers 404
 }
 
 // fakeGitHub is one repository and one App, in memory. fail makes a
@@ -166,7 +168,13 @@ func (f *fakeGitHub) GetIssue(_ context.Context, n int) (github.Issue, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	is := f.issue(n)
+	if is.missing {
+		return github.Issue{}, &github.APIError{Status: 404}
+	}
 	out := github.Issue{Number: n, Body: is.body, State: "open"}
+	if is.isPR {
+		out.PullRequest = &struct{}{}
+	}
 	for _, l := range is.labels {
 		out.Labels = append(out.Labels, struct {
 			Name string `json:"name"`
@@ -548,6 +556,12 @@ func (fx *fixture) item(kind string, number int) memory.Item {
 		fx.t.Fatalf("%s#%d: %v", kind, number, err)
 	}
 	return it
+}
+
+func (fx *fixture) hasItem(kind string, number int) bool {
+	fx.t.Helper()
+	_, err := fx.store.ItemByNumber(fx.ctx, fx.repo.ID, kind, number)
+	return err == nil
 }
 
 func (fx *fixture) state(kind string, number int) string { return fx.item(kind, number).State }

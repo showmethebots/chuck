@@ -329,6 +329,23 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 			// A branch can move again between this read and worker checkout.
 			p.ref, p.baseRef = pr.Head.SHA, pr.Base.Ref
 			p.context.SHA, p.context.BaseRef = p.ref, p.baseRef
+			// The test-name rule is relaxed only for an issue chuck never
+			// approved (self-started, #89), decided from chuck's own record: an
+			// approved issue's body can be edited by a builder, so its missing
+			// criteria never switch the rule off.
+			if it.IssueNumber > 0 {
+				self, err := m.selfStarted(ctx, req.Repo.ID, it.IssueNumber)
+				if err != nil {
+					return p, err
+				}
+				if self {
+					is, err := req.API.GetIssue(ctx, it.IssueNumber)
+					if err != nil {
+						return p, err
+					}
+					p.context.NoCriteria = len(loop.IssueCriteria(is.Body)) == 0
+				}
+			}
 		}
 		if req.Stage == config.StageValidate {
 			if !pr.Merged || pr.MergeSHA == "" {
@@ -346,4 +363,22 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 		return p, fmt.Errorf("%s: no ref to check out", req.Stage)
 	}
 	return p, nil
+}
+
+// selfStarted says whether chuck's own record has the issue created
+// directly in in-pr, as a self_start builder's PR does (#89), rather than
+// reaching it through intake and approval.
+func (m *Manager) selfStarted(ctx context.Context, repoID int64, issue int) (bool, error) {
+	is, err := m.Store.ItemByNumber(ctx, repoID, memory.KindIssue, issue)
+	if errors.Is(err, memory.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	trs, err := m.Store.Transitions(ctx, is.ID)
+	if err != nil || len(trs) == 0 {
+		return false, err
+	}
+	return trs[0].From == "" && trs[0].To == string(loop.StateInPR), nil
 }
