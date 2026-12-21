@@ -26,6 +26,7 @@ func selfStartInput(action string, mod func(*WebhookInput), facts func(*Facts)) 
 	}, func(f *Facts) {
 		f.ActiveCount, f.Claims, f.Linked, f.SelfStartIssue = 0, nil, nil, 12
 		f.IssueCriteria = []string{"AC-1"}
+		f.BuilderPermissions = map[string]string{"claude": ""}
 		f.PR.AuthorID, f.PR.HeadRef = claudeBot, "claude/12-thing"
 		if facts != nil {
 			facts(f)
@@ -37,7 +38,7 @@ func selfStartInput(action string, mod func(*WebhookInput), facts func(*Facts)) 
 func TestSelfStartHandoff(t *testing.T) {
 	for _, action := range []string{"ready_for_review", "opened"} {
 		t.Run(action, func(t *testing.T) {
-			res := Transition(nil, selfStartRepo, loopCfg(), selfStartInput(action, nil, nil), now)
+			res := Transition(nil, selfStartRepo, selfStartCfg(), selfStartInput(action, nil, nil), now)
 			if len(res.Changes) != 2 {
 				t.Fatalf("changes %+v (%s)", res.Changes, res.Reason)
 			}
@@ -87,11 +88,13 @@ func TestSelfStartRefusals(t *testing.T) {
 		{"PR is a draft", selfStartRepo, "ready_for_review", nil, func(f *Facts) { f.PR.Draft = true }, "not open and ready"},
 		{"head moved", selfStartRepo, "ready_for_review", func(w *WebhookInput) { w.SHA = "beef" }, nil, "does not match the current head"},
 		{"no free WIP slot", selfStartRepo, "ready_for_review", nil, func(f *Facts) { f.ActiveCount = 1 }, "WIP limit 1 reached"},
+		{"builder not named in loop.json", selfStartRepo, "ready_for_review", nil, func(f *Facts) { f.BuilderPermissions = nil }, "has not read claude's App permissions"},
+		{"App holds a forbidden permission", selfStartRepo, "ready_for_review", nil, func(f *Facts) { f.BuilderPermissions["claude"] = "its App holds statuses: write" }, "builder claude is refused: its App holds statuses: write"},
 		{"two loop issues still refused", selfStartRepo, "ready_for_review", nil, func(f *Facts) { f.Claims = []int{12, 14} }, "more than one issue"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			res := Transition(nil, c.repo, loopCfg(), selfStartInput(c.action, c.mod, c.facts), now)
+			res := Transition(nil, c.repo, selfStartCfg(), selfStartInput(c.action, c.mod, c.facts), now)
 			if len(res.Changes) != 0 || len(res.Effects) != 0 {
 				t.Fatalf("changes %+v effects %+v", res.Changes, res.Effects)
 			}
@@ -117,12 +120,28 @@ func TestSelfStartBuilderStillBoundByAssignment(t *testing.T) {
 // none can start itself only where there is no validate (#89).
 func TestSelfStartWithoutCriteria(t *testing.T) {
 	none := func(f *Facts) { f.IssueCriteria = nil }
-	res := Transition(nil, selfStartRepo, loopCfg(), selfStartInput("ready_for_review", nil, none), now)
+	res := Transition(nil, selfStartRepo, selfStartCfg(), selfStartInput("ready_for_review", nil, none), now)
 	if len(res.Changes) != 0 || !strings.Contains(res.Reason, "validates after the merge, and #12 has no AC-n criteria") {
 		t.Errorf("a validating repo took an issue with no criteria: %+v (%s)", res.Changes, res.Reason)
 	}
-	res = Transition(nil, selfStartRepo, mergeOnlyCfg(t), selfStartInput("ready_for_review", nil, none), now)
+	mo := mergeOnlyCfg(t)
+	mo.Builders = append(mo.Builders, "claude")
+	res = Transition(nil, selfStartRepo, mo, selfStartInput("ready_for_review", nil, none), now)
 	if len(res.Changes) != 2 {
 		t.Errorf("a merge-only repo refused an issue with no criteria: %s", res.Reason)
+	}
+}
+
+// selfStartCfg names claude, which loopCfg does not.
+func selfStartCfg() *config.Loop {
+	return loopCfg(func(c *config.Loop) { c.Builders = []string{"tinker", "claude"} })
+}
+
+// A self_start builder the repo's loop.json does not name starts nothing
+// there, however clean its PR.
+func TestSelfStartNeedsTheRepoToNameTheBuilder(t *testing.T) {
+	res := Transition(nil, selfStartRepo, loopCfg(), selfStartInput("ready_for_review", nil, nil), now)
+	if len(res.Changes) != 0 || !strings.Contains(res.Reason, "claude is not a builder of this repo") {
+		t.Errorf("changes %+v reason %q", res.Changes, res.Reason)
 	}
 }

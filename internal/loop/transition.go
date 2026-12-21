@@ -403,6 +403,21 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 // other (WIP applies).
 func (t *txn) selfStart(b config.Builder, w WebhookInput) {
 	pr, n := t.f.PR, t.f.SelfStartIssue
+	// Assignment gives an ordinary builder both of these; here nothing assigns,
+	// so the repo must name the builder, and its App must have passed the
+	// permission check, before it may skip the approval gate.
+	if !slices.Contains(t.cfg.Builders, b.Name) {
+		t.skip("not a handoff: %s is not a builder of this repo", b.Name)
+		return
+	}
+	switch refusal, checked := t.f.BuilderPermissions[b.Name]; {
+	case !checked:
+		t.skip("not a handoff: chuck has not read %s's App permissions", b.Name)
+		return
+	case refusal != "":
+		t.skip("not a handoff: builder %s is refused: %s", b.Name, refusal)
+		return
+	}
 	if pr == nil || pr.Number != w.Number {
 		t.skip("the PR could not be read")
 		return

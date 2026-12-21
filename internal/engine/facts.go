@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/showmethebots/chuck/internal/config"
@@ -350,7 +351,7 @@ func containsInt(xs []int, x int) bool {
 func (e *Engine) selfStartFacts(ctx context.Context, rc *repoCtx, pr github.PR, sender int64, f *loop.Facts) error {
 	selfStarter := false
 	for _, b := range rc.loop.Builders {
-		if sender > 0 && b.BotID == sender && b.SelfStart {
+		if rc.cfg != nil && sender > 0 && b.BotID == sender && b.SelfStart && slices.Contains(rc.cfg.Builders, b.Name) {
 			selfStarter = true
 		}
 	}
@@ -372,5 +373,6 @@ func (e *Engine) selfStartFacts(ctx context.Context, rc *repoCtx, pr github.PR, 
 		return err
 	}
 	f.SelfStartIssue, f.PR, f.IssueCriteria = closed[0], p, loop.IssueCriteria(is.Body)
+	f.BuilderPermissions = e.builderPermissions(ctx, rc)
 	return nil
 }

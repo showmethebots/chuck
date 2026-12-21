@@ -483,6 +483,8 @@ marks the PR ready again when a slot frees), and so do the spend caps. A
 PR closing more than one issue, or an issue already in the loop, takes the
 ordinary handoff. A builder without the flag keeps today's rule.
 
+The repo's `loop.json` must name the builder (`builders`), and chuck must have read the builder's App permissions and passed them (the check "Builders" describes for assignment): with no assignment to stand on, these are what stop an App that is installed on a repo from skipping its approval gate.
+
 Where the repo has `validate`, the issue must also have `AC-n` lines (validate checks every one after the merge, and an issue with none could never pass); otherwise the handoff is skipped with that reason. A merge-only repo (#89) needs none.
 
 This skips the `awaiting-approval` gate for that builder's work, so the

@@ -207,6 +207,13 @@ func TestSelfStartNeedsTheFlagAnOpenIssueAndOneClaim(t *testing.T) {
 		{"closes two issues", true, func(_ *fixture, p *github.PR) { p.Body = "Closes #12\nCloses #14" }, "closes no issue in the loop"},
 		{"closes nothing", true, func(_ *fixture, p *github.PR) { p.Body = "no closing line" }, "closes no issue in the loop"},
 		{"no criteria, and the repo validates", true, func(fx *fixture, _ *github.PR) { fx.gh.issue(12).body = "no checklist" }, "has no AC-n criteria for it to check"},
+		{"builder not named in loop.json", true, func(fx *fixture, _ *github.PR) {
+			fx.gh.loopJSON = validLoop
+			fx.discover()
+		}, "closes no issue in the loop"},
+		{"App holds a forbidden permission", true, func(fx *fixture, _ *github.PR) {
+			fx.gh.apps["tinker-minion"].Permissions["statuses"] = "write"
+		}, "its App holds statuses: write"},
 		{"issue does not exist", true, func(fx *fixture, _ *github.PR) { fx.gh.issue(12).missing = true }, "closes no issue in the loop"},
 	}
 	for _, c := range cases {
