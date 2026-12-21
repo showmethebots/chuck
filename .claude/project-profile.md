@@ -137,7 +137,9 @@ Full fix cap: 3
 A builder (Tinker) runs a lean review on each head before the full pr-review
 and posts it as the shared builder App, `smtb-builder[bot]`, which is not a
 trusted author here, so it is named. The lean cap ends lean rounds only; the
-full review keeps its own 3 fix commits, so lean rounds can never spend it.
+full review keeps its own 3 fix commits, so lean rounds can never spend it. A
+PR with no lean rounds (a Claude thread's, or Clark's own) has only the full
+cap, so it now stops at 3 review-driven fix commits where it used to have 5.
 
 ## Threat model
 
