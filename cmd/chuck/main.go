@@ -43,6 +43,8 @@
 //	GITHUB_APP_PRIVATE_KEY     that App's private key, PEM; chuck's own and never given to a worker
 //	GITHUB_OAUTH_CLIENT_ID     that App's OAuth client, for the dashboard login
 //	GITHUB_OAUTH_CLIENT_SECRET that OAuth client's secret
+//	CHUCK_SETUP_CLIENT_ID      the chuck-setup App's client id (setup_app); the loop does not wait for it
+//	CHUCK_SETUP_CLIENT_SECRET  that App's client secret, needed to revoke a sign-in
 //	CHUCK_WORKER_IMAGE         the worker image (workers.image); CI's deploy job sets it to the
 //	                           image it pushed from the same commit, so a hand deploy leaves it unset
 package main

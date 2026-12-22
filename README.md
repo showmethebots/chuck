@@ -102,6 +102,33 @@ redesigned as the delivery loop in November 2026;
 [docs/superpowers/README.md](docs/superpowers/README.md) explains which
 documents are current and which are history.
 
+## The setup App
+
+`chuck-setup` is a second GitHub App, for setting repos up (#114). It is
+separate from chuck's own App, which keeps its narrow permissions. chuck
+uses it only as the person who asks, with their user access token, which is
+held in memory for one apply and revoked when the apply ends. chuck never
+holds a private key for it. The commands that use it are not built yet.
+
+Create and install it once, as an owner of the organization:
+
+1. Open [internal/setupapp/create-app.html](internal/setupapp/create-app.html)
+   from a clone, in your browser, and press **Create the App on GitHub**. It
+   posts [manifest.json](internal/setupapp/manifest.json). For an
+   organization other than showmethebots, change the two addresses that name
+   it first. GitHub then sends you to the organization's App list with a
+   `code` in the address; ignore it. Exchanging that code would hand you a
+   private key, which chuck does not want. If the App is not in the list,
+   create it there by hand with the manifest's permissions and no webhook.
+2. In the App's settings, turn on **Enable Device Flow**, leave user token
+   expiration on, and generate a client secret.
+3. Do not generate a private key. If one exists, keep it offline: GitHub's
+   docs say an App's only key can be deleted only after another is made.
+4. Install the App on the organization, for all repositories.
+5. Set `CHUCK_SETUP_CLIENT_ID` and `CHUCK_SETUP_CLIENT_SECRET`, the values
+   `setup_app` in `config/chuck.yaml` names. The loop does not wait for
+   them.
+
 ## Layout
 
 ```text
@@ -112,6 +139,7 @@ internal/loop/      the pure Transition function, stage prompts and verdict sche
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist
 internal/memory/    SQLite state (WAL, embedded migrations)
+internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest (#114)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)

@@ -15,8 +15,9 @@ true, not before.
   reports every problem at once through `errors.Join`. A new config field
   needs a validation rule and a test. Validation must keep collecting
   errors rather than stopping at the first.
-- **`config/chuck.yaml` holds no secrets.** `private_key` and
-  `oauth_client_secret` may only be `${VAR}` references, and validation
+- **`config/chuck.yaml` holds no secrets.** `private_key`,
+  `oauth_client_secret` and `setup_app.client_secret` may only be `${VAR}`
+  references, and validation
   errors never quote a resolved value.
 - **`loop.json` is a risk path.** `.claude/**` and `.github/**` are risk
   paths in every repo whatever its `risk_paths` lists (`alwaysRisk` in
@@ -156,6 +157,12 @@ true, not before.
   serving. Every evidence response carries `nosniff` and a CSP of
   `default-src 'none'; sandbox`, and every dashboard page goes through
   `web.Page` (`PageCSP`, `default-src 'self'`, no inline script).
+- **The setup App acts only as a person.** `internal/setupapp` calls GitHub
+  for `chuck-setup` with a user access token and nothing else: it imports
+  nothing that could sign with a key, and `setup_app` has no field for an
+  app id or a private key (`TestCannotMintInstallationTokens`,
+  `TestSetupAppHoldsNoKey`). The token is never stored, and
+  `setupapp.App.Apply` revokes it however the apply ends.
 - **`loop.Transition` does no I/O.** It decides from the item, the repo,
   the config, the input and the `Facts` the caller gathered, and returns
   changes and effects. The package imports no network, database or

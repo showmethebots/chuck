@@ -30,6 +30,13 @@ builders:
     bot_id: 368075152 # smtb-builder[bot]
     branch_prefix: builders/usher/
 
+# The chuck-setup App (#114), which sets repos up as the person who asks.
+# chuck holds no app id or private key for it, only what their sign-in and
+# the revoke after an apply need. The loop does not wait for these.
+setup_app:
+  client_id: ${CHUCK_SETUP_CLIENT_ID}
+  client_secret: ${CHUCK_SETUP_CLIENT_SECRET}
+
 workers:
   fly_app: chuck-workers
   # Set by the deploy job to the worker image it pushed, so chuck launches

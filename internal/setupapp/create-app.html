@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Create the chuck-setup GitHub App</title>
+<p>Creates the chuck-setup App in the showmethebots organization. You can
+review it on GitHub before confirming.</p>
+<form action="https://github.com/organizations/showmethebots/settings/apps/new" method="post">
+<textarea name="manifest" rows="24" cols="100" readonly>
+{
+  "name": "chuck-setup",
+  "url": "https://github.com/showmethebots/chuck",
+  "description": "Sets repos up for chuck, only as the person who asks, with their own sign-in.",
+  "public": false,
+  "redirect_url": "https://github.com/organizations/showmethebots/settings/apps",
+  "default_permissions": {
+    "administration": "write",
+    "contents": "write",
+    "issues": "write",
+    "metadata": "read",
+    "pull_requests": "write",
+    "repository_custom_properties": "write",
+    "workflows": "write",
+    "organization_administration": "write",
+    "organization_custom_properties": "admin"
+  },
+  "default_events": []
+}
+</textarea>
+<p><button type="submit">Create the App on GitHub</button></p>
+</form>
+</html>

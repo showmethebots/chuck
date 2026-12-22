@@ -8,8 +8,9 @@ chuck-wide configuration, changed only by pull request.
   model with no price escalates, and a response on an unlisted model is
   priced at the dearest listed, so add a model here before a repo's
   `loop.json` names it. `${VAR}` is the only
-  substitution and resolves from the environment; `private_key` and
-  `oauth_client_secret` may only be references.
+  substitution and resolves from the environment; `private_key`,
+  `oauth_client_secret` and `setup_app.client_secret` may only be
+  references.
 - `loop.schema.json`: the JSON Schema for a consumer repo's
   `.claude/loop.json`, for editors and consumer CI. chuck's own validator
   in `internal/config` decides, and a test keeps the two agreeing.

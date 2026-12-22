@@ -32,6 +32,8 @@ type Chuck struct {
 	Spend            Spend     `yaml:"spend"`
 	Tick             Duration  `yaml:"tick"`
 	WebhookRetention Duration  `yaml:"webhook_retention"`
+	// SetupApp is nil until the chuck-setup App is configured.
+	SetupApp *SetupApp `yaml:"setup_app"`
 }
 
 // Human is a GitHub user chuck trusts: dashboard login, labels that start
@@ -208,6 +210,9 @@ func (c *Chuck) validate() error {
 	}
 
 	c.validateBuilders(&p, seenHuman)
+	if c.SetupApp != nil {
+		c.SetupApp.validate(&p)
+	}
 
 	checkValue(&p, "workers.fly_app", c.Workers.FlyApp, false)
 	checkValue(&p, "workers.image", c.Workers.Image, false)
@@ -411,6 +416,7 @@ func (c *Chuck) Resolve(getenv func(string) string) (*Chuck, error) {
 	}
 	r.Humans = append([]Human(nil), c.Humans...)
 	r.Builders = append([]Builder(nil), c.Builders...)
+	r.SetupApp = nil // resolved only by ResolveSetupApp
 	r.Workers.FlyApp = sub("workers.fly_app", c.Workers.FlyApp)
 	r.Workers.Image = sub("workers.image", c.Workers.Image)
 	if err := p.err(); err != nil {

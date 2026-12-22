@@ -289,6 +289,7 @@ in the spec's "Identities", "Who can merge", "The Claude proxy" and
 | `internal/config/**` | authorization |
 | `internal/web/**` | client-data, auth-session, authorization |
 | `internal/github/**` | secrets, authorization, client-data |
+| `internal/setupapp/**` | auth-session, authorization, secrets, client-data |
 | `internal/memory/**` | client-data |
 | `internal/loop/**` | authorization, client-data |
 | `internal/engine/**` | authorization, client-data, secrets |
@@ -346,7 +347,9 @@ reference in `config/chuck.yaml`. The stale Slack secrets are unset by
 the delivery loop spec's "Rollout / Phase 0", plus each repo's validate
 credentials in `LOOP_ENV_<OWNER>_<REPO>` (served only in a validate run's
 spec, never in a Machine's config); their setup steps are
-`docs/phase-0-human-steps.md`. The `production` environment also holds
+`docs/phase-0-human-steps.md`. The setup App's `CHUCK_SETUP_CLIENT_ID` and
+`CHUCK_SETUP_CLIENT_SECRET` (README, "The setup App") are apart: the loop
+does not wait for them. The `production` environment also holds
 `FLY_WORKERS_DEPLOY_TOKEN`, a deploy token for `chuck-workers` that CI uses
 only to push the worker image; chuck's own `FLY_WORKERS_API_TOKEN` is a
 separate token for the same app. `config/chuck.yaml` names secrets only as
