@@ -61,10 +61,12 @@ func (p Permissions) key() string {
 // each stage, from the spec's "Identities". No set names `statuses`, so no
 // worker can set `chuck/loop`, nor `workflows`, `administration` or
 // `actions`, and none writes `contents`: no worker pushes code (#73).
-// Intake edits the issue and opens sub-issues; review comments on the PR.
+// Intake edits the issue and opens sub-issues; review comments on the PR
+// and reads the issue it closes, for its criteria and Supersedes lines
+// (in a private repo a plain issue needs `issues`, #119).
 var StagePermissions = map[config.Stage]Permissions{
 	config.StageIntake:   {"issues": "write", "contents": "read", "metadata": "read"},
-	config.StageReview:   {"pull_requests": "write", "contents": "read", "metadata": "read"},
+	config.StageReview:   {"pull_requests": "write", "issues": "read", "contents": "read", "metadata": "read"},
 	config.StageValidate: {"contents": "read", "pull_requests": "read", "issues": "read", "metadata": "read"},
 }
 
