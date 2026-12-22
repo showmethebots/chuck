@@ -36,12 +36,14 @@ type briefer struct {
 	intake  map[int64]loop.IntakeVerdict // by item id
 	review  map[int64]loop.ReviewVerdict // by item id
 	issues  map[int]memory.Item          // by issue number
+	split   map[int64]bool               // item ids whose split chuck accepted
 	parents map[int]int                  // sub-issue number → parent number
 }
 
 func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) (*briefer, error) {
 	b := &briefer{p: p, intake: map[int64]loop.IntakeVerdict{}, review: map[int64]loop.ReviewVerdict{},
-		issues: map[int]memory.Item{}, parents: map[int]int{}}
+		issues: map[int]memory.Item{}, parents: map[int]int{},
+		split: map[int64]bool{}}
 	intake, err := p.Store.LatestVerdicts(ctx, repoID, string(config.StageIntake))
 	if err != nil {
 		return nil, err
@@ -53,13 +55,14 @@ func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) 
 	// A stored verdict that does not decode is left out, not shown raw.
 	for id, s := range intake {
 		var v loop.IntakeVerdict
-		if json.Unmarshal([]byte(s), &v) == nil {
+		if json.Unmarshal([]byte(s.JSON), &v) == nil {
 			b.intake[id] = v
+			b.split[id] = s.Approving
 		}
 	}
 	for id, s := range review {
 		var v loop.ReviewVerdict
-		if json.Unmarshal([]byte(s), &v) == nil {
+		if json.Unmarshal([]byte(s.JSON), &v) == nil {
 			b.review[id] = v
 		}
 	}
@@ -69,9 +72,12 @@ func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) 
 		}
 		b.issues[it.Number] = it
 	}
-	// Only a split chuck accepted names real sub-issues: each one has its
-	// own item.
-	for _, it := range b.issues {
+	// A verdict is a worker's word, stored whether or not chuck took it. Only
+	// one that moved its issue to awaiting-approval names real sub-issues.
+	for _, it := range items {
+		if it.Kind != memory.KindIssue || !b.split[it.ID] {
+			continue
+		}
 		for _, n := range b.intake[it.ID].SubIssues {
 			if _, ok := b.issues[n]; ok && n != it.Number {
 				b.parents[n] = it.Number

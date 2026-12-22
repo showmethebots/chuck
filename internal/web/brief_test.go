@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	intake := func(itemID int64, token string, v loop.IntakeVerdict) {
+	intake := func(itemID int64, token string, v loop.IntakeVerdict) int64 {
 		t.Helper()
 		run, err := f.store.InsertRun(ctx, memory.Run{ItemID: itemID, Stage: "intake", Image: "img", Model: "m", Credential: memory.CredentialAPIKey,
 			Prompt: "p", SchemaName: "intake", Ref: "main", TokenHash: memory.HashToken(token), DeadlineAt: at.Add(time.Hour)}, at)
@@ -46,11 +47,56 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 		if err := f.store.EndRun(ctx, run.ID, memory.RunEnd{Status: memory.RunFinished, VerdictJSON: string(b)}, at); err != nil {
 			t.Fatal(err)
 		}
+		return run.ID
 	}
-	intake(c[0].ItemID, "a", loop.IntakeVerdict{Outcome: "ready_for_approval", Summary: "Adds a thing " + hostile + strings.Repeat("s", 400),
+	parentRun := intake(c[0].ItemID, "a", loop.IntakeVerdict{Outcome: "ready_for_approval", Summary: "Adds a thing " + hostile + strings.Repeat("s", 400),
 		CriteriaIDs: []string{"AC-1", "AC-2"}, SubIssues: []int{20, 22},
 		Supersedes: []loop.Supersedes{{Criterion: "AC-1", Test: "#3 AC-2"}}})
-	intake(c[3].ItemID, "b", loop.IntakeVerdict{Outcome: "needs_clarification", Summary: "Cannot tell", Questions: []string{"Which color?"}})
+	// chuck takes the parent's split, and refuses the one #30 claims.
+	intake(c[3].ItemID, "b", loop.IntakeVerdict{Outcome: "needs_clarification", Summary: "Cannot tell", Questions: []string{"Which color?"},
+		SubIssues: []int{40}})
+	if _, err := f.store.Commit(ctx, at, memory.Change{ItemID: c[0].ItemID, From: "awaiting-approval", To: "awaiting-approval",
+		InputKind: "verdict", InputRef: fmt.Sprint(parentRun), Actor: "chuck"}); err != nil {
+		t.Fatal(err)
+	}
+	// A held PR, and an item whose newer run failed.
+	held, err := f.store.Commit(ctx, at,
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 40, Title: "Unrelated"}, To: "awaiting-approval", InputKind: "tick", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 50, IssueNumber: 20, Title: "Held"}, To: "awaiting-merge",
+			Reason: "held: risk path", InputKind: "tick", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 60, Title: "Retried"}, To: "needs-human", InputKind: "tick", Actor: "chuck"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(itemID int64, stage, token, status, verdict string) {
+		t.Helper()
+		r, err := f.store.InsertRun(ctx, memory.Run{ItemID: itemID, Stage: stage, Image: "img", Model: "m", Credential: memory.CredentialAPIKey,
+			Prompt: "p", SchemaName: stage, Ref: "main", TokenHash: memory.HashToken(token), DeadlineAt: at.Add(time.Hour)}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.EndRun(ctx, r.ID, memory.RunEnd{Status: status, VerdictJSON: verdict}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(held[1].ItemID, "review", "c", memory.RunFinished, `{"findings_count":3}`)
+	run(held[2].ItemID, "intake", "d", memory.RunFinished, `{"outcome":"needs_clarification","questions":["Old question?"]}`)
+	run(held[2].ItemID, "intake", "e", memory.RunTimedOut, "")
+	for _, path := range []string{"/r/showmethebots/demos", "/r/showmethebots/demos/i/40", "/r/showmethebots/demos/i/60"} {
+		body := f.get(path).Body.String()
+		for _, not := range []string{"Old question?", "Split into #40", "Sub-issue of #30"} {
+			if strings.Contains(body, not) {
+				t.Errorf("%s: shows %q", path, not)
+			}
+		}
+	}
+	body := f.get("/r/showmethebots/demos/i/50").Body.String()
+	for _, want := range []string{"Why it is here: held: risk path", "Review findings: 3", "intake summary of #10"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("held PR: missing %q", want)
+		}
+	}
 
 	for path, wants := range map[string][]string{
 		"/r/showmethebots/demos": {"Parent &lt;script&gt;", "chuck&#39;s intake summary: Adds a thing &lt;script&gt;",

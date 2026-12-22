@@ -12,7 +12,8 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
-// titleReads bounds the tick's title reads for one repo.
+// titleReads bounds one tick's title reads for a repo, separately for
+// backfills and rereads, so neither can starve the other.
 const titleReads = 50
 
 // fetchTitle reads an issue's or PR's title. A title is display text, so
@@ -38,10 +39,18 @@ func (e *Engine) syncTitles(ctx context.Context, rc *repoCtx, items []memory.Ite
 			waiting = append(waiting, it)
 		}
 	}
-	// Reads that keep failing go last, so they cannot starve the rest.
+	// Backfills that keep failing go last.
 	slices.SortStableFunc(empty, func(a, b memory.Item) int { return e.titleFails[a.ID] - e.titleFails[b.ID] })
-	due := append(empty, waiting...)
-	for _, it := range due[:min(len(due), titleReads)] {
+	due := empty[:min(len(empty), titleReads)]
+	// Rereads take turns, so every waiting item gets one however many wait.
+	if n := len(waiting); n > 0 {
+		from := e.titleNext[rc.row.ID] % n
+		for i := range min(n, titleReads) {
+			due = append(due, waiting[(from+i)%n])
+		}
+		e.titleNext[rc.row.ID] = (from + titleReads) % n
+	}
+	for _, it := range due {
 		if ctx.Err() != nil {
 			return
 		}

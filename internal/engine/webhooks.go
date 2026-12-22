@@ -60,6 +60,7 @@ type payload struct {
 
 // loopActions are the deliveries the transition table has rows for. Any
 // other is recorded and left, before chuck spends a GitHub call on it.
+// An edited title is stored first (editTitle), outside the table.
 var loopActions = map[string]bool{
 	"issues.labeled":                true,
 	"pull_request.labeled":          true,

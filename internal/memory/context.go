@@ -1,6 +1,9 @@
 package memory
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 // SetItemTitle records an item's title as GitHub has it. It is display
 // text only, so it moves no state and no clock.
@@ -9,25 +12,40 @@ func (s *Store) SetItemTitle(ctx context.Context, id int64, title string) error 
 	return oneRow(res, err)
 }
 
-// LatestVerdicts returns, by item id, the verdict of each item's newest
-// finished run of stage in a repo.
-func (s *Store) LatestVerdicts(ctx context.Context, repoID int64, stage string) (map[int64]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.item_id, r.verdict_json
+// Verdict is what an item's newest run of one stage reported.
+type Verdict struct {
+	// JSON is "" unless that run finished: an older run's answer is out of
+	// date once a newer one has started.
+	JSON string
+	// Approving means chuck accepted it: it moved the item to
+	// awaiting-approval.
+	Approving bool
+}
+
+// LatestVerdicts returns, by item id, the newest run of stage for every
+// item in a repo that has one.
+func (s *Store) LatestVerdicts(ctx context.Context, repoID int64, stage string) (map[int64]Verdict, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT r.item_id,
+		CASE WHEN r.status = ? THEN r.verdict_json END,
+		EXISTS (SELECT 1 FROM transitions t WHERE t.item_id = r.item_id
+			AND t.input_kind = 'verdict' AND t.input_ref = CAST(r.id AS TEXT)
+			AND t.to_state = 'awaiting-approval')
 		FROM runs r JOIN items i ON i.id = r.item_id
-		WHERE i.repo_id = ? AND r.stage = ? AND r.status = ? AND r.verdict_json IS NOT NULL
-		ORDER BY r.id`, repoID, stage, RunFinished)
+		WHERE i.repo_id = ? AND r.stage = ?
+		ORDER BY r.id`, RunFinished, repoID, stage)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := map[int64]string{}
+	out := map[int64]Verdict{}
 	for rows.Next() {
 		var id int64
-		var v string
-		if err := rows.Scan(&id, &v); err != nil {
+		var v sql.NullString
+		var approving bool
+		if err := rows.Scan(&id, &v, &approving); err != nil {
 			return nil, err
 		}
-		out[id] = v
+		out[id] = Verdict{JSON: v.String, Approving: approving}
 	}
 	return out, rows.Err()
 }

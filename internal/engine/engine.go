@@ -88,6 +88,7 @@ type Engine struct {
 
 	factErrors map[int64]int          // item id → consecutive ticks its facts failed
 	titleFails map[int64]int          // item id → failed title reads
+	titleNext  map[int64]int          // repo id → where the next rereads start
 	hookFails  map[int64]hookFailure  // webhook id → failures so far
 	logins     map[int64]string       // human id → login, for mentions
 	configs    map[int64]*config.Loop // repo id → parsed loop.json, by config sha
@@ -115,6 +116,7 @@ func (e *Engine) init() {
 		e.nudge = make(chan struct{}, 1)
 		e.factErrors = map[int64]int{}
 		e.titleFails = map[int64]int{}
+		e.titleNext = map[int64]int{}
 		e.hookFails = map[int64]hookFailure{}
 		e.logins = map[int64]string{}
 		e.configs = map[int64]*config.Loop{}
