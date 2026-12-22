@@ -87,6 +87,7 @@ type Engine struct {
 	once  sync.Once
 
 	factErrors map[int64]int          // item id → consecutive ticks its facts failed
+	titleFails map[int64]int          // item id → failed title reads
 	hookFails  map[int64]hookFailure  // webhook id → failures so far
 	logins     map[int64]string       // human id → login, for mentions
 	configs    map[int64]*config.Loop // repo id → parsed loop.json, by config sha
@@ -113,6 +114,7 @@ func (e *Engine) init() {
 	e.once.Do(func() {
 		e.nudge = make(chan struct{}, 1)
 		e.factErrors = map[int64]int{}
+		e.titleFails = map[int64]int{}
 		e.hookFails = map[int64]hookFailure{}
 		e.logins = map[int64]string{}
 		e.configs = map[int64]*config.Loop{}
@@ -308,7 +310,8 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 		id := c.Item.ID
 		if id == 0 {
 			ch.New = &memory.Item{RepoID: rc.row.ID, Kind: c.Item.Kind, Number: c.Item.Number,
-				IssueNumber: c.Item.IssueNumber, RatchetOf: c.Item.RatchetOf}
+				IssueNumber: c.Item.IssueNumber, RatchetOf: c.Item.RatchetOf,
+				Title: e.fetchTitle(ctx, rc, c.Item.Number)}
 		} else {
 			ch.ItemID = id
 			if _, seen := prior[id]; !seen {

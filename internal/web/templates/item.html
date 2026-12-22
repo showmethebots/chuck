@@ -2,7 +2,9 @@
 {{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
 <h1>{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</h1>
 <section class="card{{if eq .Item.State "needs-human"}} pop{{end}}">
-<p class="title">{{.Item.Title}}</p>
+<p class="title">{{clip .Item.Title}}</p>
+{{range .Brief}}<p class="brief">{{.}}</p>
+{{end}}
 <dl>
   <dt>State</dt><dd class="mono">{{.Item.State}}</dd>
   <dt>Since</dt><dd>{{stamp .Item.StateSince}} ({{ago .Item.StateSince}})</dd>
@@ -24,7 +26,7 @@
 
 {{if .Linked}}
 <h2>Linked</h2>
-<ul>{{range .Linked}}<li><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a> {{.Kind}} <span class="mono">{{.State}}</span> {{.Title}}</li>{{end}}</ul>
+<ul>{{range .Linked}}<li><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a> {{.Kind}} <span class="mono">{{.State}}</span> {{clip .Title}}</li>{{end}}</ul>
 {{end}}
 
 <h2>Runs</h2>

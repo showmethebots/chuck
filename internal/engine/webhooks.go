@@ -35,9 +35,10 @@ type payload struct {
 		PullRequest *struct{} `json:"pull_request"`
 	} `json:"issue"`
 	PullRequest *struct {
-		Number int  `json:"number"`
-		Merged bool `json:"merged"`
-		Draft  bool `json:"draft"`
+		Number int    `json:"number"`
+		Title  string `json:"title"`
+		Merged bool   `json:"merged"`
+		Draft  bool   `json:"draft"`
 		Head   struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
@@ -137,6 +138,9 @@ func (e *Engine) tickEvery() time.Duration {
 // handleWebhook maps one stored delivery to an input and applies it. The
 // result is what the webhook row records.
 func (e *Engine) handleWebhook(ctx context.Context, w memory.Webhook) (string, error) {
+	if err := e.editTitle(ctx, w); err != nil {
+		return "", err
+	}
 	if !loopActions[w.Event+"."+w.Action] {
 		return "no rule for " + w.Event + "." + w.Action, nil
 	}

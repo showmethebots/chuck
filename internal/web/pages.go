@@ -55,6 +55,8 @@ type PageStore interface {
 	EvidenceContent(ctx context.Context, id int64) ([]byte, error)
 	EvidenceHead(ctx context.Context, id int64, n int) ([]byte, error)
 	RecentWebhooks(ctx context.Context, limit int) ([]memory.Webhook, error)
+	LatestVerdicts(ctx context.Context, repoID int64, stage string) (map[int64]string, error)
+	LatestTransition(ctx context.Context, itemID int64) (memory.Transition, error)
 	SpendForMonth(ctx context.Context, t time.Time) ([]memory.Spend, error)
 	APIKeyExhaustedUntil(ctx context.Context) (time.Time, error)
 }
@@ -100,6 +102,7 @@ func (p *Pages) parse() error {
 		"stamp":   stamp,
 		"usd":     func(v float64) string { return fmt.Sprintf("$%.2f", v) },
 		"short":   shortSHA,
+		"clip":    func(s string) string { return clip(titleClip, s) },
 		"pretty":  prettyJSON,
 		"ms":      func(n int64) string { return (time.Duration(n) * time.Millisecond).String() },
 		"ghIssue": func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/issues/%d", o, r, n) },
@@ -275,6 +278,7 @@ type stateGroup struct {
 type repoItem struct {
 	memory.Item
 	Buttons []button
+	Brief   []string
 }
 
 func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +306,11 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 			openByItem[runs[i].ItemID] = &runs[i]
 		}
 	}
+	brief, err := p.briefer(r.Context(), rp.ID, items)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
 	// Items come ordered by state, oldest first within each.
 	var groups []stateGroup
 	for _, it := range items {
@@ -314,6 +323,10 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 			// page does not list it, and it belongs beside the review it
 			// approves, on the item page.
 			row.Buttons = itemButtons(rp, it, openByItem[it.ID], "")
+		}
+		if row.Brief, err = brief.lines(r.Context(), it, len(row.Buttons) > 0); err != nil {
+			p.fail(w, r, err)
+			return
 		}
 		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, row)
 	}
@@ -410,11 +423,21 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	if p.Actions != nil {
 		buttons = itemButtons(rp, it, open, reviewedSHAOf(runs))
 	}
+	brief, err := p.briefer(ctx, rp.ID, all)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	lines, err := brief.lines(ctx, it, len(buttons) > 0)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
 	// Newest transition first: the latest is what a reader wants.
 	sort.SliceStable(trs, func(i, j int) bool { return trs[i].ID > trs[j].ID })
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
 		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
-		"Open": open, "Buttons": buttons, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused")})
+		"Open": open, "Buttons": buttons, "Brief": lines, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused")})
 }
 
 // runFrom loads the run in the path, refusing one that is not the repo's.

@@ -1,0 +1,115 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/showmethebots/chuck/internal/github"
+	"github.com/showmethebots/chuck/internal/loop"
+	"github.com/showmethebots/chuck/internal/memory"
+)
+
+// titleReads bounds the tick's title reads for one repo.
+const titleReads = 50
+
+// fetchTitle reads an issue's or PR's title. A title is display text, so
+// a failed read returns "" and the tick tries again.
+func (e *Engine) fetchTitle(ctx context.Context, rc *repoCtx, number int) string {
+	is, err := rc.api.GetIssue(ctx, number)
+	if err != nil {
+		e.Log.Warn("read title", "repo", rc.loop.FullName, "number", number, "err", err.Error())
+		return ""
+	}
+	return is.Title
+}
+
+// syncTitles backfills the items with no title, then rereads those waiting
+// on a person, in case an edit's delivery never came.
+func (e *Engine) syncTitles(ctx context.Context, rc *repoCtx, items []memory.Item) {
+	var empty, waiting []memory.Item
+	for _, it := range items {
+		switch {
+		case it.Title == "":
+			empty = append(empty, it)
+		case waitsOnAPerson(loop.State(it.State)):
+			waiting = append(waiting, it)
+		}
+	}
+	// Reads that keep failing go last, so they cannot starve the rest.
+	slices.SortStableFunc(empty, func(a, b memory.Item) int { return e.titleFails[a.ID] - e.titleFails[b.ID] })
+	due := append(empty, waiting...)
+	for _, it := range due[:min(len(due), titleReads)] {
+		if ctx.Err() != nil {
+			return
+		}
+		title := e.fetchTitle(ctx, rc, it.Number)
+		if title == "" {
+			e.titleFails[it.ID]++
+			continue
+		}
+		delete(e.titleFails, it.ID)
+		if title == it.Title {
+			continue
+		}
+		if err := e.Store.SetItemTitle(ctx, it.ID, title); err != nil {
+			e.Log.Error("store title", "item", it.ID, "err", err.Error())
+		}
+	}
+}
+
+func waitsOnAPerson(s loop.State) bool {
+	switch s {
+	case loop.StateAwaitingApproval, loop.StateNeedsHuman, loop.StateAwaitingMerge, loop.StateAwaitingProdApproval:
+		return true
+	}
+	return false
+}
+
+// editTitle stores the title an issues.edited or pull_request.edited
+// delivery carries. It works from the signed payload alone, needs no
+// GitHub call, and changes nothing the loop decides from.
+func (e *Engine) editTitle(ctx context.Context, w memory.Webhook) error {
+	if w.Action != "edited" || (w.Event != "issues" && w.Event != "pull_request") ||
+		!github.PayloadMatchesEvent(w.Event, w.Payload) {
+		return nil
+	}
+	var p payload
+	if err := json.Unmarshal(w.Payload, &p); err != nil {
+		return nil
+	}
+	kind, number, title := memory.KindIssue, 0, ""
+	switch {
+	case w.Event == "issues" && p.Issue != nil:
+		number, title = p.Issue.Number, p.Issue.Title
+	case w.Event == "pull_request" && p.PullRequest != nil:
+		kind, number, title = memory.KindPR, p.PullRequest.Number, p.PullRequest.Title
+	}
+	owner, name, _ := strings.Cut(p.Repository.FullName, "/")
+	if title == "" {
+		return nil
+	}
+	row, err := e.Store.RepoByName(ctx, owner, name)
+	if errors.Is(err, memory.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return retry(err)
+	}
+	if p.Installation.ID != row.InstallationID {
+		return nil
+	}
+	it, err := e.Store.ItemByNumber(ctx, row.ID, kind, number)
+	if errors.Is(err, memory.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return retry(err)
+	}
+	if err := e.Store.SetItemTitle(ctx, it.ID, title); err != nil {
+		return retry(err)
+	}
+	return nil
+}
