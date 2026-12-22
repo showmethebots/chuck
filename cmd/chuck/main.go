@@ -2,7 +2,7 @@
 // docs/superpowers/specs/2026-11-03-delivery-loop-design.md. chuck serves
 // /healthz and stores signed GitHub deliveries; the loop itself (the
 // executor and the tick in internal/engine) and the dashboard turn on only
-// when every ${VAR} config/chuck.yaml names is set. Until then deliveries are stored
+// when every ${VAR} config/chuck.yaml names outside setup_app is set. Until then deliveries are stored
 // as handled and nothing acts on them.
 //
 //	chuck run       start the server (default)
@@ -38,13 +38,15 @@
 //	                           launch escalates
 //
 // config/chuck.yaml names the rest as ${VAR} references, and the loop is on
-// only when all of them are set. docs/phase-0-human-steps.md sets them in
+// only when all of them outside setup_app are set. docs/phase-0-human-steps.md sets them in
 // production.
 //
 //	GITHUB_APP_ID              the loop's GitHub App (apps[].app_id)
 //	GITHUB_APP_PRIVATE_KEY     that App's private key, PEM; chuck's own and never given to a worker
 //	GITHUB_OAUTH_CLIENT_ID     that App's OAuth client, for the dashboard login
 //	GITHUB_OAUTH_CLIENT_SECRET that OAuth client's secret
+//	CHUCK_SETUP_CLIENT_ID      the chuck-setup App's client id (setup_app); the loop does not wait for it
+//	CHUCK_SETUP_CLIENT_SECRET  that App's client secret, needed to revoke a sign-in
 //	CHUCK_WORKER_IMAGE         the worker image (workers.image); CI's deploy job sets it to the
 //	                           image it pushed from the same commit, so a hand deploy leaves it unset
 package main
@@ -251,7 +253,7 @@ func runServer(ctx context.Context, log *slog.Logger, getenv func(string) string
 }
 
 // newEngine builds the loop from config/chuck.yaml once every reference in
-// it resolves, OAuth ones included, so the loop never runs half
+// it outside setup_app resolves, OAuth ones included, so the loop never runs half
 // configured. With any unset or malformed it returns nil and logs which
 // (never a value): /healthz and the webhook keep serving either way. The
 // workers come with it when a launcher is configured.

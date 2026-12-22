@@ -7,7 +7,7 @@ Run every `fly` command from the repo root. Sections marked **(done)** are
 already true of production and are kept so the setup can be rebuilt.
 
 chuck runs the loop only when every `${VAR}` in `config/chuck.yaml`
-resolves, so nothing here spends Claude credit until the last of those is
+outside `setup_app` resolves, so nothing here spends Claude credit until the last of those is
 set. Until then `/healthz` works, deliveries are stored as handled and
 nothing acts on them.
 

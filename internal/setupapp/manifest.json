@@ -1,0 +1,19 @@
+{
+  "name": "chuck-setup",
+  "url": "https://github.com/showmethebots/chuck",
+  "description": "Sets repos up for chuck, only as the person who asks, with their own sign-in.",
+  "public": false,
+  "redirect_url": "https://github.com/organizations/showmethebots/settings/apps",
+  "default_permissions": {
+    "administration": "write",
+    "contents": "write",
+    "issues": "write",
+    "metadata": "read",
+    "pull_requests": "write",
+    "repository_custom_properties": "write",
+    "workflows": "write",
+    "organization_administration": "write",
+    "organization_custom_properties": "admin"
+  },
+  "default_events": []
+}

@@ -22,7 +22,8 @@ import (
 const ChuckFile = "chuck.yaml"
 
 // Chuck is config/chuck.yaml. String fields may hold ${VAR} references,
-// which stay unresolved until Resolve: `chuck validate` checks the file in
+// which stay unresolved until Resolve (ResolveSetupApp for setup_app):
+// `chuck validate` checks the file in
 // CI, where none of the secrets exist.
 type Chuck struct {
 	Humans           []Human   `yaml:"humans"`
@@ -32,6 +33,9 @@ type Chuck struct {
 	Spend            Spend     `yaml:"spend"`
 	Tick             Duration  `yaml:"tick"`
 	WebhookRetention Duration  `yaml:"webhook_retention"`
+	// SetupApp is nil when chuck.yaml has no setup_app section, and on
+	// Resolve's copy. ResolveSetupApp says whether the App is configured.
+	SetupApp *SetupApp `yaml:"setup_app"`
 }
 
 // Human is a GitHub user chuck trusts: dashboard login, labels that start
@@ -208,6 +212,9 @@ func (c *Chuck) validate() error {
 	}
 
 	c.validateBuilders(&p, seenHuman)
+	if c.SetupApp != nil {
+		c.SetupApp.validate(&p)
+	}
 
 	checkValue(&p, "workers.fly_app", c.Workers.FlyApp, false)
 	checkValue(&p, "workers.image", c.Workers.Image, false)
@@ -377,7 +384,8 @@ func checkAppID(p *problems, at, v string) {
 // Resolve returns a copy of c with every ${VAR} replaced from getenv. An
 // unset or empty variable is an error, and every one is reported. The
 // resolved values are checked too: app_id is a positive integer and
-// private_key is a PEM private key.
+// private_key is a PEM private key. setup_app is left out: the copy's
+// SetupApp is nil (see ResolveSetupApp).
 func (c *Chuck) Resolve(getenv func(string) string) (*Chuck, error) {
 	var p problems
 	sub := func(at, v string) string {
@@ -411,6 +419,7 @@ func (c *Chuck) Resolve(getenv func(string) string) (*Chuck, error) {
 	}
 	r.Humans = append([]Human(nil), c.Humans...)
 	r.Builders = append([]Builder(nil), c.Builders...)
+	r.SetupApp = nil // resolved only by ResolveSetupApp
 	r.Workers.FlyApp = sub("workers.fly_app", c.Workers.FlyApp)
 	r.Workers.Image = sub("workers.image", c.Workers.Image)
 	if err := p.err(); err != nil {

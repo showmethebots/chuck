@@ -35,6 +35,7 @@ make skills-check
 | `deploy/worker.fly.toml` (workers app name, image tag `sha-<commit>`) | `config/chuck.yaml` `workers.fly_app`, `.github/workflows/ci.yml` deploy steps, `deploy/README.md` "The workers app", `docs/phase-0-human-steps.md` section 2 (**followed against the Fly account**) |
 | `internal/config` (validation rules) | `config/README.md`, the `config/chuck.yaml` header comment, `config/loop.schema.json` (kept agreeing by `TestSchemaAgreesWithValidator`), `AGENTS.md` invariants on config secrets and risk paths |
 | `cmd/chuck/main.go` `retiredConfig` | `config/README.md` |
+| `internal/setupapp/manifest.json` (the `chuck-setup` App's permissions) | this profile's `## Identity model` paragraph on GitHub identity |
 | `cmd/chuck/main.go` (env vars and defaults) | its package doc comment, `Dockerfile` `ENV`, `deploy/entrypoint.sh`, `deploy/litestream.yml`, `deploy/smoke-restore.sh`, `deploy/fly.toml` `[env]`, `Makefile` `run`, `docs/phase-0-human-steps.md` (secret and env names), `.env.example` (names checked against the doc comment by `cmd/chuck/dotenv_test.go`), `README.md` "Running locally" |
 | `Makefile` targets | `README.md` "Development", this profile's `## Mechanical checks` |
 | `AGENTS.md` invariants, `internal/github/webhook.go` (the order and scope of the webhook checks), `internal/github/app.go` `StagePermissions`, `.github/workflows/hook-ranges.yml` | `README.md` "Design choices worth a look" |
@@ -196,7 +197,7 @@ stored; every failed login is logged). The session is the
 page sits behind that session, and every action is a POST that also
 checks the session's CSRF token and goes through `engine.Engine` as that
 user. `cmd/chuck` mounts none of it unless the engine was built, so
-every `${VAR}`, the OAuth client pair included, resolved.
+every `${VAR}` outside `setup_app`, the OAuth client pair included, resolved.
 
 The repo is public, so its contents, issues, PRs and Actions logs are
 readable by anyone, and anyone can open an issue, comment or fork PR.
@@ -274,7 +275,8 @@ secrets, since a worker Machine running as root can read its app's. Worker GitHu
 ends; one minted before a chuck restart is not, and lives out GitHub's
 one-hour TTL.
 
-The loop is on only when every `${VAR}` in `config/chuck.yaml` resolves;
+The loop is on only when every `${VAR}` in `config/chuck.yaml` outside
+`setup_app` resolves;
 until then deliveries are stored as handled and nothing acts on them. The loop's own model (GitHub App tokens scoped
 per worker run, the `chuck/loop` status only chuck can set, the Claude
 proxy, the `humans` allowlist for dashboard logins, labels and approvals) is
@@ -289,6 +291,7 @@ in the spec's "Identities", "Who can merge", "The Claude proxy" and
 | `internal/config/**` | authorization |
 | `internal/web/**` | client-data, auth-session, authorization |
 | `internal/github/**` | secrets, authorization, client-data |
+| `internal/setupapp/**` | auth-session, authorization, secrets, client-data |
 | `internal/memory/**` | client-data |
 | `internal/loop/**` | authorization, client-data |
 | `internal/engine/**` | authorization, client-data, secrets |
@@ -326,7 +329,12 @@ testing (`docs/phase-0-human-steps.md` section 1). The loop acts as
 `chuck-showme-bot` only: its private key and OAuth client are Fly secrets,
 and its permissions are `github.ChuckPermissions` (section 3 of that
 document), from which chuck mints narrower per-repository tokens. The other
-Apps keep read-only permissions and no key.
+Apps keep read-only permissions and no key. `chuck-setup` (README, "The
+setup App") is apart from these: it asks for write access to repository
+administration, contents, workflows, issues, pull requests, repository
+custom properties and organization administration, and admin on organization
+custom properties (`internal/setupapp/manifest.json`); chuck acts with it only through a person's user access token,
+and chuck holds its client id and client secret but no private key.
 Deploys authenticate to Fly with an app-scoped `FLY_API_TOKEN` deploy
 token, which is stored on the `production` GitHub environment. Litestream
 authenticates to Tigris with `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`,
@@ -342,12 +350,14 @@ Real secrets live in two places only: Fly app secrets and the GitHub
 `ANTHROPIC_API_KEY`, which the retired shadow phase set with `fly secrets
 set` and which is kept for the loop's Claude proxy. With the loop off, chuck
 reads only the webhook secret; turning it on means setting every
-reference in `config/chuck.yaml`. The stale Slack secrets are unset by
+reference in `config/chuck.yaml` outside `setup_app`. The stale Slack secrets are unset by
 `docs/phase-0-human-steps.md` section 5. The loop's secrets are listed in
 the delivery loop spec's "Rollout / Phase 0", plus each repo's validate
 credentials in `LOOP_ENV_<OWNER>_<REPO>` (served only in a validate run's
 spec, never in a Machine's config); their setup steps are
-`docs/phase-0-human-steps.md`. The `production` environment also holds
+`docs/phase-0-human-steps.md`. The setup App's `CHUCK_SETUP_CLIENT_ID` and
+`CHUCK_SETUP_CLIENT_SECRET` (README, "The setup App") are apart: the loop
+does not wait for them. The `production` environment also holds
 `FLY_WORKERS_DEPLOY_TOKEN`, a deploy token for `chuck-workers` that CI uses
 only to push the worker image; chuck's own `FLY_WORKERS_API_TOKEN` is a
 separate token for the same app. `config/chuck.yaml` names secrets only as

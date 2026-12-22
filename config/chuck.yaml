@@ -3,7 +3,8 @@
 # "Config" section of docs/superpowers/specs/2026-11-03-delivery-loop-design.md.
 #
 # ${VAR} is the only substitution and resolves from the environment (Fly
-# secrets). private_key and oauth_client_secret may only be references.
+# secrets). private_key, oauth_client_secret and setup_app.client_secret
+# may only be references.
 
 # GitHub users chuck trusts, by numeric id (logins can be renamed).
 humans:
@@ -29,6 +30,13 @@ builders:
     app_id: 6176877 # smtb-builder
     bot_id: 368075152 # smtb-builder[bot]
     branch_prefix: builders/usher/
+
+# The chuck-setup App (#114), which sets repos up as the person who asks.
+# chuck holds no app id or private key for it, only what their sign-in and
+# the revoke after an apply need. The loop does not wait for these.
+setup_app:
+  client_id: ${CHUCK_SETUP_CLIENT_ID}
+  client_secret: ${CHUCK_SETUP_CLIENT_SECRET}
 
 workers:
   fly_app: chuck-workers

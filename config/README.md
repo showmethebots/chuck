@@ -8,8 +8,9 @@ chuck-wide configuration, changed only by pull request.
   model with no price escalates, and a response on an unlisted model is
   priced at the dearest listed, so add a model here before a repo's
   `loop.json` names it. `${VAR}` is the only
-  substitution and resolves from the environment; `private_key` and
-  `oauth_client_secret` may only be references.
+  substitution and resolves from the environment; `private_key`,
+  `oauth_client_secret` and `setup_app.client_secret` may only be
+  references.
 - `loop.schema.json`: the JSON Schema for a consumer repo's
   `.claude/loop.json`, for editors and consumer CI. chuck's own validator
   in `internal/config` decides, and a test keeps the two agreeing.
@@ -33,8 +34,8 @@ a risk path, so a builder cannot turn it on itself. GitHub must let it
 through too: a repo whose ruleset requires a code-owner review of every
 file still waits for that review.
 
-chuck turns the loop on only when every `${VAR}` in `chuck.yaml` resolves,
-the OAuth ones included; until then it serves `/healthz`, stores webhook
+chuck turns the loop on only when every `${VAR}` in `chuck.yaml` outside
+`setup_app` resolves, the OAuth ones included; until then it serves `/healthz`, stores webhook
 deliveries as handled, and acts on none of them. Each tick it reads every
 installed repo's `loop.json` from the default branch: a repo is in the
 loop exactly when that file exists, is valid, and names the repo's real
