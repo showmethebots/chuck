@@ -118,6 +118,7 @@ func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
 		}
 	}
 	slices.Sort(unknown)
+	slices.SortFunc(jobs, func(a, b pullJob) int { return strings.Compare(a.file+"\x00"+a.name, b.file+"\x00"+b.name) })
 	return jobs, unknown, nil
 }
 

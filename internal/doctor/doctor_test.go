@@ -442,3 +442,21 @@ func TestPullRequestSafeBaseCheckoutAndFilters(t *testing.T) {
 		t.Errorf("path-filtered job: %s", got)
 	}
 }
+
+func TestReviewRowsAreDeterministic(t *testing.T) {
+	f := good()
+	var extra strings.Builder
+	for _, n := range []string{"d", "b", "e", "a", "c"} {
+		extra.WriteString("  " + n + ":\n    if: github.ref == 'refs/heads/main'\n    runs-on: x\n    steps:\n      - run: echo\n")
+	}
+	f.file(".github/workflows/ci.yml", ciYML+extra.String())
+	first := Run(context.Background(), f, opts(t))
+	for range 20 {
+		rep := Run(context.Background(), f, opts(t))
+		a, _ := json.Marshal(first)
+		b, _ := json.Marshal(rep)
+		if string(a) != string(b) {
+			t.Fatalf("report changed between runs:\n%s\n%s", a, b)
+		}
+	}
+}
