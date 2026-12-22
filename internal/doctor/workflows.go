@@ -3,6 +3,7 @@ package doctor
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -93,7 +94,79 @@ func jobName(id string, j job) string {
 	return id
 }
 
-// pullRequestJobs are the jobs a pull request runs, by check name.
+// actionsGlob compiles a workflow branch filter: ** crosses "/", * does not.
+func actionsGlob(p string) *regexp.Regexp {
+	q := regexp.QuoteMeta(p)
+	q = strings.ReplaceAll(q, `\*\*`, ".*")
+	q = strings.ReplaceAll(q, `\*`, "[^/]*")
+	q = strings.ReplaceAll(q, `\?`, "?")
+	re, err := regexp.Compile("^" + q + "$")
+	if err != nil {
+		return regexp.MustCompile(".*") // unreadable: assume it matches
+	}
+	return re
+}
+
+// canReach says a branch filter could match some branch in lane.
+func canReach(pattern, lane string) bool {
+	i := strings.IndexAny(pattern, "*?+[")
+	if i < 0 {
+		return strings.HasPrefix(pattern, lane)
+	}
+	return strings.HasPrefix(pattern[:i], lane) || strings.HasPrefix(lane, pattern[:i])
+}
+
+// pushOnLanes says whether a push trigger runs on builder branches, whose
+// runs report on their pull request's head, and whether it may skip some.
+func (r *run) pushOnLanes(n *yaml.Node) (runs, partial bool) {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return true, false
+	}
+	var cfg struct {
+		Branches       []string `yaml:"branches"`
+		BranchesIgnore []string `yaml:"branches-ignore"`
+		Tags           []string `yaml:"tags"`
+		TagsIgnore     []string `yaml:"tags-ignore"`
+		Paths          []string `yaml:"paths"`
+		PathsIgnore    []string `yaml:"paths-ignore"`
+	}
+	if n.Decode(&cfg) != nil {
+		return true, true
+	}
+	partial = len(cfg.Paths) > 0 || len(cfg.PathsIgnore) > 0
+	switch {
+	case len(cfg.BranchesIgnore) > 0:
+		return true, true
+	case len(cfg.Branches) == 0:
+		// A tags-only filter runs on no branch.
+		return len(cfg.Tags) == 0 && len(cfg.TagsIgnore) == 0, partial
+	}
+	if !slices.ContainsFunc(cfg.Branches, func(p string) bool { return p != r.repo.DefaultBranch }) {
+		return false, false
+	}
+	if len(r.lanes) == 0 {
+		return true, true
+	}
+	reach, all := false, true
+	for _, lane := range r.lanes {
+		matched := false
+		for _, p := range cfg.Branches {
+			p, negated := strings.CutPrefix(p, "!")
+			if negated {
+				all = false
+				continue
+			}
+			reach = reach || canReach(p, lane)
+			matched = matched || actionsGlob(p).MatchString(lane+"doctor-probe")
+		}
+		all = all && matched
+	}
+	return reach, partial || !all
+}
+
+// pullRequestJobs are the jobs that report on a pull request's head, by
+// check name: those a pull request runs, and those a push to a builder's
+// branch runs.
 // unknown names what could not be decided: a matrix or reusable job, or
 // a name built from an expression.
 func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
@@ -105,7 +178,11 @@ func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
 		t := w.triggers()
 		prNode, pr := t["pull_request"]
 		prtNode, prt := t["pull_request_target"]
-		if !pr && !prt {
+		push, partial := false, false
+		if n, ok := t["push"]; ok {
+			push, partial = r.pushOnLanes(n)
+		}
+		if !pr && !prt && !push {
 			continue
 		}
 		for id, j := range w.Jobs {
@@ -114,7 +191,7 @@ func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
 				unknown = append(unknown, path+": job "+id+" has a name a static read cannot decide (reusable, matrix or expression)")
 				continue
 			}
-			jobs = append(jobs, pullJob{file: path, name: name, conditional: j.If.Kind != 0 || filtered(prNode) || filtered(prtNode)})
+			jobs = append(jobs, pullJob{file: path, name: name, conditional: j.If.Kind != 0 || filtered(prNode) || filtered(prtNode) || (!pr && !prt && partial)})
 		}
 	}
 	slices.Sort(unknown)
@@ -138,6 +215,25 @@ func (r *run) checkSecrets() {
 	if s.Total > 0 {
 		r.miss(c, fmt.Sprintf("%d repository secrets; move each into an environment limited to %s", s.Total, r.repo.DefaultBranch), FixAdmin)
 		return
+	}
+	// An organization secret shared with the repo reaches jobs on any ref,
+	// as a repository secret does. A user's repo has none.
+	if r.repo.Owner.Type != "User" {
+		b, err = r.rd.Get(r.ctx, r.path("/actions/organization-secrets"))
+		var org struct {
+			Total int `json:"total_count"`
+		}
+		if err == nil {
+			err = json.Unmarshal(b, &org)
+		}
+		if err != nil {
+			r.miss(c, readErr("the organization secrets", err), FixAdmin)
+			return
+		}
+		if org.Total > 0 {
+			r.miss(c, fmt.Sprintf("%d organization secrets are shared with this repo; move each into an environment limited to %s", org.Total, r.repo.DefaultBranch), FixAdmin)
+			return
+		}
 	}
 	b, err = r.rd.Get(r.ctx, r.path("/environments?per_page=100"))
 	var envs struct {
@@ -188,17 +284,22 @@ func (r *run) checkSecrets() {
 		r.miss(c, "environments with secrets not limited to "+r.repo.DefaultBranch+" alone: "+strings.Join(bad, ", "), FixAdmin)
 		return
 	}
-	r.pass(c, "no repository secrets; every environment with secrets is limited to "+r.repo.DefaultBranch)
+	r.pass(c, "no repository or organization secrets; every environment with secrets is limited to "+r.repo.DefaultBranch)
 }
 
 // privilegedTriggers run in the base repo's context on events anyone can
 // cause.
-var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "repository_dispatch", "issues", "discussion", "discussion_comment"}
+var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "repository_dispatch", "issues", "discussion", "discussion_comment", "pull_request_review", "pull_request_review_comment"}
 
 var (
 	exprRe = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
 	// eventText is an expression that carries text someone else wrote.
-	eventText = regexp.MustCompile(`github\.(?:event|head_ref)\b|toJSON\(\s*github|\binputs\b|github\[`)
+	eventText = regexp.MustCompile(`(?i)github\.(?:event|head_ref)\b|toJSON\(\s*github|\binputs\b|github\[`)
+	// indirect is an expression whose value was built elsewhere in the
+	// workflow, maybe from event text.
+	indirect   = regexp.MustCompile(`(?i)\b(?:env|steps|needs)\s*[.\[]`)
+	ghCheckout = regexp.MustCompile(`\bgh\s+pr\s+checkout\b`)
+	gitMoves   = regexp.MustCompile(`\bgit\b[^\n;&|]*\s(?:fetch|pull|checkout|switch|clone)\b`)
 	// safeEvent is the few event fields that are numbers.
 	safeEvent  = regexp.MustCompile(`^\s*github\.event\.(?:pull_request\.number|issue\.number|number|workflow_run\.id)\s*$`)
 	safeRef    = regexp.MustCompile(`^\s*\$\{\{\s*(?:github\.sha|github\.base_ref|github\.event\.pull_request\.base\.(?:sha|ref)|github\.event\.repository\.default_branch)\s*\}\}\s*$`)
@@ -360,20 +461,34 @@ func privilegedProblems(w *workflow) (bad, review []string) {
 				}
 			}
 			for _, m := range exprRe.FindAllStringSubmatch(s.Run, -1) {
-				if eventText.MatchString(m[1]) && !safeEvent.MatchString(m[1]) {
+				switch {
+				case eventText.MatchString(m[1]) && !safeEvent.MatchString(m[1]):
 					bad = append(bad, at+" puts "+oneLine(m[1])+" in a shell")
+				case indirect.MatchString(m[1]):
+					review = append(review, at+" puts "+oneLine(m[1])+" in a shell; a static read cannot decide what it holds")
 				}
+			}
+			switch {
+			case ghCheckout.MatchString(s.Run):
+				bad = append(bad, at+" checks out branch code (gh pr checkout)")
+			case gitMoves.MatchString(s.Run):
+				review = append(review, at+" runs git to get code; a static read cannot decide whose")
 			}
 			// A github-script step runs its script as JavaScript: event text
 			// there is the same injection. Event text in any other input
 			// depends on what the action does with it.
-			for key, v := range s.With {
+			for _, key := range slices.Sorted(maps.Keys(s.With)) {
+				v := s.With[key]
 				val, _ := v.(string)
+				isScript := strings.HasPrefix(s.Uses, "actions/github-script") && key == "script"
 				for _, m := range exprRe.FindAllStringSubmatch(val, -1) {
+					if isScript && !eventText.MatchString(m[1]) && indirect.MatchString(m[1]) {
+						review = append(review, at+" puts "+oneLine(m[1])+" in a script; a static read cannot decide what it holds")
+					}
 					if !eventText.MatchString(m[1]) || safeEvent.MatchString(m[1]) {
 						continue
 					}
-					if strings.HasPrefix(s.Uses, "actions/github-script") && key == "script" {
+					if isScript {
 						bad = append(bad, at+" puts "+oneLine(m[1])+" in a script")
 					} else if key != "ref" && key != "repository" {
 						review = append(review, at+" passes "+oneLine(m[1])+" to "+s.Uses+" (with: "+key+"); a static read cannot decide")

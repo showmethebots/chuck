@@ -82,6 +82,7 @@ func good() fake {
 		"/repos/o/r/rulesets/3?includes_parents=true":             tagRuleset,
 		"/repos/o/r/codeowners/errors?ref=main":                   `{"errors":[]}`,
 		"/repos/o/r/actions/secrets":                              `{"total_count":0}`,
+		"/repos/o/r/actions/organization-secrets":                 `{"total_count":0}`,
 		"/repos/o/r/environments?per_page=100":                    `{"environments":[{"name":"prod"}]}`,
 		"/repos/o/r/environments/prod/secrets":                    `{"total_count":1}`,
 		"/repos/o/r/environments/prod/deployment-branch-policies": `{"branch_policies":[{"name":"main","type":"branch"}]}`,
@@ -350,9 +351,19 @@ func TestGlobs(t *testing.T) {
 			t.Errorf("codeowners %q on %q = %v", tc.pat, tc.path, got)
 		}
 	}
-	if !refGlob("refs/heads/builders/**").MatchString("refs/heads/builders/a/b") ||
-		refGlob("refs/heads/*").MatchString("refs/heads/a/b") {
-		t.Error("ref globs")
+	for _, tc := range []struct {
+		pat, ref string
+		want     bool
+	}{
+		{"refs/heads/b/**/*", "refs/heads/b/x", true},
+		{"refs/heads/b/**/*", "refs/heads/b/a/x", true},
+		{"refs/heads/b/**", "refs/heads/b/x", true},
+		{"refs/heads/b/**", "refs/heads/b/a/x", false},
+		{"refs/heads/*", "refs/heads/a/b", false},
+	} {
+		if got := refGlob(tc.pat).MatchString(tc.ref); got != tc.want {
+			t.Errorf("ruleset %q on %q = %v", tc.pat, tc.ref, got)
+		}
 	}
 	for _, p := range []string{"*", ".claude/**", "go.mod", "**/package.json"} {
 		if !coGlob(p).MatchString(probePath(p)) {
@@ -469,6 +480,95 @@ func TestEventTextInOtherForms(t *testing.T) {
 		f.file(".github/workflows/ci.yml", "on: issue_comment\npermissions:\n  contents: read\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: echo '${{ "+expr+" }}'\n")
 		if got := status(Run(context.Background(), f, opts(t)), "workflows: privileged triggers"); got != Miss {
 			t.Errorf("%s: %s", expr, got)
+		}
+	}
+}
+
+// wf is a workflow with read scope and one job holding the steps.
+func wf(on, steps string) string {
+	return "on: " + on + "\npermissions:\n  contents: read\njobs:\n  j:\n    runs-on: x\n    steps:\n" + steps
+}
+
+func TestCIOnPushIsRequired(t *testing.T) {
+	for _, tc := range []struct{ on, want string }{
+		{"push", Miss},
+		{"[push]", Miss},
+		{"\n  push:\n    branches: ['**']", Miss},
+		{"\n  push:\n    branches: ['builders/**']", Miss},
+		{"\n  push:\n    branches: ['builders/tinker/9*']", Review},
+		{"\n  push:\n    branches-ignore: [main]", Review},
+		{"\n  push:\n    paths: ['**.go']", Review},
+		{"\n  push:\n    branches: [main]", Pass},
+		{"\n  push:\n    branches: ['release/**']", Pass},
+		{"\n  push:\n    tags: ['v*']", Pass},
+	} {
+		f := good()
+		f.file(".github/workflows/ci.yml", wf(tc.on, "      - run: make lint\n"))
+		if got := status(Run(context.Background(), f, opts(t)), "required checks"); got != tc.want {
+			t.Errorf("on %q: %s, want %s", tc.on, got, tc.want)
+		}
+	}
+}
+
+func TestIndirectAndCheckoutCases(t *testing.T) {
+	for _, tc := range []struct{ name, yml, want string }{
+		{"review body", wf("pull_request_review", "      - run: echo \"${{ github.event.review.body }}\"\n"), Miss},
+		{"review comment", wf("pull_request_review_comment", "      - run: echo \"${{ github.event.comment.body }}\"\n"), Miss},
+		{"gh pr checkout", wf("issue_comment", "      - run: gh pr checkout ${{ github.event.issue.number }} && make test\n"), Miss},
+		{"git fetch of a pull ref", wf("issue_comment", "      - run: git fetch origin pull/1/head\n"), Review},
+		{"env expression", wf("issues", "      - run: echo \"${{ env.TITLE }}\"\n"), Review},
+		{"step output", wf("issues", "      - run: echo ${{ steps.a.outputs.title }}\n"), Review},
+		{"needs output in a script", wf("issues", "      - uses: actions/github-script@abc\n        with:\n          script: f('${{ needs.a.outputs.title }}')\n"), Review},
+		{"toJson as GitHub spells it", wf("issues", "      - run: echo '${{ toJson(github) }}'\n"), Miss},
+		{"an env variable read by the shell", wf("issues", "      - run: echo \"$TITLE\"\n"), Pass},
+	} {
+		f := good()
+		f.file(".github/workflows/ci.yml", tc.yml)
+		if got := status(Run(context.Background(), f, opts(t)), "workflows: privileged triggers"); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestWhatCannotBeSeenNeverPasses(t *testing.T) {
+	const lock = "/repos/o/r/rulesets/2?includes_parents=true"
+	exclude := func(more string) string {
+		return strings.Replace(lockRuleset, `"~DEFAULT_BRANCH",`, `"~DEFAULT_BRANCH",`+more+`,`, 1)
+	}
+	for _, tc := range []struct {
+		name  string
+		edit  func(f fake)
+		check string
+		want  string
+	}{
+		{"bypass list hidden", func(f fake) { f[lock] = strings.Replace(lockRuleset, `,"bypass_actors":[]`, "", 1) }, "builder bypass", Review},
+		{"top-level branches left out", func(f fake) { f[lock] = exclude(`"refs/heads/*"`) }, "branch locks", Miss},
+		{"a tree left out", func(f fake) { f[lock] = exclude(`"refs/heads/dev/**/*"`) }, "branch locks", Review},
+		{"no lock includes every branch", func(f fake) {
+			f[lock] = strings.Replace(lockRuleset, `"~ALL"`, `"refs/heads/doctor-probe","refs/heads/**/doctor-probe*","refs/heads/doctor-probe/*"`, 1)
+		}, "branch locks", Review},
+		{"left out but locked by another", func(f fake) {
+			f[lock] = exclude(`"refs/heads/claude/**"`)
+			f["/repos/o/r/rulesets?includes_parents=true&per_page=100"] = `[{"id":1},{"id":2},{"id":3},{"id":4}]`
+			f["/repos/o/r/rulesets/4?includes_parents=true"] = strings.Replace(lockRuleset,
+				`"include":["~ALL"],"exclude":["~DEFAULT_BRANCH","refs/heads/builders/tinker/**"]`, `"include":["refs/heads/claude/**"],"exclude":[]`, 1)
+		}, "branch locks", Pass},
+		{"a builder chuck.yaml does not list", func(f fake) {
+			f.file(".claude/loop.json", strings.Replace(loopJSON, `"tinker"`, `"tinker", "ghost"`, 1))
+		}, "builder bypass", Review},
+		{"risk paths unknown", func(f fake) { delete(f, "/repos/o/r/contents/.claude/loop.json?ref=main") }, "CODEOWNERS gate paths", Review},
+		{"organization secret", func(f fake) { f["/repos/o/r/actions/organization-secrets"] = `{"total_count":1}` }, "secrets", Miss},
+		{"organization secrets unreadable", func(f fake) { delete(f, "/repos/o/r/actions/organization-secrets") }, "secrets", Miss},
+		{"a user's repo has no organization secrets", func(f fake) {
+			f["/repos/o/r"] = `{"default_branch":"main","owner":{"type":"User"}}`
+			delete(f, "/repos/o/r/actions/organization-secrets")
+		}, "secrets", Pass},
+	} {
+		f := good()
+		tc.edit(f)
+		rep := Run(context.Background(), f, opts(t))
+		if got := status(rep, tc.check); got != tc.want {
+			t.Errorf("%s: %s, want %s; %+v", tc.name, got, tc.want, rep.Rows)
 		}
 	}
 }

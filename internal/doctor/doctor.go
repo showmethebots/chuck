@@ -149,6 +149,9 @@ type run struct {
 	rep  *Report
 	repo struct {
 		DefaultBranch string `json:"default_branch"`
+		Owner         struct {
+			Type string `json:"type"`
+		} `json:"owner"`
 	}
 	loop     *config.Loop
 	sets     []ruleset

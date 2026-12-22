@@ -7,7 +7,8 @@
 //
 //	chuck run       start the server (default)
 //	chuck validate [loop.json ...]  check config/chuck.yaml and any loop.json files given, then exit
-//	chuck repo doctor owner/repo     read a repo and say whether it is ready for chuck (#96), then exit
+//	chuck repo doctor --code-owner <login> owner/repo
+//	                                 read a repo and say whether it is ready for chuck (#96), then exit
 //
 // Environment, read from the process and then from ./.env if it exists. A
 // variable already set in the process wins over the same one in .env.

@@ -25,7 +25,10 @@ type ruleset struct {
 		Type       string          `json:"type"`
 		Parameters json.RawMessage `json:"parameters"`
 	} `json:"rules"`
-	BypassActors []struct {
+	// BypassActors is nil when GitHub leaves the list out, which it does
+	// for a caller without write access to the ruleset. That is not the
+	// same as an empty list.
+	BypassActors *[]struct {
 		ActorID   int64  `json:"actor_id"`
 		ActorType string `json:"actor_type"`
 	} `json:"bypass_actors"`
@@ -72,15 +75,17 @@ func (r *run) readRulesets() {
 	r.setsOK = true
 }
 
-// refGlob compiles a ruleset ref pattern: ** crosses "/", * and ? do not.
+// refGlob compiles a ruleset ref pattern as GitHub matches it (fnmatch with
+// FNM_PATHNAME): "**/" is zero or more directories, and every other * or ?
+// stays inside one segment, a trailing ** included.
 func refGlob(p string) *regexp.Regexp {
 	var b strings.Builder
 	b.WriteString("^")
 	for i := 0; i < len(p); i++ {
 		switch {
-		case strings.HasPrefix(p[i:], "**"):
-			b.WriteString(".*")
-			i++
+		case strings.HasPrefix(p[i:], "**/") && (i == 0 || p[i-1] == '/'):
+			b.WriteString("(?:[^/]*/)*")
+			i += 2
 		case p[i] == '*':
 			b.WriteString("[^/]*")
 		case p[i] == '?':
@@ -226,7 +231,7 @@ func (r *run) flag(check string, ok bool, missDetail string) {
 	r.miss(check, missDetail, FixAdmin)
 }
 
-// pullJob is one job a pull request runs.
+// pullJob is one job that reports on a pull request's head.
 type pullJob struct {
 	file, name  string
 	conditional bool
@@ -258,7 +263,7 @@ func (r *run) checkRequiredChecks() {
 	slices.Sort(missing)
 	switch {
 	case len(missing) > 0:
-		r.miss("required checks", "a pull request runs "+strings.Join(missing, ", ")+" but no ruleset requires it from GitHub Actions", FixAdmin)
+		r.miss("required checks", "a pull request's head runs "+strings.Join(missing, ", ")+" but no ruleset requires it from GitHub Actions", FixAdmin)
 	case len(review)+len(unknown) > 0:
 		r.add("required checks", Review, strings.Join(append(review, unknown...), "; "), FixAdmin)
 	default:
@@ -272,7 +277,7 @@ func (r *run) laneProbes() (open, locked []string) {
 	for _, l := range r.lanes {
 		open = append(open, "refs/heads/"+l+"doctor-probe")
 	}
-	locked = []string{"refs/heads/doctor-probe/x"}
+	locked = []string{"refs/heads/doctor-probe", "refs/heads/doctor-probe/x"}
 	for _, l := range r.lanes {
 		dir := strings.TrimSuffix(l, "/")
 		if i := strings.LastIndex(dir, "/"); i >= 0 {
@@ -285,21 +290,78 @@ func (r *run) laneProbes() (open, locked []string) {
 	return open, locked
 }
 
+// lockGap says why the lock on typ may leave branches open that the probes
+// did not try, or "" when it does not. A lock is whole when a ruleset with it
+// includes every branch and leaves out only the default branch, builder
+// lanes, and patterns another lock names.
+func (r *run) lockGap(typ string) string {
+	var locks []ruleset
+	named := map[string]bool{}
+	for _, rs := range r.sets {
+		if rs.Enforcement != "active" || rs.Target != "branch" || rs.Conditions.RefName == nil {
+			continue
+		}
+		for _, rule := range rs.Rules {
+			if rule.Type != typ {
+				continue
+			}
+			locks = append(locks, rs)
+			if len(rs.Conditions.RefName.Exclude) == 0 {
+				for _, p := range rs.Conditions.RefName.Include {
+					named[p] = true
+				}
+			}
+			break
+		}
+	}
+	var open []string
+	everything := false
+	for _, rs := range locks {
+		c := rs.Conditions.RefName
+		if !slices.Contains(c.Include, "~ALL") && !slices.Contains(c.Include, "refs/heads/**/*") {
+			continue
+		}
+		everything = true
+		var out []string
+		for _, p := range c.Exclude {
+			inLane := slices.ContainsFunc(r.lanes, func(l string) bool { return strings.HasPrefix(p, "refs/heads/"+l) })
+			if p != "~DEFAULT_BRANCH" && p != r.defaultRef() && !named[p] && !inLane {
+				out = append(out, p)
+			}
+		}
+		if len(out) == 0 {
+			return ""
+		}
+		open = append(open, out...)
+	}
+	if !everything {
+		return "no " + typ + " lock includes every branch"
+	}
+	slices.Sort(open)
+	return "the " + typ + " lock also leaves out " + strings.Join(slices.Compact(open), ", ")
+}
+
 func (r *run) checkLocks() {
 	if !r.setsOK {
 		return
 	}
-	if r.loop == nil || (len(r.loop.Builders) > 0 && r.opt.Chuck == nil) {
-		// The lanes come from the builders loop.json names; without them
-		// neither check can say anything.
-		why := "builder lanes are unknown until loop.json passes chuck validate"
+	// The lanes come from the builders loop.json names; without every one of
+	// them the lock check can say nothing.
+	why := ""
+	switch {
+	case r.loop == nil:
+		why = "builder lanes are unknown until loop.json passes chuck validate"
+	case len(r.builders) < len(r.loop.Builders):
+		why = "loop.json names a builder that chuck.yaml does not list, so its lane and App are unknown"
+	}
+	if why != "" {
 		r.add("branch locks", Review, why, FixWriter)
-		r.add("builder bypass", Review, why, FixWriter)
 		r.tagLock()
+		r.checkBypass(why)
 		return
 	}
 	open, locked := r.laneProbes()
-	var bad []string
+	var bad, unsure []string
 	for _, ref := range locked {
 		for _, typ := range []string{"creation", "update"} {
 			if _, ok := r.rulesFor(typ, "branch", ref); !ok {
@@ -314,20 +376,38 @@ func (r *run) checkLocks() {
 			}
 		}
 	}
-	if len(bad) > 0 {
+	for _, typ := range []string{"creation", "update"} {
+		if g := r.lockGap(typ); g != "" {
+			unsure = append(unsure, g)
+		}
+	}
+	switch {
+	case len(bad) > 0:
 		r.miss("branch locks", strings.Join(bad, "; "), FixAdmin)
-	} else {
+	case len(unsure) > 0:
+		r.add("branch locks", Review, strings.Join(unsure, "; "), FixAdmin)
+	default:
 		r.pass("branch locks", fmt.Sprintf("every other branch locked; %d builder lanes open", len(open)))
 	}
 
 	r.tagLock()
+	r.checkBypass("")
+}
 
-	var byp []string
+// checkBypass misses on a builder App a ruleset lets through. unknown says
+// why not every builder is known, which leaves the row a review.
+func (r *run) checkBypass(unknown string) {
+	const c = "builder bypass"
+	var byp, hidden []string
 	for _, rs := range r.sets {
 		if rs.Enforcement != "active" {
 			continue
 		}
-		for _, a := range rs.BypassActors {
+		if rs.BypassActors == nil {
+			hidden = append(hidden, fmt.Sprintf("%q", rs.Name))
+			continue
+		}
+		for _, a := range *rs.BypassActors {
 			for _, b := range r.builders {
 				if a.ActorType == "Integration" && a.ActorID == b.AppID {
 					byp = append(byp, fmt.Sprintf("builder %s can bypass ruleset %q", b.Name, rs.Name))
@@ -335,10 +415,15 @@ func (r *run) checkLocks() {
 			}
 		}
 	}
-	if len(byp) > 0 {
-		r.miss("builder bypass", strings.Join(byp, "; "), FixAdmin)
-	} else {
-		r.pass("builder bypass", "no active ruleset a builder App can bypass")
+	switch {
+	case len(byp) > 0:
+		r.miss(c, strings.Join(byp, "; "), FixAdmin)
+	case unknown != "":
+		r.add(c, Review, unknown, FixWriter)
+	case len(hidden) > 0:
+		r.add(c, Review, "GitHub hides the bypass list from a caller without write access to the ruleset: "+strings.Join(hidden, ", "), FixAdmin)
+	default:
+		r.pass(c, "no active ruleset a builder App can bypass")
 	}
 }
 

@@ -179,9 +179,12 @@ func (r *run) checkCodeowners() {
 			unowned = append(unowned, g)
 		}
 	}
-	if len(unowned) > 0 {
+	switch {
+	case len(unowned) > 0:
 		r.miss(c+" gate paths", fmt.Sprintf("the %s gate needs @%s to own %s", r.gate, owner, strings.Join(unowned, ", ")), FixWriter)
-	} else {
+	case r.gate == GateChuck && r.loop == nil:
+		r.add(c+" gate paths", Review, "the repo's risk_paths are unknown until loop.json passes chuck validate", FixWriter)
+	default:
 		r.pass(c+" gate paths", fmt.Sprintf("@%s owns %s", owner, strings.Join(r.gatePaths(), ", ")))
 	}
 }
