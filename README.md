@@ -122,8 +122,10 @@ Create and install it once, as an owner of the organization:
    create it there by hand with the manifest's permissions and no webhook.
 2. In the App's settings, turn on **Enable Device Flow**, leave user token
    expiration on, and generate a client secret.
-3. Do not generate a private key. If one exists, keep it offline: GitHub's
-   docs say an App's only key can be deleted only after another is made.
+3. Do not generate a private key unless GitHub will not install the App
+   without one. If one exists, never give it to chuck, and keep it offline:
+   GitHub's docs say an App's only key can be deleted only after another is
+   made.
 4. Install the App on the organization, for all repositories.
 5. Set `CHUCK_SETUP_CLIENT_ID` and `CHUCK_SETUP_CLIENT_SECRET`, the values
    `setup_app` in `config/chuck.yaml` names. The loop does not wait for
