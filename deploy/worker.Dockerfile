@@ -23,7 +23,8 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w" -o /out/chuck-worker ./cmd/chuck-worker
 
 FROM node:24-trixie-slim
-ARG CLAUDE_CODE_VERSION=2.1.296
+# Opus 5.6 and Sonnet 5.6 need 2.1.354 or later.
+ARG CLAUDE_CODE_VERSION=2.1.355
 ARG PLAYWRIGHT_VERSION=1.65.2
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN apt-get update \
