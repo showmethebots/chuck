@@ -2,7 +2,7 @@
 // docs/superpowers/specs/2026-11-03-delivery-loop-design.md. chuck serves
 // /healthz and stores signed GitHub deliveries; the loop itself (the
 // executor and the tick in internal/engine) and the dashboard turn on only
-// when every ${VAR} config/chuck.yaml names is set. Until then deliveries are stored
+// when every ${VAR} config/chuck.yaml names outside setup_app is set. Until then deliveries are stored
 // as handled and nothing acts on them.
 //
 //	chuck run       start the server (default)
@@ -36,7 +36,7 @@
 //	                           launch escalates
 //
 // config/chuck.yaml names the rest as ${VAR} references, and the loop is on
-// only when all of them are set. docs/phase-0-human-steps.md sets them in
+// only when all of them outside setup_app are set. docs/phase-0-human-steps.md sets them in
 // production.
 //
 //	GITHUB_APP_ID              the loop's GitHub App (apps[].app_id)
@@ -249,7 +249,7 @@ func runServer(ctx context.Context, log *slog.Logger, getenv func(string) string
 }
 
 // newEngine builds the loop from config/chuck.yaml once every reference in
-// it resolves, OAuth ones included, so the loop never runs half
+// it outside setup_app resolves, OAuth ones included, so the loop never runs half
 // configured. With any unset or malformed it returns nil and logs which
 // (never a value): /healthz and the webhook keep serving either way. The
 // workers come with it when a launcher is configured.

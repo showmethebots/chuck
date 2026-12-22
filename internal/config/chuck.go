@@ -22,7 +22,8 @@ import (
 const ChuckFile = "chuck.yaml"
 
 // Chuck is config/chuck.yaml. String fields may hold ${VAR} references,
-// which stay unresolved until Resolve: `chuck validate` checks the file in
+// which stay unresolved until Resolve (ResolveSetupApp for setup_app):
+// `chuck validate` checks the file in
 // CI, where none of the secrets exist.
 type Chuck struct {
 	Humans           []Human   `yaml:"humans"`
@@ -32,7 +33,8 @@ type Chuck struct {
 	Spend            Spend     `yaml:"spend"`
 	Tick             Duration  `yaml:"tick"`
 	WebhookRetention Duration  `yaml:"webhook_retention"`
-	// SetupApp is nil until the chuck-setup App is configured.
+	// SetupApp is nil when chuck.yaml has no setup_app section, and on
+	// Resolve's copy. ResolveSetupApp says whether the App is configured.
 	SetupApp *SetupApp `yaml:"setup_app"`
 }
 
@@ -382,7 +384,8 @@ func checkAppID(p *problems, at, v string) {
 // Resolve returns a copy of c with every ${VAR} replaced from getenv. An
 // unset or empty variable is an error, and every one is reported. The
 // resolved values are checked too: app_id is a positive integer and
-// private_key is a PEM private key.
+// private_key is a PEM private key. setup_app is left out: the copy's
+// SetupApp is nil (see ResolveSetupApp).
 func (c *Chuck) Resolve(getenv func(string) string) (*Chuck, error) {
 	var p problems
 	sub := func(at, v string) string {

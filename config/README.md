@@ -34,8 +34,8 @@ a risk path, so a builder cannot turn it on itself. GitHub must let it
 through too: a repo whose ruleset requires a code-owner review of every
 file still waits for that review.
 
-chuck turns the loop on only when every `${VAR}` in `chuck.yaml` resolves,
-the OAuth ones included; until then it serves `/healthz`, stores webhook
+chuck turns the loop on only when every `${VAR}` in `chuck.yaml` outside
+`setup_app` resolves, the OAuth ones included; until then it serves `/healthz`, stores webhook
 deliveries as handled, and acts on none of them. Each tick it reads every
 installed repo's `loop.json` from the default branch: a repo is in the
 loop exactly when that file exists, is valid, and names the repo's real

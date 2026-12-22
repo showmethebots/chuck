@@ -87,11 +87,19 @@ func (a *App) Apply(ctx context.Context, token string, fn func(context.Context, 
 	}
 	c := &Client{app: a, token: token}
 	defer func() {
+		p := recover()
 		c.token = ""
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
 		defer cancel()
 		if rerr := a.revoke(rctx, token); rerr != nil {
 			err = errors.Join(err, fmt.Errorf("%w (%w)", ErrNotRevoked, rerr))
+			if p != nil {
+				// A panic returns nothing, so say it in the panic.
+				p = fmt.Errorf("panic: %v; %w", p, err)
+			}
+		}
+		if p != nil {
+			panic(p)
 		}
 	}()
 	if err := a.configured(); err != nil {

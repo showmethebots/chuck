@@ -301,3 +301,15 @@ func TestCannotMintInstallationTokens(t *testing.T) {
 		t.Fatal("checked no files")
 	}
 }
+
+func TestApplyPanicReportsFailedRevoke(t *testing.T) {
+	f := &fake{revokeStatus: http.StatusInternalServerError}
+	a, _ := newApp(t, f)
+	defer func() {
+		err, ok := recover().(error)
+		if !ok || !errors.Is(err, ErrNotRevoked) || !strings.Contains(err.Error(), "boom") {
+			t.Errorf("panic value %v", err)
+		}
+	}()
+	_ = a.Apply(context.Background(), "ghu_t", func(context.Context, *Client) error { panic("boom") })
+}

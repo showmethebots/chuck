@@ -3,7 +3,8 @@
 # "Config" section of docs/superpowers/specs/2026-11-03-delivery-loop-design.md.
 #
 # ${VAR} is the only substitution and resolves from the environment (Fly
-# secrets). private_key and oauth_client_secret may only be references.
+# secrets). private_key, oauth_client_secret and setup_app.client_secret
+# may only be references.
 
 # GitHub users chuck trusts, by numeric id (logins can be renamed).
 humans:
