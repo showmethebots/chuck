@@ -105,9 +105,10 @@ documents are current and which are history.
 ## Layout
 
 ```text
-cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check)
+cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96)
 cmd/chuck-worker/   the worker image's entrypoint: spec, token, clone, claude, verdict
 internal/config/    config/chuck.yaml and per-repo .claude/loop.json: strict decoding, validation
+internal/doctor/    `chuck repo doctor`: the read-only readiness checks, one row each, through a Reader (gh today)
 internal/loop/      the pure Transition function, stage prompts and verdict schemas
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist

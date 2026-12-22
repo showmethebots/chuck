@@ -1,0 +1,368 @@
+package doctor
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+type workflow struct {
+	Name        string         `yaml:"name"`
+	On          yaml.Node      `yaml:"on"`
+	Permissions yaml.Node      `yaml:"permissions"`
+	Jobs        map[string]job `yaml:"jobs"`
+}
+
+type job struct {
+	Name        string    `yaml:"name"`
+	If          yaml.Node `yaml:"if"`
+	Permissions yaml.Node `yaml:"permissions"`
+	Uses        string    `yaml:"uses"`
+	Strategy    yaml.Node `yaml:"strategy"`
+	Steps       []step    `yaml:"steps"`
+}
+
+type step struct {
+	Uses string         `yaml:"uses"`
+	Run  string         `yaml:"run"`
+	With map[string]any `yaml:"with"`
+}
+
+// triggers is the events a workflow runs on, each with its config node.
+func (w *workflow) triggers() map[string]*yaml.Node {
+	out := map[string]*yaml.Node{}
+	switch w.On.Kind {
+	case yaml.ScalarNode:
+		out[w.On.Value] = nil
+	case yaml.SequenceNode:
+		for _, n := range w.On.Content {
+			out[n.Value] = nil
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(w.On.Content); i += 2 {
+			out[w.On.Content[i].Value] = w.On.Content[i+1]
+		}
+	}
+	return out
+}
+
+// workflows reads and parses every workflow on the default branch. A file
+// that does not parse is an error: nothing can be said of it.
+func (r *run) workflows() (map[string]*workflow, error) {
+	b, err := r.rd.Get(r.ctx, r.path("/contents/.github/workflows?ref=%s", url.QueryEscape(r.repo.DefaultBranch)))
+	if isNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var dir []struct {
+		Path string `json:"path"`
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(b, &dir); err != nil {
+		return nil, err
+	}
+	out := map[string]*workflow{}
+	for _, e := range dir {
+		if e.Type != "file" || !(strings.HasSuffix(e.Path, ".yml") || strings.HasSuffix(e.Path, ".yaml")) {
+			continue
+		}
+		f := r.file(e.Path)
+		if f.err != nil || !f.found {
+			return nil, fmt.Errorf("read %s", e.Path)
+		}
+		var w workflow
+		if err := yaml.Unmarshal(f.data, &w); err != nil {
+			return nil, fmt.Errorf("parse %s", e.Path)
+		}
+		out[e.Path] = &w
+	}
+	return out, nil
+}
+
+func jobName(id string, j job) string {
+	if j.Name != "" {
+		return j.Name
+	}
+	return id
+}
+
+// pullRequestJobs are the jobs a pull request runs, by check name.
+// unknown names what could not be decided: a matrix or reusable job, or
+// a name built from an expression.
+func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
+	wfs, err := r.workflows()
+	if err != nil {
+		return nil, nil, err
+	}
+	for path, w := range wfs {
+		t := w.triggers()
+		_, pr := t["pull_request"]
+		_, prt := t["pull_request_target"]
+		if !pr && !prt {
+			continue
+		}
+		for id, j := range w.Jobs {
+			name := jobName(id, j)
+			if j.Uses != "" || j.Strategy.Kind != 0 || strings.Contains(name, "${{") {
+				unknown = append(unknown, path+": job "+id+" has a name a static read cannot decide (reusable, matrix or expression)")
+				continue
+			}
+			jobs = append(jobs, pullJob{file: path, name: name, conditional: j.If.Kind != 0})
+		}
+	}
+	slices.Sort(unknown)
+	return jobs, unknown, nil
+}
+
+func (r *run) checkSecrets() {
+	const c = "secrets"
+	b, err := r.rd.Get(r.ctx, r.path("/actions/secrets"))
+	var s struct {
+		Total int `json:"total_count"`
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &s)
+	}
+	if err != nil {
+		r.miss(c, readErr("the repository secrets", err), FixAdmin)
+		return
+	}
+	if s.Total > 0 {
+		r.miss(c, fmt.Sprintf("%d repository secrets; move each into an environment limited to %s", s.Total, r.repo.DefaultBranch), FixAdmin)
+		return
+	}
+	b, err = r.rd.Get(r.ctx, r.path("/environments?per_page=100"))
+	var envs struct {
+		Environments []struct {
+			Name string `json:"name"`
+		} `json:"environments"`
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &envs)
+	}
+	if err != nil {
+		r.miss(c, readErr("the environments", err), FixAdmin)
+		return
+	}
+	var bad []string
+	for _, e := range envs.Environments {
+		en := url.PathEscape(e.Name)
+		b, err := r.rd.Get(r.ctx, r.path("/environments/%s/secrets", en))
+		var es struct {
+			Total int `json:"total_count"`
+		}
+		if err == nil {
+			err = json.Unmarshal(b, &es)
+		}
+		if err != nil {
+			r.miss(c, readErr("environment "+e.Name+"'s secrets", err), FixAdmin)
+			return
+		}
+		if es.Total == 0 {
+			continue
+		}
+		b, err = r.rd.Get(r.ctx, r.path("/environments/%s/deployment-branch-policies", en))
+		var pol struct {
+			Policies []struct {
+				Name string `json:"name"`
+				Type string `json:"type"`
+			} `json:"branch_policies"`
+		}
+		if err == nil {
+			err = json.Unmarshal(b, &pol)
+		}
+		if err != nil || len(pol.Policies) != 1 || pol.Policies[0].Name != r.repo.DefaultBranch ||
+			(pol.Policies[0].Type != "" && pol.Policies[0].Type != "branch") {
+			bad = append(bad, e.Name)
+		}
+	}
+	if len(bad) > 0 {
+		r.miss(c, "environments with secrets not limited to "+r.repo.DefaultBranch+" alone: "+strings.Join(bad, ", "), FixAdmin)
+		return
+	}
+	r.pass(c, "no repository secrets; every environment with secrets is limited to "+r.repo.DefaultBranch)
+}
+
+// privilegedTriggers run in the base repo's context on events anyone can
+// cause.
+var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "repository_dispatch"}
+
+var (
+	exprRe = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
+	// eventText is an expression that carries text someone else wrote.
+	eventText = regexp.MustCompile(`github\.event\.|github\.head_ref|github\.event_path|inputs\.`)
+	// safeEvent is the few event fields that are numbers.
+	safeEvent  = regexp.MustCompile(`^\s*github\.event\.(?:pull_request\.number|issue\.number|number|workflow_run\.id)\s*$`)
+	branchCode = regexp.MustCompile(`head|merge|pull_request|workflow_run|github\.ref|client_payload|inputs\.|issue|comment`)
+)
+
+func writeScopes(n yaml.Node) (scopes []string) {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if n.Value == "write-all" {
+			return []string{"write-all"}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i+1].Value == "write" {
+				scopes = append(scopes, n.Content[i].Value)
+			}
+		}
+	}
+	return scopes
+}
+
+// defaultOnly says a workflow runs only on the default branch.
+func defaultOnly(w *workflow, def string) bool {
+	for name, n := range w.triggers() {
+		switch name {
+		case "schedule", "workflow_call", "release":
+		case "push":
+			if n == nil || n.Kind != yaml.MappingNode {
+				return false
+			}
+			var cfg struct {
+				Branches []string `yaml:"branches"`
+				Tags     []string `yaml:"tags"`
+			}
+			if n.Decode(&cfg) != nil || len(cfg.Tags) > 0 || len(cfg.Branches) != 1 || cfg.Branches[0] != def {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (r *run) checkWorkflows() {
+	const scope, trig = "workflows: token scope", "workflows: privileged triggers"
+	wfs, err := r.workflows()
+	if err != nil {
+		r.miss(scope, readErr("the workflows", err), FixAdmin)
+		r.miss(trig, readErr("the workflows", err), FixAdmin)
+		return
+	}
+	defWrite := false
+	if b, err := r.rd.Get(r.ctx, r.path("/actions/permissions/workflow")); err == nil {
+		var p struct {
+			Default string `json:"default_workflow_permissions"`
+		}
+		defWrite = json.Unmarshal(b, &p) != nil || p.Default != "read"
+	} else {
+		defWrite = true // unreadable: assume the wide default
+	}
+	paths := make([]string, 0, len(wfs))
+	for p := range wfs {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+
+	var wide, wideReview, danger, dangerReview []string
+	for _, p := range paths {
+		w := wfs[p]
+		ids := make([]string, 0, len(w.Jobs))
+		for id := range w.Jobs {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			j := w.Jobs[id]
+			perms := w.Permissions
+			if j.Permissions.Kind != 0 {
+				perms = j.Permissions
+			}
+			var ws []string
+			if perms.Kind == 0 {
+				if defWrite {
+					ws = []string{"the repo's default token scope is write"}
+				}
+			} else {
+				ws = writeScopes(perms)
+			}
+			if len(ws) == 0 || defaultOnly(w, r.repo.DefaultBranch) {
+				continue
+			}
+			msg := fmt.Sprintf("%s job %s: %s", p, id, strings.Join(ws, ", "))
+			if j.If.Kind != 0 && strings.Contains(j.If.Value, "github.ref") {
+				wideReview = append(wideReview, msg+" (its if mentions the ref; a static read cannot decide)")
+			} else {
+				wide = append(wide, msg)
+			}
+		}
+		for _, t := range privilegedTriggers {
+			if _, ok := w.triggers()[t]; !ok {
+				continue
+			}
+			bad, rev := privilegedProblems(w)
+			for _, m := range bad {
+				danger = append(danger, p+": "+m)
+			}
+			for _, m := range rev {
+				dangerReview = append(dangerReview, p+": "+m)
+			}
+			break
+		}
+	}
+	r.settle(scope, "no job that can run on another ref holds write or id-token", wide, wideReview)
+	r.settle(trig, "no privileged-trigger workflow checks out branch code or puts event text in a shell", danger, dangerReview)
+}
+
+// settle turns lists of misses and reviews into one row.
+func (r *run) settle(check, ok string, miss, review []string) {
+	switch {
+	case len(miss) > 0:
+		r.miss(check, strings.Join(miss, "; "), FixWriter)
+	case len(review) > 0:
+		r.add(check, Review, strings.Join(review, "; "), FixWriter)
+	default:
+		r.pass(check, ok)
+	}
+}
+
+// privilegedProblems reads a privileged-trigger workflow's steps.
+func privilegedProblems(w *workflow) (bad, review []string) {
+	ids := make([]string, 0, len(w.Jobs))
+	for id := range w.Jobs {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		j := w.Jobs[id]
+		if j.Uses != "" {
+			review = append(review, "job "+id+" calls a reusable workflow")
+		}
+		for i, s := range j.Steps {
+			at := fmt.Sprintf("job %s step %d", id, i+1)
+			if strings.HasPrefix(s.Uses, "./") {
+				review = append(review, at+" runs a local action from the checkout")
+			}
+			if strings.HasPrefix(s.Uses, "actions/checkout") {
+				for _, key := range []string{"ref", "repository"} {
+					v, _ := s.With[key].(string)
+					if !strings.Contains(v, "${{") {
+						continue
+					}
+					if branchCode.MatchString(v) {
+						bad = append(bad, at+" checks out branch code ("+key+": "+oneLine(v)+")")
+					} else {
+						review = append(review, at+" checks out a "+key+" a static read cannot decide")
+					}
+				}
+			}
+			for _, m := range exprRe.FindAllStringSubmatch(s.Run, -1) {
+				if eventText.MatchString(m[1]) && !safeEvent.MatchString(m[1]) {
+					bad = append(bad, at+" puts "+oneLine(m[1])+" in a shell")
+				}
+			}
+		}
+	}
+	return bad, review
+}
