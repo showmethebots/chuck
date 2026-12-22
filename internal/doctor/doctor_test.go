@@ -403,3 +403,42 @@ func TestCodeownersSingleStarDoesNotOwnBelow(t *testing.T) {
 		t.Fatalf(".github/* must not own .github/probe/x: %s", got)
 	}
 }
+
+func TestLoopProblemsNeverLeaveFalsePasses(t *testing.T) {
+	// No loop.json: the lanes are unknown, so lock and bypass rows are reviews.
+	f := good()
+	delete(f, "/repos/o/r/contents/.claude/loop.json?ref=main")
+	rep := Run(context.Background(), f, opts(t))
+	for _, c := range []string{"branch locks", "builder bypass"} {
+		if got := status(rep, c); got != Review {
+			t.Errorf("%s without loop.json: %s", c, got)
+		}
+	}
+	if status(rep, "tag lock") != Pass {
+		t.Error("tag lock does not depend on loop.json")
+	}
+	// A loop.json that parses but has the wrong default branch still names
+	// its builders, so the bypass check runs and finds the bypass.
+	f = good()
+	f.file(".claude/loop.json", strings.Replace(loopJSON, `"default_branch": "main"`, `"default_branch": "trunk"`, 1))
+	f["/repos/o/r/rulesets/2?includes_parents=true"] = strings.Replace(lockRuleset, `"bypass_actors":[]`, `"bypass_actors":[{"actor_id":5,"actor_type":"Integration"}]`, 1)
+	rep = Run(context.Background(), f, opts(t))
+	if status(rep, "loop.json") != Miss || status(rep, "builder bypass") != Miss {
+		t.Errorf("%+v", rep.Rows)
+	}
+}
+
+func TestPullRequestSafeBaseCheckoutAndFilters(t *testing.T) {
+	f := good()
+	f.file(".github/workflows/ci.yml", "on: pull_request_target\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@abc\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n")
+	rep := Run(context.Background(), f, opts(t))
+	if got := status(rep, "workflows: privileged triggers"); got != Pass {
+		t.Errorf("base checkout: %s", got)
+	}
+	f = good()
+	f.file(".github/workflows/ci.yml", "on:\n  pull_request:\n    paths: ['**.go']\npermissions:\n  contents: read\njobs:\n  extra:\n    runs-on: x\n    steps:\n      - run: echo\n")
+	rep = Run(context.Background(), f, opts(t))
+	if got := status(rep, "required checks"); got != Review {
+		t.Errorf("path-filtered job: %s", got)
+	}
+}

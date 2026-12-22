@@ -103,8 +103,8 @@ func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
 	}
 	for path, w := range wfs {
 		t := w.triggers()
-		_, pr := t["pull_request"]
-		_, prt := t["pull_request_target"]
+		prNode, pr := t["pull_request"]
+		prtNode, prt := t["pull_request_target"]
 		if !pr && !prt {
 			continue
 		}
@@ -114,7 +114,7 @@ func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
 				unknown = append(unknown, path+": job "+id+" has a name a static read cannot decide (reusable, matrix or expression)")
 				continue
 			}
-			jobs = append(jobs, pullJob{file: path, name: name, conditional: j.If.Kind != 0})
+			jobs = append(jobs, pullJob{file: path, name: name, conditional: j.If.Kind != 0 || filtered(prNode) || filtered(prtNode)})
 		}
 	}
 	slices.Sort(unknown)
@@ -200,7 +200,8 @@ var (
 	eventText = regexp.MustCompile(`github\.event\.|github\.head_ref|github\.event_path|inputs\.`)
 	// safeEvent is the few event fields that are numbers.
 	safeEvent  = regexp.MustCompile(`^\s*github\.event\.(?:pull_request\.number|issue\.number|number|workflow_run\.id)\s*$`)
-	branchCode = regexp.MustCompile(`head|merge|pull_request|workflow_run|github\.ref|client_payload|inputs\.|issue|comment`)
+	safeRef    = regexp.MustCompile(`^\s*\$\{\{\s*(?:github\.sha|github\.base_ref|github\.event\.pull_request\.base\.(?:sha|ref)|github\.event\.repository\.default_branch)\s*\}\}\s*$`)
+	branchCode = regexp.MustCompile(`head|merge|refs/pull|workflow_run|client_payload|inputs\.|issue|comment`)
 )
 
 func writeScopes(n yaml.Node) (scopes []string) {
@@ -347,7 +348,7 @@ func privilegedProblems(w *workflow) (bad, review []string) {
 			if strings.HasPrefix(s.Uses, "actions/checkout") {
 				for _, key := range []string{"ref", "repository"} {
 					v, _ := s.With[key].(string)
-					if !strings.Contains(v, "${{") {
+					if !strings.Contains(v, "${{") || safeRef.MatchString(v) {
 						continue
 					}
 					if branchCode.MatchString(v) {
@@ -381,4 +382,19 @@ func privilegedProblems(w *workflow) (bad, review []string) {
 		}
 	}
 	return bad, review
+}
+
+// filtered says a trigger's config narrows which pull requests run the
+// workflow, so a job in it may never report on some of them.
+func filtered(n *yaml.Node) bool {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		switch n.Content[i].Value {
+		case "paths", "paths-ignore", "branches", "branches-ignore", "types":
+			return true
+		}
+	}
+	return false
 }

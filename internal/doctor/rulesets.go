@@ -289,6 +289,15 @@ func (r *run) checkLocks() {
 	if !r.setsOK {
 		return
 	}
+	if r.loop == nil || (len(r.loop.Builders) > 0 && r.opt.Chuck == nil) {
+		// The lanes come from the builders loop.json names; without them
+		// neither check can say anything.
+		why := "builder lanes are unknown until loop.json passes chuck validate"
+		r.add("branch locks", Review, why, FixWriter)
+		r.add("builder bypass", Review, why, FixWriter)
+		r.tagLock()
+		return
+	}
 	open, locked := r.laneProbes()
 	var bad []string
 	for _, ref := range locked {
@@ -311,17 +320,7 @@ func (r *run) checkLocks() {
 		r.pass("branch locks", fmt.Sprintf("every other branch locked; %d builder lanes open", len(open)))
 	}
 
-	var tags []string
-	for _, typ := range []string{"creation", "update", "deletion"} {
-		if _, ok := r.rulesFor(typ, "tag", "refs/tags/doctor-probe"); !ok {
-			tags = append(tags, typ)
-		}
-	}
-	if len(tags) > 0 {
-		r.miss("tag lock", "tags are not locked against "+strings.Join(tags, ", "), FixAdmin)
-	} else {
-		r.pass("tag lock", "")
-	}
+	r.tagLock()
 
 	var byp []string
 	for _, rs := range r.sets {
@@ -368,6 +367,14 @@ func (r *run) checkLoop() {
 		return
 	}
 	r.loop = l
+	if r.opt.Chuck != nil {
+		for _, name := range l.Builders {
+			if b, ok := r.opt.Chuck.Builder(name); ok {
+				r.builders = append(r.builders, b)
+				r.lanes = append(r.lanes, b.BranchPrefix)
+			}
+		}
+	}
 	var problems []string
 	if r.opt.Chuck != nil {
 		if err := r.opt.Chuck.CheckLoop(l); err != nil {
@@ -382,14 +389,20 @@ func (r *run) checkLoop() {
 		return
 	}
 	r.pass(c, "passes chuck validate")
-	if r.opt.Chuck != nil {
-		for _, name := range l.Builders {
-			if b, ok := r.opt.Chuck.Builder(name); ok {
-				r.builders = append(r.builders, b)
-				r.lanes = append(r.lanes, b.BranchPrefix)
-			}
-		}
-	}
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func (r *run) tagLock() {
+	var tags []string
+	for _, typ := range []string{"creation", "update", "deletion"} {
+		if _, ok := r.rulesFor(typ, "tag", "refs/tags/doctor-probe"); !ok {
+			tags = append(tags, typ)
+		}
+	}
+	if len(tags) > 0 {
+		r.miss("tag lock", "tags are not locked against "+strings.Join(tags, ", "), FixAdmin)
+	} else {
+		r.pass("tag lock", "")
+	}
+}
