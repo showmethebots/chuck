@@ -5,10 +5,11 @@ import (
 	"database/sql"
 )
 
-// SetItemTitle records an item's title as GitHub has it. It is display
-// text only, so it moves no state and no clock.
-func (s *Store) SetItemTitle(ctx context.Context, id int64, title string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE items SET title = ? WHERE id = ?`, title, id)
+// SetItemText records an item's title and criteria count as GitHub has them.
+// Both are display
+// only, so this moves no state and no clock.
+func (s *Store) SetItemText(ctx context.Context, id int64, title string, criteria int) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE items SET title = ?, criteria_count = ? WHERE id = ?`, title, criteria, id)
 	return oneRow(res, err)
 }
 

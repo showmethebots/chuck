@@ -109,6 +109,7 @@ type Item struct {
 	Kind          string // "issue" or "pr"
 	Number        int
 	Title         string
+	CriteriaCount int // AC-n lines in the issue body as last read; display only
 	IssueNumber   int // for a PR: the issue it serves
 	RatchetOf     int // for a ratchet issue: the issue it covers
 	State         string
@@ -229,10 +230,10 @@ func applyChange(ctx context.Context, tx *sql.Tx, at time.Time, c Change) (itemI
 		n := c.New
 		err = tx.QueryRowContext(ctx, `INSERT INTO items
 			(repo_id, kind, number, title, issue_number, ratchet_of, state, state_since,
-			 escalated_from, pending_stage, created_at, updated_at, builder)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			 escalated_from, pending_stage, created_at, updated_at, builder, criteria_count)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			n.RepoID, n.Kind, n.Number, n.Title, nullInt(n.IssueNumber), nullInt(n.RatchetOf),
-			c.To, ts(at), nullStr(c.EscalatedFrom), nullStr(c.PendingStage), ts(at), ts(at), nullStr(c.Builder),
+			c.To, ts(at), nullStr(c.EscalatedFrom), nullStr(c.PendingStage), ts(at), ts(at), nullStr(c.Builder), n.CriteriaCount,
 		).Scan(&itemID)
 		return itemID, nil, err
 	}
@@ -276,7 +277,7 @@ func (s *Store) RecordEffects(ctx context.Context, transitionID int64, effectsJS
 }
 
 const itemCols = `id, repo_id, kind, number, title, issue_number, ratchet_of, state, state_since,
-	escalated_from, pending_stage, created_at, updated_at, builder, nudged_at, criteria`
+	escalated_from, pending_stage, created_at, updated_at, builder, nudged_at, criteria, criteria_count`
 
 func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 	var it Item
@@ -284,7 +285,7 @@ func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 	var esc, pending, builder, nudged, criteria sql.NullString
 	var since, created, updated string
 	if err := row.Scan(&it.ID, &it.RepoID, &it.Kind, &it.Number, &it.Title, &issue, &ratchet,
-		&it.State, &since, &esc, &pending, &created, &updated, &builder, &nudged, &criteria); err != nil {
+		&it.State, &since, &esc, &pending, &created, &updated, &builder, &nudged, &criteria, &it.CriteriaCount); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return it, ErrNotFound
 		}

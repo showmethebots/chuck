@@ -32,6 +32,7 @@ type payload struct {
 	Issue *struct {
 		Number      int       `json:"number"`
 		Title       string    `json:"title"`
+		Body        string    `json:"body"`
 		PullRequest *struct{} `json:"pull_request"`
 	} `json:"issue"`
 	PullRequest *struct {

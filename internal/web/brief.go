@@ -117,7 +117,11 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 			}
 		}
 		if len(subs) > 0 {
-			add("Split into %s: approve those, not this.", clip(summaryClip, strings.Join(subs, ", ")))
+			note := ""
+			if loop.State(it.State) == loop.StateAwaitingApproval {
+				note = ": approve those, not this"
+			}
+			add("Split into %s%s.", clip(summaryClip, strings.Join(subs, ", ")), note)
 		}
 		if parent := b.parents[num]; parent != 0 {
 			add("Sub-issue of #%d.", parent)
@@ -141,6 +145,10 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 		v, ok = b.intake[b.issues[b.parents[num]].ID]
 		if ok {
 			add("chuck's intake summary of #%d: %s", b.parents[num], clip(summaryClip, v.Summary))
+		}
+		// Its own criteria are counted from its body.
+		if approving && it.Kind == memory.KindIssue && it.CriteriaCount > 0 {
+			add("Acceptance criteria: %d", it.CriteriaCount)
 		}
 		return out, nil
 	}

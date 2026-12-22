@@ -16,15 +16,16 @@ import (
 // backfills and rereads, so neither can starve the other.
 const titleReads = 50
 
-// fetchTitle reads an issue's or PR's title. A title is display text, so
+// fetchText reads an issue's or PR's title and counts the criteria in its
+// body. Both are for display, so
 // a failed read returns "" and the tick tries again.
-func (e *Engine) fetchTitle(ctx context.Context, rc *repoCtx, number int) string {
+func (e *Engine) fetchText(ctx context.Context, rc *repoCtx, number int) (title string, criteria int) {
 	is, err := rc.api.GetIssue(ctx, number)
 	if err != nil {
 		e.Log.Warn("read title", "repo", rc.loop.FullName, "number", number, "err", err.Error())
-		return ""
+		return "", 0
 	}
-	return is.Title
+	return is.Title, len(loop.IssueCriteria(is.Body))
 }
 
 // syncTitles backfills the items with no title, then rereads those waiting
@@ -54,16 +55,16 @@ func (e *Engine) syncTitles(ctx context.Context, rc *repoCtx, items []memory.Ite
 		if ctx.Err() != nil {
 			return
 		}
-		title := e.fetchTitle(ctx, rc, it.Number)
+		title, count := e.fetchText(ctx, rc, it.Number)
 		if title == "" {
 			e.titleFails[it.ID]++
 			continue
 		}
 		delete(e.titleFails, it.ID)
-		if title == it.Title {
+		if title == it.Title && count == it.CriteriaCount {
 			continue
 		}
-		if err := e.Store.SetItemTitle(ctx, it.ID, title); err != nil {
+		if err := e.Store.SetItemText(ctx, it.ID, title, count); err != nil {
 			e.Log.Error("store title", "item", it.ID, "err", err.Error())
 		}
 	}
@@ -89,10 +90,10 @@ func (e *Engine) editTitle(ctx context.Context, w memory.Webhook) error {
 	if err := json.Unmarshal(w.Payload, &p); err != nil {
 		return nil
 	}
-	kind, number, title := memory.KindIssue, 0, ""
+	kind, number, title, body := memory.KindIssue, 0, "", ""
 	switch {
 	case w.Event == "issues" && p.Issue != nil:
-		number, title = p.Issue.Number, p.Issue.Title
+		number, title, body = p.Issue.Number, p.Issue.Title, p.Issue.Body
 	case w.Event == "pull_request" && p.PullRequest != nil:
 		kind, number, title = memory.KindPR, p.PullRequest.Number, p.PullRequest.Title
 	}
@@ -117,7 +118,7 @@ func (e *Engine) editTitle(ctx context.Context, w memory.Webhook) error {
 	if err != nil {
 		return retry(err)
 	}
-	if err := e.Store.SetItemTitle(ctx, it.ID, title); err != nil {
+	if err := e.Store.SetItemText(ctx, it.ID, title, len(loop.IssueCriteria(body))); err != nil {
 		return retry(err)
 	}
 	return nil

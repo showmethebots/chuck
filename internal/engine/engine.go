@@ -311,9 +311,10 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 		}
 		id := c.Item.ID
 		if id == 0 {
+			title, count := e.fetchText(ctx, rc, c.Item.Number)
 			ch.New = &memory.Item{RepoID: rc.row.ID, Kind: c.Item.Kind, Number: c.Item.Number,
 				IssueNumber: c.Item.IssueNumber, RatchetOf: c.Item.RatchetOf,
-				Title: e.fetchTitle(ctx, rc, c.Item.Number)}
+				Title: title, CriteriaCount: count}
 		} else {
 			ch.ItemID = id
 			if _, seen := prior[id]; !seen {
