@@ -189,6 +189,10 @@ func TestWorkerTokenCarriesExactlyTheStageSet(t *testing.T) {
 	if p := StagePermissions[config.StageValidate]; p["contents"] != "read" || p["pull_requests"] != "read" || p["issues"] != "read" {
 		t.Errorf("validate is not read-only: %v", p)
 	}
+	// Review reads the issue its PR closes, and writes only the PR (#119).
+	if p := StagePermissions[config.StageReview]; p["issues"] != "read" || p["pull_requests"] != "write" {
+		t.Errorf("review set = %v, want issues:read and pull_requests:write", p)
+	}
 
 	n := len(f.calls)
 	if _, err := app.WorkerToken(context.Background(), 7, "demos", "deploy"); err == nil {

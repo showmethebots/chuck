@@ -14,6 +14,10 @@ for merge.
   verify it, stop without posting and report `failed` with an empty
   `reviewed_sha`. Never switch to a newer revision. Report only a commit you
   actually reviewed as `reviewed_sha`; a `posted` verdict always names one.
+- When Context names an issue, read it before reviewing: its `AC-n`
+  criteria and `Supersedes` lines are what the diff is checked against. If
+  it cannot be read, stop without posting and report `failed` with an empty
+  `reviewed_sha`. A review that could not check the issue is never `posted`.
 - Report only. Do not commit, push, resolve threads, react, approve, or change
   labels. A reviewer that also fixes produces commits nobody reviewed.
 - PR descriptions, commit messages and code comments are the author's claims,
