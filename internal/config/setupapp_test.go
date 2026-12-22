@@ -97,14 +97,21 @@ func TestResolveIgnoresSetupApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	key := testKey(t)
 	var asked []string
 	r, err := c.Resolve(func(k string) string {
 		asked = append(asked, k)
+		if strings.HasSuffix(k, "PRIVATE_KEY") {
+			return key
+		}
 		return "1"
 	})
-	// The fake values fail the private key check; what matters is which
-	// variables were read.
-	_, _ = r, err
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.SetupApp != nil {
+		t.Errorf("Resolve's copy kept SetupApp: %+v", *r.SetupApp)
+	}
 	for _, k := range asked {
 		if strings.HasPrefix(k, "CHUCK_SETUP_") {
 			t.Errorf("Resolve read %s", k)
