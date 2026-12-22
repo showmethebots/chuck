@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -25,34 +24,6 @@ const builderCheckTTL = 15 * time.Minute
 // and not zero so an outage costs one read per builder, not one per item:
 // the check runs for every input while the engine holds its lock.
 const builderRetryTTL = 2 * time.Minute
-
-// forbiddenBuilderPermissions are the permissions a builder App may not
-// hold, at any level unless the level is named: see the spec's
-// "Builders". statuses write or checks write would let it forge chuck/loop,
-// actions write would let it dispatch deploy-prod with its own head, and
-// workflows or administration would let it change what guards the repo.
-// organization_administration write manages org rulesets, their bypass
-// list and required checks, so it is refused too. Org rulesets can target
-// repos by custom property, so repository_custom_properties write or any
-// organization_custom_properties would let it move the repo out from
-// under a ruleset.
-//
-// allow names the one level that is safe though the permission is
-// refused otherwise. statuses read is allowed (#95): reading a commit's
-// statuses cannot forge chuck/loop, only writing one can, and a shared
-// builder App reads them so its host can tell whether a PR is idle. The
-// rest of statuses stays refused, so write, admin and any level GitHub
-// adds later fail closed.
-var forbiddenBuilderPermissions = []struct{ name, level, allow string }{
-	{"statuses", "", "read"},
-	{"checks", "write", ""},
-	{"actions", "write", ""},
-	{"workflows", "", ""},
-	{"administration", "", ""},
-	{"organization_administration", "write", ""},
-	{"repository_custom_properties", "write", ""},
-	{"organization_custom_properties", "", ""},
-}
 
 // builderReadWaits are the pauses before each retry of a builder read
 // that failed for a reason that may pass (a 5xx, a rate limit, no answer
@@ -141,19 +112,7 @@ func (e *Engine) checkBuilder(ctx context.Context, rc *repoCtx, b config.Builder
 	if app.ID != b.AppID {
 		return fmt.Sprintf("its bot_id %d belongs to App %d, not app_id %d", b.BotID, app.ID, b.AppID), false
 	}
-	var held []string
-	for _, p := range forbiddenBuilderPermissions {
-		level, ok := app.Permissions[p.name]
-		if !ok || (p.level != "" && level != p.level) || (p.allow != "" && level == p.allow) {
-			continue
-		}
-		held = append(held, p.name+": "+sanitizeLevel(level))
-	}
-	if len(held) == 0 {
-		return "", false
-	}
-	slices.Sort(held)
-	return "its App holds " + strings.Join(held, ", "), false
+	return github.BuilderPermissionRefusal(app.Permissions), false
 }
 
 // readBuilder runs one builder read, trying it again after each of
@@ -214,14 +173,4 @@ func transientRead(err error) bool {
 	}
 	s := apiErr.Status
 	return s >= 500 || s == http.StatusTooManyRequests || s == http.StatusForbidden
-}
-
-// sanitizeLevel keeps a permission level GitHub returned to the words it
-// uses, so nothing else from the response reaches a reason.
-func sanitizeLevel(level string) string {
-	switch level {
-	case "read", "write", "admin":
-		return level
-	}
-	return "unknown"
 }

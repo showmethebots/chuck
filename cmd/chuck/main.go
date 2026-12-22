@@ -7,6 +7,8 @@
 //
 //	chuck run       start the server (default)
 //	chuck validate [loop.json ...]  check config/chuck.yaml and any loop.json files given, then exit
+//	chuck repo doctor --code-owner <login> owner/repo
+//	                                 read a repo and say whether it is ready for chuck (#96), then exit
 //
 // Environment, read from the process and then from ./.env if it exists. A
 // variable already set in the process wins over the same one in .env.
@@ -110,6 +112,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	switch cmd {
 	case "validate":
 		return runValidate(configDir, args[1:], stdout, stderr)
+	case "repo":
+		return runRepo(ctx, args[1:], getenv, configDir, stdout, stderr)
 	case "run":
 		if err := runServer(ctx, log, getenv, configDir); err != nil {
 			log.Error("server failed", "err", err.Error())
@@ -117,7 +121,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		}
 		return 0
 	default:
-		_, _ = fmt.Fprintf(stderr, "unknown command %q; want run or validate\n", cmd)
+		_, _ = fmt.Fprintf(stderr, "unknown command %q; want run, validate or repo\n", cmd)
 		return 2
 	}
 }

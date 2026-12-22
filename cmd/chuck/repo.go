@@ -1,0 +1,101 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+
+	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/doctor"
+)
+
+// doctorReader is how `chuck repo doctor` reads GitHub: through gh, as
+// whoever is signed in to it. Tests replace it.
+var doctorReader doctor.Reader = doctor.GH{}
+
+// runRepo is `chuck repo <subcommand>`.
+func runRepo(ctx context.Context, args []string, getenv func(string) string, configDir string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "doctor" {
+		_, _ = fmt.Fprintln(stderr, "usage: chuck repo doctor [flags] owner/repo")
+		return 2
+	}
+	return runDoctor(ctx, args[1:], getenv, configDir, stdout, stderr)
+}
+
+const doctorUsage = `usage: chuck repo doctor [flags] owner/repo
+
+Reads a repo and says whether it is safe and ready for chuck and its
+builders. It changes nothing. It reads through gh, so run it signed in as
+a repo admin (gh auth login). Exit status 1 when any check misses.
+`
+
+func runDoctor(ctx context.Context, args []string, getenv func(string) string, configDir string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("chuck repo doctor", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprint(stderr, doctorUsage); fs.PrintDefaults() }
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	codeOwner := fs.String("code-owner", "", "GitHub login CODEOWNERS must name (required)")
+	gate := fs.String("gate", "", "merge gate to hold the repo to: owner-reviewed or chuck-gated (default: chuck-gated if the repo requires chuck/loop, else owner-reviewed)")
+	appID := fs.Int64("chuck-app-id", 0, "id of chuck's App, the source chuck/loop must come from (default: from config/chuck.yaml, resolved from the environment)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	owner, repo, ok := strings.Cut(fs.Arg(0), "/")
+	if fs.NArg() != 1 || !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+		fs.Usage()
+		return 2
+	}
+	if *codeOwner == "" {
+		_, _ = fmt.Fprintln(stderr, "chuck repo doctor: --code-owner is required")
+		return 2
+	}
+	g := doctor.Gate(*gate)
+	if g != doctor.GateAuto && g != doctor.GateOwner && g != doctor.GateChuck {
+		_, _ = fmt.Fprintf(stderr, "chuck repo doctor: --gate %q: want owner-reviewed or chuck-gated\n", *gate)
+		return 2
+	}
+	cfg, err := checkConfigDir(configDir)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "invalid config in %s:\n%v\n", configDir, err)
+		return 1
+	}
+	if *appID == 0 {
+		*appID = chuckAppID(cfg, owner, getenv)
+	}
+	rep := doctor.Run(ctx, doctorReader, doctor.Options{
+		Owner: owner, Repo: repo, CodeOwner: *codeOwner, Gate: g, ChuckAppID: *appID, Chuck: cfg,
+	})
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(rep)
+	} else {
+		rep.Text(stdout)
+	}
+	if rep.Misses() > 0 {
+		return 1
+	}
+	return 0
+}
+
+// chuckAppID is the App id config/chuck.yaml lists for owner, resolved
+// from the environment; 0 when there is none or it does not resolve.
+func chuckAppID(c *config.Chuck, owner string, getenv func(string) string) int64 {
+	for _, a := range c.Apps {
+		if !strings.EqualFold(a.Owner, owner) {
+			continue
+		}
+		v := a.AppID
+		if strings.HasPrefix(v, "${") && strings.HasSuffix(v, "}") {
+			v = getenv(v[2 : len(v)-1])
+		}
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 0
+}
