@@ -18,13 +18,17 @@ apps:
 
 # Builder Apps that open pull requests chuck then reviews and delivers
 # (#73); see config/README.md. smtb-builder is the one App every builder
-# minion shares (Tinker, Usher); each works under its own builders/<name>/
-# branches. A repo's loop.json names it to staff the repo.
+# minion shares (Tinker, Usher). chuck labels what it assigns
+# builder:<name>, the label that builder's queue reads, and refuses an App
+# listed twice, so the shared App is one entry, named after the one builder
+# on it that is in a loop: Usher, under its builders/usher/ branches. A
+# repo's loop.json names usher to staff the repo. Not self_start: the
+# shared key reaches more than one builder.
 builders:
-  - name: smtb-builder
-    app_id: 6176877
+  - name: usher
+    app_id: 6176877 # smtb-builder
     bot_id: 368075152 # smtb-builder[bot]
-    branch_prefix: builders/
+    branch_prefix: builders/usher/
 
 workers:
   fly_app: chuck-workers
