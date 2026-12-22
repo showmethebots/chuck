@@ -342,9 +342,9 @@ type AppInfo struct {
 	Permissions map[string]string `json:"permissions"`
 }
 
-// AppBySlug reads an App by its slug with the client's token, for the
-// builder permission check (#73). A private App is readable only by an
-// installation on its owner's account; GitHub returns 404 otherwise.
+// AppBySlug reads an App by its slug, for the builder permission check
+// (#73). With no token GitHub answers 404 for a private App; chuck reads it
+// with an installation token of its own org, which sees it (#95).
 func (c *Client) AppBySlug(ctx context.Context, slug string) (AppInfo, error) {
 	var a AppInfo
 	s, err := segment(slug)

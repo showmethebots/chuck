@@ -547,7 +547,7 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   - The ruleset's required `chuck/loop` check is pinned to chuck's App
     as its expected source, so a status or check run named `chuck/loop`
     from any other App or user does not satisfy it.
-  - A builder App holds no `statuses`, no `checks` write, no `actions`
+  - A builder App holds no `statuses` write, no `checks` write, no `actions`
     write, no `workflows`, no `administration`, no
     `organization_administration` write, no `repository_custom_properties`
     write and no `organization_custom_properties`, and is not a bypass
@@ -558,12 +558,11 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     that guard the repo, and the custom-property permissions would let it
     change the property an org ruleset targets the repo by. Before
     it assigns a builder, chuck reads that App's permissions from GitHub's
-    App endpoint, with the repo's installation token (by the login of its
-    `bot_id`), and refuses one
+    App endpoint (by the login of its `bot_id`, with chuck's own installation
+    token, which also reads a private App in the same org) and refuses one
     that asks for any of them, passing over it for another listed builder
     that passed; when none passes, it escalates the issue with each
-    builder's reason. A read that fails, including the 404 GitHub returns
-    for a private App owned by another account, is a refusal too: chuck assigns only a builder
+    builder's reason. A read that fails, including a 404, is a refusal too: chuck assigns only a builder
     whose permissions it has seen. A read that fails with a 5xx, a rate
     limit or no answer is retried twice within the input (a timeout is
     not), and one that still fails is trusted for 2 minutes, not 15.
@@ -1053,7 +1052,7 @@ GitHub drives one issue from intake to done.
   `LOOP_ENV_<owner>_<repo>` if it needs credentials; `loop.json` naming
   its builders; skills vendored and profile current.
 - Each builder: listed in `config/chuck.yaml`, and its App installed on
-  the repo with no `statuses`, `checks` write, `actions` write,
+  the repo with no `statuses` write, `checks` write, `actions` write,
   `workflows`, `administration`, `organization_administration` write,
   `repository_custom_properties` write or `organization_custom_properties`
   and as no bypass actor (see "Builders").

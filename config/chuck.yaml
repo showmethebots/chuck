@@ -17,11 +17,13 @@ apps:
     oauth_client_secret: ${GITHUB_OAUTH_CLIENT_SECRET}
 
 # Builder Apps that open pull requests chuck then reviews and delivers
-# (#73); see config/README.md. chuck labels what it assigns
+# (#73); see config/README.md. smtb-builder is the one App every builder
+# minion shares (Tinker, Usher). chuck labels what it assigns
 # builder:<name>, the label that builder's queue reads, and refuses an App
-# listed twice, so the shared smtb-builder App is one entry, named after
-# the one builder on it that is in a loop: Usher. Not
-# self_start: a shared App's key reaches more than one builder.
+# listed twice, so the shared App is one entry, named after the one builder
+# on it that is in a loop: Usher, under its builders/usher/ branches. A
+# repo's loop.json names usher to staff the repo. Not self_start: the
+# shared key reaches more than one builder.
 builders:
   - name: usher
     app_id: 6176877 # smtb-builder
