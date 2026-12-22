@@ -35,7 +35,7 @@ make skills-check
 | `deploy/worker.fly.toml` (workers app name, image tag `sha-<commit>`) | `config/chuck.yaml` `workers.fly_app`, `.github/workflows/ci.yml` deploy steps, `deploy/README.md` "The workers app", `docs/phase-0-human-steps.md` section 2 (**followed against the Fly account**) |
 | `internal/config` (validation rules) | `config/README.md`, the `config/chuck.yaml` header comment, `config/loop.schema.json` (kept agreeing by `TestSchemaAgreesWithValidator`), `AGENTS.md` invariants on config secrets and risk paths |
 | `cmd/chuck/main.go` `retiredConfig` | `config/README.md` |
-| `internal/setupapp/manifest.json` (the `chuck-setup` App's permissions) | this profile's `## Trust boundary` paragraph on GitHub identity |
+| `internal/setupapp/manifest.json` (the `chuck-setup` App's permissions) | this profile's `## Identity model` paragraph on GitHub identity |
 | `cmd/chuck/main.go` (env vars and defaults) | its package doc comment, `Dockerfile` `ENV`, `deploy/entrypoint.sh`, `deploy/litestream.yml`, `deploy/smoke-restore.sh`, `deploy/fly.toml` `[env]`, `Makefile` `run`, `docs/phase-0-human-steps.md` (secret and env names), `.env.example` (names checked against the doc comment by `cmd/chuck/dotenv_test.go`), `README.md` "Running locally" |
 | `Makefile` targets | `README.md` "Development", this profile's `## Mechanical checks` |
 | `AGENTS.md` invariants, `internal/github/webhook.go` (the order and scope of the webhook checks), `internal/github/app.go` `StagePermissions`, `.github/workflows/hook-ranges.yml` | `README.md` "Design choices worth a look" |
