@@ -164,9 +164,8 @@ func (r *run) pushOnLanes(n *yaml.Node) (runs, partial bool) {
 	return reach, partial || !all
 }
 
-// pullRequestJobs are the jobs that report on a pull request's head, by
-// check name: those a pull request runs, and those a push to a builder's
-// branch runs.
+// pullRequestJobs are the jobs of workflows that pull requests or pushes to
+// a builder's branch trigger, each saying which heads it reports on.
 // unknown names what could not be decided: a matrix or reusable job, or
 // a name built from an expression.
 func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
@@ -176,13 +175,19 @@ func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
 	}
 	for path, w := range wfs {
 		t := w.triggers()
-		prNode, pr := t["pull_request"]
-		prtNode, prt := t["pull_request_target"]
-		push, partial := false, false
-		if n, ok := t["push"]; ok {
-			push, partial = r.pushOnLanes(n)
+		runs, always, triggered := false, false, false
+		for _, name := range []string{"pull_request", "pull_request_target"} {
+			if n, ok := t[name]; ok {
+				some, every := r.pullRuns(n)
+				runs, always, triggered = runs || some, always || every, true
+			}
 		}
-		if !pr && !prt && !push {
+		if n, ok := t["push"]; ok {
+			if push, partial := r.pushOnLanes(n); push {
+				runs, always, triggered = true, always || !partial, true
+			}
+		}
+		if !triggered {
 			continue
 		}
 		for id, j := range w.Jobs {
@@ -191,7 +196,7 @@ func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
 				unknown = append(unknown, path+": job "+id+" has a name a static read cannot decide (reusable, matrix or expression)")
 				continue
 			}
-			jobs = append(jobs, pullJob{file: path, name: name, conditional: j.If.Kind != 0 || filtered(prNode) || filtered(prtNode) || (!pr && !prt && partial)})
+			jobs = append(jobs, pullJob{file: path, name: name, conditional: j.If.Kind != 0, never: !runs, skippable: !always})
 		}
 	}
 	slices.Sort(unknown)
@@ -503,17 +508,35 @@ func privilegedProblems(w *workflow) (bad, review []string) {
 	return bad, review
 }
 
-// filtered says a trigger's config narrows which pull requests run the
-// workflow, so a job in it may never report on some of them.
-func filtered(n *yaml.Node) bool {
+// pullRuns says whether a pull request trigger runs on pull requests into
+// the default branch at all, and whether it runs on every head of each.
+func (r *run) pullRuns(n *yaml.Node) (runs, always bool) {
 	if n == nil || n.Kind != yaml.MappingNode {
-		return false
+		return true, true
 	}
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		switch n.Content[i].Value {
-		case "paths", "paths-ignore", "branches", "branches-ignore", "types":
-			return true
+	var cfg struct {
+		Branches       []string `yaml:"branches"`
+		BranchesIgnore []string `yaml:"branches-ignore"`
+		Paths          []string `yaml:"paths"`
+		PathsIgnore    []string `yaml:"paths-ignore"`
+		Types          []string `yaml:"types"`
+	}
+	if n.Decode(&cfg) != nil {
+		return true, false
+	}
+	// The branch filters name base branches.
+	def := r.repo.DefaultBranch
+	runs = len(cfg.Branches) == 0
+	for _, p := range cfg.Branches {
+		p, negated := strings.CutPrefix(p, "!")
+		if actionsGlob(p).MatchString(def) {
+			runs = !negated
 		}
 	}
-	return false
+	if slices.ContainsFunc(cfg.BranchesIgnore, func(p string) bool { return actionsGlob(p).MatchString(def) }) {
+		runs = false
+	}
+	// A new head is an opened or a synchronize event.
+	newHeads := len(cfg.Types) == 0 || (slices.Contains(cfg.Types, "opened") && slices.Contains(cfg.Types, "synchronize"))
+	return runs, runs && newHeads && len(cfg.Paths) == 0 && len(cfg.PathsIgnore) == 0
 }

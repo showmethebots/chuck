@@ -53,7 +53,7 @@ jobs:
 const gateRuleset = `{"id":1,"name":"main","target":"branch","enforcement":"active",
  "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
  "rules":[{"type":"deletion"},{"type":"non_fast_forward"},
-  {"type":"pull_request","parameters":{"required_approving_review_count":1,"dismiss_stale_reviews_on_push":true,"require_code_owner_review":true,"require_last_push_approval":true}},
+  {"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":true,"require_code_owner_review":true,"require_last_push_approval":false}},
   {"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"test","integration_id":15368},{"context":"chuck/loop","integration_id":77}]}}],
  "bypass_actors":[]}`
 
@@ -64,6 +64,12 @@ const lockRuleset = `{"id":2,"name":"locks","target":"branch","enforcement":"act
 const tagRuleset = `{"id":3,"name":"tags","target":"tag","enforcement":"active",
  "conditions":{"ref_name":{"include":["~ALL"],"exclude":[]}},
  "rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"}],"bypass_actors":[]}`
+
+// approvals makes a ruleset require what the owner-reviewed gate does.
+func approvals(ruleset string) string {
+	return strings.NewReplacer(`"required_approving_review_count":0`, `"required_approving_review_count":1`,
+		`"require_last_push_approval":false`, `"require_last_push_approval":true`).Replace(ruleset)
+}
 
 func testChuck(t *testing.T) *config.Chuck {
 	t.Helper()
@@ -129,6 +135,7 @@ func TestOwnerReviewedGate(t *testing.T) {
 	f := good()
 	f["/repos/o/r/rulesets/1?includes_parents=true"] = strings.ReplaceAll(gateRuleset,
 		`,{"context":"chuck/loop","integration_id":77}`, "")
+	f["/repos/o/r/rulesets/1?includes_parents=true"] = approvals(f["/repos/o/r/rulesets/1?includes_parents=true"])
 	o := opts(t)
 	rep := Run(context.Background(), f, o)
 	if status(rep, "default branch: gate owner-reviewed") != Pass || rep.Misses() != 0 {
@@ -614,5 +621,60 @@ func TestTagLockGapsAndGateBypass(t *testing.T) {
  "bypass_actors":[]`, "", 1)
 	if got := status(Run(context.Background(), f, opts(t)), row); got != Review {
 		t.Errorf("hidden bypass list: %s", got)
+	}
+}
+
+func TestRequiredChecksAndTriggerFilters(t *testing.T) {
+	// The job "test" is required, "lint" is not.
+	for _, tc := range []struct{ on, job, want string }{
+		{"\n  pull_request:\n    paths: ['**.go']", "test", Review},
+		{"\n  pull_request:\n    paths-ignore: ['docs/**']", "test", Review},
+		{"\n  pull_request:\n    types: [labeled]", "test", Review},
+		{"\n  pull_request:\n    branches: [release]", "test", Review},
+		{"\n  pull_request:\n    paths: ['**.go']\n  push:", "test", Pass},
+		{"\n  pull_request:\n    branches: [main]", "test", Pass},
+		{"\n  pull_request:\n    branches: [main]", "lint", Miss},
+		{"\n  pull_request:\n    types: [opened, synchronize, reopened]", "lint", Miss},
+		{"\n  pull_request:\n    branches-ignore: [release]", "lint", Miss},
+		{"\n  pull_request:\n    branches: [release]", "lint", Pass},
+		{"\n  pull_request:\n    branches: ['**', '!main']", "lint", Pass},
+		{"\n  pull_request:\n    branches-ignore: [main]", "lint", Pass},
+		{"\n  pull_request:\n    paths: ['**.go']", "lint", Review},
+	} {
+		f := good()
+		f.file(".github/workflows/ci.yml", strings.Replace(wf(tc.on, "      - run: make "+tc.job+"\n"), "  j:\n", "  "+tc.job+":\n", 1))
+		if got := status(Run(context.Background(), f, opts(t)), "required checks"); got != tc.want {
+			t.Errorf("%s on %q: %s, want %s", tc.job, tc.on, got, tc.want)
+		}
+	}
+}
+
+func TestChuckGateAllowsNoRequiredApproval(t *testing.T) {
+	for _, edit := range [][2]string{
+		{`"required_approving_review_count":0`, `"required_approving_review_count":1`},
+		{`"require_last_push_approval":false`, `"require_last_push_approval":true`},
+	} {
+		f := good()
+		f["/repos/o/r/rulesets/1?includes_parents=true"] = strings.Replace(gateRuleset, edit[0], edit[1], 1)
+		if got := status(Run(context.Background(), f, opts(t)), "default branch: gate chuck-gated"); got != Miss {
+			t.Errorf("%s: %s", edit[1], got)
+		}
+	}
+}
+
+func TestChuckGateOwnsTheLiveCodeowners(t *testing.T) {
+	const rules = ".claude/** @clark\n.github/** @clark\ngo.mod @clark\n"
+	for _, loc := range []string{"CODEOWNERS", "docs/CODEOWNERS"} {
+		for _, tc := range []struct{ content, want string }{
+			{rules, Miss},
+			{rules + "/" + loc + " @clark\n", Pass},
+		} {
+			f := good()
+			delete(f, "/repos/o/r/contents/.github/CODEOWNERS?ref=main")
+			f.file(loc, tc.content)
+			if got := status(Run(context.Background(), f, opts(t)), "CODEOWNERS gate paths"); got != tc.want {
+				t.Errorf("%s %q: %s, want %s", loc, tc.content, got, tc.want)
+			}
+		}
 	}
 }

@@ -219,6 +219,11 @@ func (r *run) checkMergeGate() {
 		if r.opt.ChuckAppID == 0 {
 			detail = "chuck's App id is not known (pass it); cannot check the source of " + LoopContext
 		}
+		// No App's approval counts, so a required approval would wait on a
+		// person nobody asked.
+		if found && (pr.Count > 0 || pr.LastPushApprov) {
+			found, detail = false, "a ruleset also requires an approval (approving review count or last push approval); beside "+LoopContext+" only code-owner review may be required"
+		}
 		r.flag(pre+"gate chuck-gated", found, detail)
 	default:
 		r.miss(pre+"gate", fmt.Sprintf("unknown gate %q", r.gate), FixOperator)
@@ -262,10 +267,15 @@ func (r *run) flag(check string, ok bool, missDetail string) {
 	r.miss(check, missDetail, FixAdmin)
 }
 
-// pullJob is one job that reports on a pull request's head.
+// pullJob is one job that may report on a pull request's head.
 type pullJob struct {
-	file, name  string
+	file, name string
+	// conditional is a job with an if: skipped, it still reports.
 	conditional bool
+	// never and skippable come from the workflow's triggers: it runs on no
+	// pull request, or not on every head. A check that is required and never
+	// reported stays pending.
+	never, skippable bool
 }
 
 func (r *run) checkRequiredChecks() {
@@ -278,14 +288,21 @@ func (r *run) checkRequiredChecks() {
 		return
 	}
 	req := r.requiredChecks()
+	// One job that reports on every head is enough for its check name.
+	steady := map[string]bool{}
+	for _, j := range jobs {
+		steady[j.name] = steady[j.name] || !j.skippable
+	}
 	var missing, review []string
 	for _, j := range jobs {
 		ok := slices.ContainsFunc(req, func(c requiredCheck) bool {
 			return c.Context == j.name && c.IntegrationID == githubActionsAppID
 		})
 		switch {
-		case ok:
-		case j.conditional:
+		case ok && !steady[j.name]:
+			review = append(review, j.name+" (required, but its triggers can skip a pull request, which then cannot merge)")
+		case ok || j.never:
+		case j.conditional || j.skippable:
 			review = append(review, j.name+" (runs conditionally)")
 		default:
 			missing = append(missing, j.name)

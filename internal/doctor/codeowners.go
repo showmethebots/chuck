@@ -173,8 +173,13 @@ func (r *run) checkCodeowners() {
 	if !r.setsOK {
 		return
 	}
+	gated := r.gatePaths()
+	// A CODEOWNERS nobody owns can be edited to drop every other rule.
+	if r.gate == GateChuck && !strings.HasPrefix(where, ".github/") {
+		gated = append(gated, where)
+	}
 	var unowned []string
-	for _, g := range r.gatePaths() {
+	for _, g := range gated {
 		if !slices.Contains(ownersOf(rules, probePath(g)), owner) {
 			unowned = append(unowned, g)
 		}
@@ -185,6 +190,6 @@ func (r *run) checkCodeowners() {
 	case r.gate == GateChuck && r.loop == nil:
 		r.add(c+" gate paths", Review, "the repo's risk_paths are unknown until loop.json passes chuck validate", FixWriter)
 	default:
-		r.pass(c+" gate paths", fmt.Sprintf("@%s owns %s", owner, strings.Join(r.gatePaths(), ", ")))
+		r.pass(c+" gate paths", fmt.Sprintf("@%s owns %s", owner, strings.Join(gated, ", ")))
 	}
 }
