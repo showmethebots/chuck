@@ -63,7 +63,8 @@ func TestBuilderPermissionRefusals(t *testing.T) {
 		setup func(fx *fixture)
 		want  string
 	}{
-		{"statuses read", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["statuses"] = "read" }, "its App holds statuses: read"},
+		{"statuses write", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["statuses"] = "write" }, "its App holds statuses: write"},
+		{"statuses admin", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["statuses"] = "admin" }, "its App holds statuses: admin"},
 		{"checks write", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["checks"] = "write" }, "its App holds checks: write"},
 		{"actions write", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["actions"] = "write" }, "its App holds actions: write"},
 		{"workflows", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["workflows"] = "write" }, "its App holds workflows: write"},
@@ -82,7 +83,7 @@ func TestBuilderPermissionRefusals(t *testing.T) {
 			fx.gh.apps["tinker-minion"].Permissions["actions"] = "write"
 		}, "its App holds actions: write, workflows: write"},
 		{"odd level", func(fx *fixture) { fx.gh.apps["tinker-minion"].Permissions["statuses"] = "<b>x</b>" }, "its App holds statuses: unknown"},
-		{"private App", func(fx *fixture) { delete(fx.gh.apps, "tinker-minion") }, "could not read its App's permissions"},
+		{"App cannot be read", func(fx *fixture) { delete(fx.gh.apps, "tinker-minion") }, "could not read its App's permissions"},
 		{"bot read fails", func(fx *fixture) { fx.gh.setFail("UserByID", errBoom) }, "could not read its bot user 42"},
 		{"not a bot", func(fx *fixture) { fx.gh.users[42] = github.User{ID: 42, Login: "tinker"} }, "is not an App's bot user"},
 		{"another App", func(fx *fixture) {
@@ -379,5 +380,19 @@ func TestBuilderReadOfAnEndedInputIsNotCached(t *testing.T) {
 	fx.gh.setFail("UserByID", nil)
 	if p := fx.e.builderPermissions(fx.ctx, rc); p["tinker"] != "" {
 		t.Errorf("next input: %v; want tinker passed", p)
+	}
+}
+
+// A shared builder App holds statuses: read (#95). Reading a commit's
+// statuses cannot forge chuck/loop, so chuck assigns it; the same App with
+// statuses write, or a level chuck does not know, stays refused.
+func TestBuilderWithStatusesReadPasses(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read", "actions": "read", "statuses": "read", "metadata": "read"})
+	fx.seed("issue", 12, 0, "unstaffed")
+	for i := 0; i < 3 && fx.state("issue", 12) != "building"; i++ {
+		fx.tick()
+	}
+	if got := fx.state("issue", 12); got != "building" {
+		t.Fatalf("state %q (%s); want building", got, lastReason(t, fx, "issue", 12))
 	}
 }
