@@ -70,7 +70,7 @@ func (r *run) workflows() (map[string]*workflow, error) {
 	}
 	out := map[string]*workflow{}
 	for _, e := range dir {
-		if e.Type != "file" || !(strings.HasSuffix(e.Path, ".yml") || strings.HasSuffix(e.Path, ".yaml")) {
+		if e.Type != "file" || (!strings.HasSuffix(e.Path, ".yml") && !strings.HasSuffix(e.Path, ".yaml")) {
 			continue
 		}
 		f := r.file(e.Path)
@@ -198,7 +198,7 @@ var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_
 var (
 	exprRe = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
 	// eventText is an expression that carries text someone else wrote.
-	eventText = regexp.MustCompile(`github\.event\.|github\.head_ref|github\.event_path|inputs\.`)
+	eventText = regexp.MustCompile(`github\.(?:event|head_ref)\b|toJSON\(\s*github|\binputs\b|github\[`)
 	// safeEvent is the few event fields that are numbers.
 	safeEvent  = regexp.MustCompile(`^\s*github\.event\.(?:pull_request\.number|issue\.number|number|workflow_run\.id)\s*$`)
 	safeRef    = regexp.MustCompile(`^\s*\$\{\{\s*(?:github\.sha|github\.base_ref|github\.event\.pull_request\.base\.(?:sha|ref)|github\.event\.repository\.default_branch)\s*\}\}\s*$`)

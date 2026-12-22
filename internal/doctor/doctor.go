@@ -154,8 +154,6 @@ type run struct {
 	sets     []ruleset
 	setsOK   bool
 	files    map[string]fileRead
-	codeown  []coRule
-	coFound  bool
 	gate     Gate
 	lanes    []string
 	builders []config.Builder

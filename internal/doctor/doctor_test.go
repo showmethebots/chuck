@@ -460,3 +460,15 @@ func TestReviewRowsAreDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestEventTextInOtherForms(t *testing.T) {
+	for _, expr := range []string{
+		"toJSON(github.event)", "github.event['comment']['body']", "inputs['x']", "github['event'].issue", "github.head_ref",
+	} {
+		f := good()
+		f.file(".github/workflows/ci.yml", "on: issue_comment\npermissions:\n  contents: read\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: echo '${{ "+expr+" }}'\n")
+		if got := status(Run(context.Background(), f, opts(t)), "workflows: privileged triggers"); got != Miss {
+			t.Errorf("%s: %s", expr, got)
+		}
+	}
+}
