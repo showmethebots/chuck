@@ -202,6 +202,8 @@ func (r *run) checkMergeGate() {
 	_, ff := r.rulesFor("non_fast_forward", "branch", r.defaultRef())
 	r.flag(pre+"no force push", ff, "no active ruleset blocks a force push")
 
+	r.checkGateBypass(pre + "no bypass actors")
+
 	switch r.gate {
 	case GateOwner:
 		ok := hasPR && pr.Count >= 1 && pr.LastPushApprov
@@ -220,6 +222,35 @@ func (r *run) checkMergeGate() {
 		r.flag(pre+"gate chuck-gated", found, detail)
 	default:
 		r.miss(pre+"gate", fmt.Sprintf("unknown gate %q", r.gate), FixOperator)
+	}
+}
+
+// checkGateBypass looks for anyone let through the default branch's
+// rulesets. The delivery loop's ruleset lists no bypass actor, so that
+// chuck's App is bound too; under the owner-reviewed gate a person decides.
+func (r *run) checkGateBypass(c string) {
+	var listed, hidden []string
+	for _, rs := range r.sets {
+		if !r.applies(rs, "branch", r.defaultRef()) {
+			continue
+		}
+		switch {
+		case rs.BypassActors == nil:
+			hidden = append(hidden, fmt.Sprintf("%q", rs.Name))
+		case len(*rs.BypassActors) > 0:
+			listed = append(listed, fmt.Sprintf("%q", rs.Name))
+		}
+	}
+	detail := "bypass actors on ruleset " + strings.Join(listed, ", ")
+	switch {
+	case len(listed) > 0 && r.gate == GateChuck:
+		r.miss(c, detail, FixAdmin)
+	case len(listed) > 0:
+		r.add(c, Review, detail, FixAdmin)
+	case len(hidden) > 0:
+		r.add(c, Review, "GitHub hides the bypass list from a caller without write access to the ruleset: "+strings.Join(hidden, ", "), FixAdmin)
+	default:
+		r.pass(c, "")
 	}
 }
 
@@ -290,15 +321,20 @@ func (r *run) laneProbes() (open, locked []string) {
 	return open, locked
 }
 
-// lockGap says why the lock on typ may leave branches open that the probes
-// did not try, or "" when it does not. A lock is whole when a ruleset with it
-// includes every branch and leaves out only the default branch, builder
-// lanes, and patterns another lock names.
-func (r *run) lockGap(typ string) string {
+// lockGap says why the lock on typ may leave refs open that the probes did
+// not try, or "" when it does not. target is "branch" or "tag". A lock is
+// whole when a ruleset with it includes every ref and leaves out only
+// patterns another lock names and, for branches, the default branch and the
+// builder lanes.
+func (r *run) lockGap(target, typ string) string {
+	all, noun := "refs/heads/**/*", "branch"
+	if target == "tag" {
+		all, noun = "refs/tags/**/*", "tag"
+	}
 	var locks []ruleset
 	named := map[string]bool{}
 	for _, rs := range r.sets {
-		if rs.Enforcement != "active" || rs.Target != "branch" || rs.Conditions.RefName == nil {
+		if rs.Enforcement != "active" || rs.Target != target || rs.Conditions.RefName == nil {
 			continue
 		}
 		for _, rule := range rs.Rules {
@@ -318,14 +354,15 @@ func (r *run) lockGap(typ string) string {
 	everything := false
 	for _, rs := range locks {
 		c := rs.Conditions.RefName
-		if !slices.Contains(c.Include, "~ALL") && !slices.Contains(c.Include, "refs/heads/**/*") {
+		if !slices.Contains(c.Include, "~ALL") && !slices.Contains(c.Include, all) {
 			continue
 		}
 		everything = true
 		var out []string
 		for _, p := range c.Exclude {
 			inLane := slices.ContainsFunc(r.lanes, func(l string) bool { return strings.HasPrefix(p, "refs/heads/"+l) })
-			if p != "~DEFAULT_BRANCH" && p != r.defaultRef() && !named[p] && !inLane {
+			isDefault := p == "~DEFAULT_BRANCH" || p == r.defaultRef()
+			if !named[p] && (target == "tag" || (!isDefault && !inLane)) {
 				out = append(out, p)
 			}
 		}
@@ -335,7 +372,7 @@ func (r *run) lockGap(typ string) string {
 		open = append(open, out...)
 	}
 	if !everything {
-		return "no " + typ + " lock includes every branch"
+		return "no " + typ + " lock includes every " + noun
 	}
 	slices.Sort(open)
 	return "the " + typ + " lock also leaves out " + strings.Join(slices.Compact(open), ", ")
@@ -377,7 +414,7 @@ func (r *run) checkLocks() {
 		}
 	}
 	for _, typ := range []string{"creation", "update"} {
-		if g := r.lockGap(typ); g != "" {
+		if g := r.lockGap("branch", typ); g != "" {
 			unsure = append(unsure, g)
 		}
 	}
@@ -479,15 +516,20 @@ func (r *run) checkLoop() {
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func (r *run) tagLock() {
-	var tags []string
+	var tags, unsure []string
 	for _, typ := range []string{"creation", "update", "deletion"} {
 		if _, ok := r.rulesFor(typ, "tag", "refs/tags/doctor-probe"); !ok {
 			tags = append(tags, typ)
+		} else if g := r.lockGap("tag", typ); g != "" {
+			unsure = append(unsure, g)
 		}
 	}
-	if len(tags) > 0 {
+	switch {
+	case len(tags) > 0:
 		r.miss("tag lock", "tags are not locked against "+strings.Join(tags, ", "), FixAdmin)
-	} else {
+	case len(unsure) > 0:
+		r.add("tag lock", Review, strings.Join(unsure, "; "), FixAdmin)
+	default:
 		r.pass("tag lock", "")
 	}
 }

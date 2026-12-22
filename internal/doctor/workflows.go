@@ -327,6 +327,9 @@ func defaultOnly(w *workflow, def string) bool {
 	for name, n := range w.triggers() {
 		switch name {
 		case "schedule", "workflow_call", "release":
+		// GitHub runs these from the default branch. The two pull request
+		// review triggers are not here: they run on the PR's merge ref.
+		case "issues", "issue_comment", "discussion", "discussion_comment", "workflow_run", "repository_dispatch", "pull_request_target":
 		case "push":
 			if n == nil || n.Kind != yaml.MappingNode {
 				return false

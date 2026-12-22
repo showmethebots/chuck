@@ -572,3 +572,47 @@ func TestWhatCannotBeSeenNeverPasses(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultBranchTriggersMayHoldWrite(t *testing.T) {
+	for on, want := range map[string]string{
+		"issue_comment": Pass, "issues": Pass, "workflow_run": Pass, "pull_request_target": Pass,
+		"pull_request_review": Miss, "pull_request_review_comment": Miss, "[issues, pull_request]": Miss,
+	} {
+		f := good()
+		f.file(".github/workflows/ci.yml", strings.Replace(wf(on, "      - run: echo\n"), "contents: read", "id-token: write", 1))
+		if got := status(Run(context.Background(), f, opts(t)), "workflows: token scope"); got != want {
+			t.Errorf("on %s: %s, want %s", on, got, want)
+		}
+	}
+}
+
+func TestTagLockGapsAndGateBypass(t *testing.T) {
+	const tags, gate = "/repos/o/r/rulesets/3?includes_parents=true", "/repos/o/r/rulesets/1?includes_parents=true"
+	for name, edit := range map[string]string{
+		"a pattern left out":    strings.Replace(tagRuleset, `"exclude":[]`, `"exclude":["refs/tags/v*"]`, 1),
+		"only one level locked": strings.Replace(tagRuleset, `"~ALL"`, `"refs/tags/*"`, 1),
+	} {
+		f := good()
+		f[tags] = edit
+		if got := status(Run(context.Background(), f, opts(t)), "tag lock"); got != Review {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	const row = "default branch: no bypass actors"
+	bypass := strings.Replace(gateRuleset, `"bypass_actors":[]`, `"bypass_actors":[{"actor_id":77,"actor_type":"Integration"}]`, 1)
+	f := good()
+	f[gate] = bypass
+	if got := status(Run(context.Background(), f, opts(t)), row); got != Miss {
+		t.Errorf("chuck-gated with a bypass actor: %s", got)
+	}
+	o := opts(t)
+	o.Gate = GateOwner
+	if got := status(Run(context.Background(), f, o), row); got != Review {
+		t.Errorf("owner-reviewed with a bypass actor: %s", got)
+	}
+	f[gate] = strings.Replace(gateRuleset, `,
+ "bypass_actors":[]`, "", 1)
+	if got := status(Run(context.Background(), f, opts(t)), row); got != Review {
+		t.Errorf("hidden bypass list: %s", got)
+	}
+}
