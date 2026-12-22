@@ -192,7 +192,7 @@ func (r *run) checkSecrets() {
 
 // privilegedTriggers run in the base repo's context on events anyone can
 // cause.
-var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "repository_dispatch"}
+var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "repository_dispatch", "issues", "discussion", "discussion_comment"}
 
 var (
 	exprRe = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
@@ -360,6 +360,22 @@ func privilegedProblems(w *workflow) (bad, review []string) {
 			for _, m := range exprRe.FindAllStringSubmatch(s.Run, -1) {
 				if eventText.MatchString(m[1]) && !safeEvent.MatchString(m[1]) {
 					bad = append(bad, at+" puts "+oneLine(m[1])+" in a shell")
+				}
+			}
+			// A github-script step runs its script as JavaScript: event text
+			// there is the same injection. Event text in any other input
+			// depends on what the action does with it.
+			for key, v := range s.With {
+				val, _ := v.(string)
+				for _, m := range exprRe.FindAllStringSubmatch(val, -1) {
+					if !eventText.MatchString(m[1]) || safeEvent.MatchString(m[1]) {
+						continue
+					}
+					if strings.HasPrefix(s.Uses, "actions/github-script") && key == "script" {
+						bad = append(bad, at+" puts "+oneLine(m[1])+" in a script")
+					} else if key != "ref" && key != "repository" {
+						review = append(review, at+" passes "+oneLine(m[1])+" to "+s.Uses+" (with: "+key+"); a static read cannot decide")
+					}
 				}
 			}
 		}

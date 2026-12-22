@@ -357,3 +357,30 @@ func TestGlobs(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivilegedTriggerCases(t *testing.T) {
+	wf := func(on, step string) string {
+		return "on: " + on + "\npermissions:\n  contents: read\njobs:\n  j:\n    runs-on: x\n    steps:\n" + step
+	}
+	cases := []struct {
+		name, yml, want string
+	}{
+		{"issues title in a shell", wf("issues", "      - run: echo \"${{ github.event.issue.title }}\"\n"), Miss},
+		{"discussion body in a shell", wf("discussion", "      - run: echo \"${{ github.event.discussion.body }}\"\n"), Miss},
+		{"discussion_comment in a shell", wf("discussion_comment", "      - run: echo \"${{ github.event.comment.body }}\"\n"), Miss},
+		{"issues, a number only", wf("issues", "      - run: echo ${{ github.event.issue.number }}\n"), Pass},
+		{"issue_comment body in github-script", wf("issue_comment", "      - uses: actions/github-script@abc\n        with:\n          script: |\n            console.log(`${{ github.event.comment.body }}`)\n"), Miss},
+		{"event text in another action's input", wf("issue_comment", "      - uses: some/action@abc\n        with:\n          title: ${{ github.event.comment.body }}\n"), Review},
+		{"github-script with no event text", wf("issues", "      - uses: actions/github-script@abc\n        with:\n          script: console.log(context.payload.issue.number)\n"), Pass},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := good()
+			f.file(".github/workflows/ci.yml", tc.yml)
+			rep := Run(context.Background(), f, opts(t))
+			if got := status(rep, "workflows: privileged triggers"); got != tc.want {
+				t.Fatalf("%s, want %s; %+v", got, tc.want, rep.Rows)
+			}
+		})
+	}
+}
