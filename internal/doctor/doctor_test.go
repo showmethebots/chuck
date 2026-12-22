@@ -341,6 +341,9 @@ func TestGlobs(t *testing.T) {
 		{"go.mod", "sub/go.mod", true},
 		{"/go.mod", "sub/go.mod", false},
 		{"web/", "a/web/x", true},
+		{"docs/*", "docs/a.md", true},
+		{"docs/*", "docs/a/b.md", false},
+		{"docs", "docs/a/b.md", true},
 		{"/web/", "a/web/x", false},
 	} {
 		if got := coGlob(tc.pat).MatchString(tc.path); got != tc.want {
@@ -382,5 +385,21 @@ func TestPrivilegedTriggerCases(t *testing.T) {
 				t.Fatalf("%s, want %s; %+v", got, tc.want, rep.Rows)
 			}
 		})
+	}
+}
+
+func TestCodeownersSingleStarDoesNotOwnBelow(t *testing.T) {
+	f := good()
+	f.file(".github/CODEOWNERS", "* @clark\n.claude/** @clark\n.github/* @clark\ngo.mod @clark\n")
+	rep := Run(context.Background(), f, opts(t))
+	// .github/workflows/ci.yml has no owner under ".github/*", so the gate path fails.
+	if got := status(rep, "CODEOWNERS gate paths"); got != Pass {
+		// the catch-all "*" still owns .github/workflows/ci.yml, so this passes
+		t.Fatalf("catch-all should still own it: %s", got)
+	}
+	f.file(".github/CODEOWNERS", "* @mallory\n.claude/** @clark\n.github/* @clark\ngo.mod @clark\n")
+	rep = Run(context.Background(), f, opts(t))
+	if got := status(rep, "CODEOWNERS gate paths"); got != Miss {
+		t.Fatalf(".github/* must not own .github/probe/x: %s", got)
 	}
 }

@@ -3,6 +3,7 @@ package doctor
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -65,9 +66,13 @@ func coGlob(p string) *regexp.Regexp {
 			b.WriteString(regexp.QuoteMeta(string(body[i])))
 		}
 	}
-	if dirOnly {
+	last := body[strings.LastIndex(body, "/")+1:]
+	switch {
+	case dirOnly:
 		b.WriteString("/.*")
-	} else {
+	case strings.Contains(last, "*"):
+		// GitHub: docs/* owns the files directly in docs, not those below it.
+	default:
 		b.WriteString("(?:/.*)?")
 	}
 	b.WriteString("$")
@@ -126,7 +131,7 @@ func (r *run) checkCodeowners() {
 	}
 	rules := parseCodeowners(f.data)
 
-	b, err := r.rd.Get(r.ctx, r.path("/codeowners/errors?ref=%s", r.repo.DefaultBranch))
+	b, err := r.rd.Get(r.ctx, r.path("/codeowners/errors?ref=%s", url.QueryEscape(r.repo.DefaultBranch)))
 	var errs struct {
 		Errors []struct {
 			Line    int    `json:"line"`
