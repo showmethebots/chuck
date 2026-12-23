@@ -678,3 +678,27 @@ func TestChuckGateOwnsTheLiveCodeowners(t *testing.T) {
 		}
 	}
 }
+
+// The chuck gate `chuck repo org-setup` makes lets admins merge a pull
+// request past it, and nothing else does (#114).
+func TestAdminPullRequestBypass(t *testing.T) {
+	for _, tc := range []struct {
+		actors string
+		want   bool
+	}{
+		{`[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"pull_request"}]`, true},
+		{`[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]`, false},
+		{`[{"actor_id":4,"actor_type":"RepositoryRole","bypass_mode":"pull_request"}]`, false},
+		{`[{"actor_id":5,"actor_type":"Integration","bypass_mode":"pull_request"}]`, false},
+		{`[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"pull_request"},{"actor_id":7,"actor_type":"Integration","bypass_mode":"pull_request"}]`, false},
+		{`[]`, false},
+	} {
+		var rs ruleset
+		if err := json.Unmarshal([]byte(`{"bypass_actors":`+tc.actors+`}`), &rs); err != nil {
+			t.Fatal(err)
+		}
+		if got := adminPullRequestsOnly(rs); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.actors, got, tc.want)
+		}
+	}
+}

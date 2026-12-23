@@ -77,6 +77,9 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("%s %s: status %d: %s", e.Method, e.Path, e.Status, e.Message)
 }
 
+// HTTPStatus is the status GitHub answered with.
+func (e *APIError) HTTPStatus() int { return e.Status }
+
 // Apply runs fn as the person token belongs to, then revokes token, whether
 // fn returns, fails or panics. It takes ownership of the token: the caller
 // must not keep or reuse it. The dashboard passes the token its web sign-in
