@@ -413,6 +413,8 @@ func ownerChange(org string, sets []object, id int64) (*Change, int64, error) {
 		}
 	}
 	switch {
+	case len(found) == 0 && id != 0:
+		return nil, 0, fmt.Errorf("no org ruleset has id %d (--owner-ruleset)", id)
 	case len(found) == 0:
 		return nil, 0, errors.New("no org ruleset holds the owner-reviewed gate (one approval, code owner, last push); name it with --owner-ruleset")
 	case len(found) > 1:

@@ -255,6 +255,7 @@ func TestRefuses(t *testing.T) {
 		{"the named one is off", func(f *fake, o *Options) {
 			f.sets[1]["enforcement"], o.OwnerRuleset = "evaluate", 1
 		}, "not an active"},
+		{"a wrong id", func(_ *fake, o *Options) { o.OwnerRuleset = 12345 }, "no org ruleset has id 12345"},
 		{"a third value", func(f *fake, _ *Options) {
 			f.property = decode(`{"value_type":"single_select","allowed_values":["owner","chuck","none"]}`)
 		}, "another shape"},
