@@ -196,7 +196,12 @@ stored; every failed login is logged). The session is the
 7 days sliding), stored only as its hash, and `/logout` revokes it. Every
 page sits behind that session, and every action is a POST that also
 checks the session's CSRF token and goes through `engine.Engine` as that
-user. `cmd/chuck` mounts none of it unless the engine was built, so
+user. Approve criteria is the one press that writes to GitHub as the
+person (#104): it sends the browser back through the same OAuth client,
+bound to the pressing session by the `__Host-chuck_stepup` cookie, adds
+`loop:ready` with the person's user token only when `GET /user` names
+the same id, and revokes that token before applying the approval. The
+token stays in that request; it is never stored or logged. `cmd/chuck` mounts none of it unless the engine was built, so
 every `${VAR}` outside `setup_app`, the OAuth client pair included, resolved.
 
 The repo is public, so its contents, issues, PRs and Actions logs are
@@ -326,7 +331,9 @@ two private GitHub Apps in production — `chuck-showme-bot`, owned by
 `showmethebots` (formerly `orionsbelt-dev`), and `chuck-winters`, owned by
 `cwinters8`, sharing one webhook secret — plus a dev App for local
 testing (`docs/phase-0-human-steps.md` section 1). The loop acts as
-`chuck-showme-bot` only: its private key and OAuth client are Fly secrets,
+`chuck-showme-bot` only (a dashboard approval adds its label as the
+person who pressed, through a user token of that App's OAuth client
+that chuck revokes in the same request, #104): its private key and OAuth client are Fly secrets,
 and its permissions are `github.ChuckPermissions` (section 3 of that
 document), from which chuck mints narrower per-repository tokens. The other
 Apps keep read-only permissions and no key. `chuck-setup` (README, "The

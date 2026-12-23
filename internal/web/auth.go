@@ -110,7 +110,7 @@ func (a *Auth) githubURL() string {
 	if a.GitHubURL != "" {
 		return strings.TrimSuffix(a.GitHubURL, "/")
 	}
-	return "https://github.com"
+	return githubOrigin
 }
 
 func (a *Auth) apiURL() string {
