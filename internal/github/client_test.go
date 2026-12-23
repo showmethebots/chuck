@@ -19,6 +19,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
 )
@@ -518,6 +519,34 @@ func TestConvertToDraft(t *testing.T) {
 		if last.Path != "/graphql" || last.Body["variables"].(map[string]any)["id"] != "PR_1" ||
 			!strings.Contains(last.Body["query"].(string), "convertPullRequestToDraft") {
 			t.Errorf("%s: calls %+v", c.name, f.calls)
+		}
+	}
+}
+
+func TestIssueBodyEditedAt(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name, graphql string
+		want          time.Time
+		wantErr       bool
+	}{
+		{"edited", `{"data":{"repository":{"issue":{"lastEditedAt":"2026-12-01T10:00:00Z"}}}}`, at, false},
+		{"never edited", `{"data":{"repository":{"issue":{"lastEditedAt":null}}}}`, time.Time{}, false},
+		{"refused", `{"errors":[{"message":"Resource not accessible by integration"}]}`, time.Time{}, true},
+		{"no such issue", `{"data":{"repository":{"issue":null}}}`, time.Time{}, true},
+	} {
+		f, cl := newClient(t)
+		f.ok("POST /graphql", c.graphql)
+		got, err := cl.IssueBodyEditedAt(ctx, 7)
+		if (err != nil) != c.wantErr || !got.Equal(c.want) {
+			t.Errorf("%s: %v, err %v", c.name, got, err)
+		}
+		last := f.calls[len(f.calls)-1]
+		vars := last.Body["variables"].(map[string]any)
+		if vars["o"] != cl.Owner || vars["r"] != cl.Repo || vars["n"] != float64(7) ||
+			!strings.Contains(last.Body["query"].(string), "lastEditedAt") {
+			t.Errorf("%s: call %+v", c.name, last)
 		}
 	}
 }
