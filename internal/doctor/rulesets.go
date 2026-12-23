@@ -253,6 +253,7 @@ func adminPullRequestsOnly(rs ruleset) bool {
 // person decides.
 func (r *run) checkGateBypass(c string) {
 	var listed, hidden []string
+	admins := ""
 	for _, rs := range r.sets {
 		if !r.applies(rs, "branch", r.defaultRef()) {
 			continue
@@ -261,6 +262,7 @@ func (r *run) checkGateBypass(c string) {
 		case rs.BypassActors == nil:
 			hidden = append(hidden, fmt.Sprintf("%q", rs.Name))
 		case r.gate == GateChuck && adminPullRequestsOnly(rs):
+			admins = "no App can bypass; repository admins may, to merge a pull request"
 		case len(*rs.BypassActors) > 0:
 			listed = append(listed, fmt.Sprintf("%q", rs.Name))
 		}
@@ -274,7 +276,7 @@ func (r *run) checkGateBypass(c string) {
 	case len(hidden) > 0:
 		r.add(c, Review, "GitHub hides the bypass list from a caller without write access to the ruleset: "+strings.Join(hidden, ", "), FixAdmin)
 	default:
-		r.pass(c, "")
+		r.pass(c, admins)
 	}
 }
 

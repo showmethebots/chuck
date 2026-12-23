@@ -118,6 +118,14 @@ func Read(ctx context.Context, api API, opt Options) (*Plan, error) {
 		return nil, err
 	}
 	p.ownerID = ownerID
+	// Until the retarget, a repo the owner ruleset does not name may be
+	// gated only by taking the default "chuck". Changing that default first
+	// would leave it with no gate if the retarget then failed.
+	if prop != nil && owner != nil {
+		if before, ok := prop.Before.(object); ok && before["default_value"] == valueChuck {
+			return nil, fmt.Errorf("the org property %s already defaults to %q and the owner-reviewed ruleset does not yet target by it; set its default to %q by hand, after checking which repos that leaves without a gate", Property, valueChuck, valueOwner)
+		}
+	}
 	for _, c := range []*Change{prop, gate, owner} {
 		if c != nil {
 			p.Changes = append(p.Changes, *c)
@@ -284,8 +292,10 @@ func gateChange(org string, sets []object, opt Options) (*Change, error) {
 	if got["target"] != "branch" {
 		return nil, fmt.Errorf("the org ruleset %q does not target branches; delete it first", GateName)
 	}
-	// What someone added stays when it only makes the gate stricter: a rule
-	// beside ours, a required check, a setting turned on.
+	// A rule or required check someone added stays, as do settings inside our
+	// rules that the gate does not set, and thread resolution or the strict
+	// check policy turned on. Approval settings are reset: chuck merges with
+	// no approval, and doctor misses a gate that asks for one.
 	kept := keepStricter(want["rules"].([]any), got["rules"])
 	have, _ := got["rules"].([]any)
 	var ours, added []any

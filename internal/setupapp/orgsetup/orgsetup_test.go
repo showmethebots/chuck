@@ -258,6 +258,9 @@ func TestRefuses(t *testing.T) {
 		{"a third value", func(f *fake, _ *Options) {
 			f.property = decode(`{"value_type":"single_select","allowed_values":["owner","chuck","none"]}`)
 		}, "another shape"},
+		{"the default is chuck before the retarget", func(f *fake, _ *Options) {
+			f.property = decode(`{"value_type":"single_select","required":true,"default_value":"chuck","allowed_values":["owner","chuck"]}`)
+		}, "defaults to"},
 		{"no App id", func(_ *fake, o *Options) { o.ChuckAppID = 0 }, "App id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

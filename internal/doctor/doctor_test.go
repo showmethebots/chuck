@@ -622,6 +622,11 @@ func TestTagLockGapsAndGateBypass(t *testing.T) {
 	if got := status(Run(context.Background(), f, opts(t)), row); got != Pass {
 		t.Errorf("chuck-gated with the admin bypass: %s", got)
 	}
+	for _, r := range Run(context.Background(), f, opts(t)).Rows {
+		if r.Check == row && !strings.Contains(r.Detail, "repository admins may") {
+			t.Errorf("the pass hides the bypass: %q", r.Detail)
+		}
+	}
 	if got := status(Run(context.Background(), f, o), row); got != Review {
 		t.Errorf("owner-reviewed with the admin bypass: %s", got)
 	}
