@@ -69,6 +69,8 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 50, IssueNumber: 20, Title: "Held"}, To: "awaiting-merge",
 			Reason: "held: risk path", InputKind: "tick", Actor: "chuck"},
 		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 60, Title: "Retried"}, To: "needs-human", InputKind: "tick", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 51, IssueNumber: 40, Title: "Unreviewed"}, To: "needs-human",
+			Reason: "review failed", InputKind: "tick", Actor: "chuck"},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -84,12 +86,13 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run(held[1].ItemID, "review", "c", memory.RunFinished, `{"findings_count":3}`)
+	run(held[1].ItemID, "review", "c", memory.RunFinished, `{"outcome":"posted","findings_count":3}`)
+	run(held[3].ItemID, "review", "f", memory.RunFinished, `{"outcome":"failed","findings_count":0}`)
 	run(held[2].ItemID, "intake", "d", memory.RunFinished, `{"outcome":"needs_clarification","questions":["Old question?"]}`)
 	run(held[2].ItemID, "intake", "e", memory.RunTimedOut, "")
-	for _, path := range []string{"/r/showmethebots/demos", "/r/showmethebots/demos/i/40", "/r/showmethebots/demos/i/60"} {
+	for _, path := range []string{"/r/showmethebots/demos", "/r/showmethebots/demos/i/40", "/r/showmethebots/demos/i/51", "/r/showmethebots/demos/i/60"} {
 		body := f.get(path).Body.String()
-		for _, not := range []string{"Old question?", "Split into #40", "Sub-issue of #30"} {
+		for _, not := range []string{"Review findings: 0", "Old question?", "Split into #40", "Sub-issue of #30"} {
 			if strings.Contains(body, not) {
 				t.Errorf("%s: shows %q", path, not)
 			}

@@ -61,8 +61,9 @@ func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) 
 		}
 	}
 	for id, s := range review {
+		// A failed review still carries a findings count, which says nothing.
 		var v loop.ReviewVerdict
-		if json.Unmarshal([]byte(s.JSON), &v) == nil {
+		if json.Unmarshal([]byte(s.JSON), &v) == nil && v.Outcome == "posted" {
 			b.review[id] = v
 		}
 	}
