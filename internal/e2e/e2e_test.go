@@ -284,7 +284,8 @@ func TestOneIssueFromIntakeToDone(t *testing.T) {
 
 	label := func(event string, n int, name string, sender int64) string {
 		if event == "issues" {
-			return fmt.Sprintf(`"issue":{"number":%d,"title":"t"},"label":{"name":%q},"sender":{"id":%d,"login":"x"}`, n, name, sender)
+			// GitHub sends the body; approval records it.
+			return fmt.Sprintf(`"issue":{"number":%d,"title":"t","body":%q},"label":{"name":%q},"sender":{"id":%d,"login":"x"}`, n, s.gh.issue(n).body, name, sender)
 		}
 		return fmt.Sprintf(`"number":%d,"pull_request":{"number":%d,"head":{"sha":%q},"base":{"ref":"main"}},"label":{"name":%q},"sender":{"id":%d,"login":"x"}`,
 			n, n, s.head, name, sender)
