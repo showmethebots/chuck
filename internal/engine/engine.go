@@ -311,10 +311,8 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 		}
 		id := c.Item.ID
 		if id == 0 {
-			title, count := e.fetchText(ctx, rc, c.Item.Number)
 			ch.New = &memory.Item{RepoID: rc.row.ID, Kind: c.Item.Kind, Number: c.Item.Number,
-				IssueNumber: c.Item.IssueNumber, RatchetOf: c.Item.RatchetOf,
-				Title: title, CriteriaCount: count}
+				IssueNumber: c.Item.IssueNumber, RatchetOf: c.Item.RatchetOf}
 		} else {
 			ch.ItemID = id
 			if _, seen := prior[id]; !seen {
@@ -335,6 +333,23 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 	if err != nil {
 		return err
 	}
+	// Titles are for display, so they are read once the state is committed,
+	// and after the effects so a slow read holds none of them up. One that
+	// fails is left to the tick.
+	defer func() {
+		for i, c := range mc {
+			if c.New == nil {
+				continue
+			}
+			title, count := e.fetchText(ctx, rc, c.New.Number)
+			if title == "" {
+				continue
+			}
+			if err := e.Store.SetItemText(ctx, done[i].ItemID, title, count); err != nil {
+				e.Log.Error("store title", "item", done[i].ItemID, "err", err.Error())
+			}
+		}
+	}()
 	for _, tid := range prior {
 		e.supersede(ctx, tid)
 	}

@@ -69,3 +69,59 @@ func TestTitleFollowsAnEdit(t *testing.T) {
 		t.Errorf("PR title = %q", got)
 	}
 }
+
+func TestTitleRereadsTakeTurns(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	last := titleReads + 10
+	for n := 1; n <= last; n++ {
+		it := fx.seed(memory.KindIssue, n, 0, "awaiting-approval")
+		if err := fx.store.SetItemText(fx.ctx, it.ID, "old", 0); err != nil {
+			t.Fatal(err)
+		}
+		fx.gh.issue(n).title = "new"
+	}
+	read := func() (count int) {
+		for n := 1; n <= last; n++ {
+			if fx.item(memory.KindIssue, n).Title == "new" {
+				count++
+			}
+		}
+		return count
+	}
+	fx.tick()
+	if got := read(); got != titleReads {
+		t.Fatalf("read on the first tick = %d", got)
+	}
+	fx.tick()
+	if got := read(); got != last {
+		t.Errorf("read after the second tick = %d", got)
+	}
+}
+
+func TestTitleBackfillsThatFailGoLast(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	last := titleReads + 10
+	for n := 1; n <= last; n++ {
+		fx.seed(memory.KindIssue, n, 0, "done")
+		fx.gh.issue(n).title = "found"
+		fx.gh.issue(n).missing = n <= titleReads
+	}
+	read := func() (count int) {
+		for n := titleReads + 1; n <= last; n++ {
+			if fx.item(memory.KindIssue, n).Title == "found" {
+				count++
+			}
+		}
+		return count
+	}
+	fx.tick()
+	if got := read(); got != 0 {
+		t.Fatalf("read on the first tick = %d", got)
+	}
+	fx.tick()
+	if got := read(); got != last-titleReads {
+		t.Errorf("read after the second tick = %d", got)
+	}
+}
