@@ -191,15 +191,18 @@ type VerdictInput struct {
 type DashboardAction string
 
 const (
-	ActionStartIntake  DashboardAction = "start_intake"
-	ActionApprove      DashboardAction = "approve"
-	ActionUnapprove    DashboardAction = "unapprove"
-	ActionRunStage     DashboardAction = "run_stage"
-	ActionApproveMerge DashboardAction = "approve_merge"
-	ActionPromote      DashboardAction = "promote"
-	ActionRequeue      DashboardAction = "requeue"
-	ActionCloseOut     DashboardAction = "close_out"
-	ActionCancelRun    DashboardAction = "cancel_run"
+	ActionStartIntake DashboardAction = "start_intake"
+	ActionApprove     DashboardAction = "approve"
+	ActionUnapprove   DashboardAction = "unapprove"
+	// ActionCloseApproach closes a parent that is only an approach (#113):
+	// it never approves anything for building.
+	ActionCloseApproach DashboardAction = "close_approach"
+	ActionRunStage      DashboardAction = "run_stage"
+	ActionApproveMerge  DashboardAction = "approve_merge"
+	ActionPromote       DashboardAction = "promote"
+	ActionRequeue       DashboardAction = "requeue"
+	ActionCloseOut      DashboardAction = "close_out"
+	ActionCancelRun     DashboardAction = "cancel_run"
 )
 
 // DashboardInput is a button press by a logged-in human, or by chuck itself

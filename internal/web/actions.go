@@ -135,7 +135,7 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	}
 	in := loop.DashboardInput{Action: loop.DashboardAction(r.PostFormValue("action"))}
 	switch in.Action {
-	case loop.ActionApprove, actionApproveAll, loop.ActionUnapprove, loop.ActionPromote, loop.ActionRequeue, loop.ActionCloseOut, loop.ActionCancelRun:
+	case loop.ActionApprove, actionApproveAll, loop.ActionCloseApproach, loop.ActionUnapprove, loop.ActionPromote, loop.ActionRequeue, loop.ActionCloseOut, loop.ActionCancelRun:
 	case loop.ActionRunStage:
 		in.Stage = config.Stage(r.PostFormValue("stage"))
 		if in.Stage == "" {
@@ -180,24 +180,6 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 // waiting for approval in an enabled repo is refused here, before
 // anything is sent to GitHub.
 func (p *Pages) approveAsYou(w http.ResponseWriter, r *http.Request, rp memory.Repo, it memory.Item, back string) {
-	if rp.Enabled && it.Kind == memory.KindIssue && loop.State(it.State) == loop.StateAwaitingApproval {
-		// A parent that is only an approach is closed, not built, so
-		// nothing goes on GitHub as the person: it is a plain press.
-		items, err := p.Store.Items(r.Context(), rp.ID)
-		if err != nil {
-			p.fail(w, r, err)
-			return
-		}
-		b, err := p.briefer(r.Context(), rp.ID, items)
-		if err != nil {
-			p.fail(w, r, err)
-			return
-		}
-		if b.parentOnly(it) {
-			p.press(w, r, rp, it.Kind, it.Number, loop.DashboardInput{Action: loop.ActionApprove}, back)
-			return
-		}
-	}
 	if !rp.Enabled || it.Kind != memory.KindIssue || loop.State(it.State) != loop.StateAwaitingApproval || p.auth == nil {
 		sess, _ := SessionFrom(r.Context())
 		p.Log.Info("dashboard action refused", "action", loop.ActionApprove, "repo", rp.Owner+"/"+rp.Name,
@@ -271,7 +253,7 @@ func (p *Pages) approved(w http.ResponseWriter, r *http.Request, sess memory.Ses
 	// An approach whose issues were all approved is closed: nothing in
 	// it is built.
 	if err == nil && pa.closeAfter != 0 {
-		in := loop.DashboardInput{Action: loop.ActionApprove, Actor: sess.Login, ActorID: sess.UserID}
+		in := loop.DashboardInput{Action: loop.ActionCloseApproach, Actor: sess.Login, ActorID: sess.UserID}
 		if _, aerr := p.Actions.Act(r.Context(), pa.repo.ID, memory.KindIssue, pa.closeAfter, in); aerr != nil {
 			p.Log.Error("dashboard could not close the approach", "repo", pa.repo.Owner+"/"+pa.repo.Name,
 				"number", pa.closeAfter, "login", sess.Login, "err", aerr)

@@ -78,6 +78,7 @@ func (f *pagesFixture) live(mod func(map[int]*github.Issue)) *fakeIssues {
 		}
 	}
 	f.pages.Issues = l
+	f.pages.IssueAuthors = []int64{343315853}
 	return l
 }
 
@@ -143,7 +144,8 @@ func TestAnApproachIsApprovedInOnePress(t *testing.T) {
 	}
 	var approved []int
 	for _, c := range act.calls() {
-		if c.in.Action != loop.ActionApprove || c.in.ActorID != humanID {
+		closing := c.number == 30 && c.in.Action == loop.ActionCloseApproach
+		if c.in.ActorID != humanID || (c.in.Action != loop.ActionApprove && !closing) {
 			t.Fatalf("call %+v", c)
 		}
 		approved = append(approved, c.number)
@@ -237,6 +239,7 @@ func TestApproveAllLeavesOutWhatIsHeld(t *testing.T) {
 		}, "GitHub no longer lists it under #30"},
 		{"supersedes a test", func(m map[int]*github.Issue) { m[31].Body = "Supersedes: #3 AC-2" }, "retires tests"},
 		{"opened by a stranger", func(m map[int]*github.Issue) { m[31].User = github.User{ID: 999, Type: "User"} }, "outside humans"},
+		{"opened by a builder", func(m map[int]*github.Issue) { m[31].User = github.User{ID: 368075152, Type: "Bot"} }, "outside humans"},
 		{"not listed", func(m map[int]*github.Issue) { delete(m, 31) }, "not among the open issues"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -300,12 +303,12 @@ func TestCloseApproachIsAPlainPress(t *testing.T) {
 	if !strings.Contains(body, "Close approach") || strings.Contains(body, "Approve all") {
 		t.Fatalf("card buttons wrong:\n%s", body)
 	}
-	rec := f.postForm("/r/showmethebots/demos/i/30/act", f.form("action", "approve", "back", "repo"))
+	rec := f.postForm("/r/showmethebots/demos/i/30/act", f.form("action", "close_approach", "back", "repo"))
 	if rec.Code != http.StatusSeeOther || cookieNamed(rec, stepUpCookie) != nil {
 		t.Fatalf("close approach: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	calls := act.calls()
-	if len(calls) != 1 || calls[0].number != 30 || calls[0].in.Action != loop.ActionApprove || len(f.labels()) != 0 {
+	if len(calls) != 1 || calls[0].number != 30 || calls[0].in.Action != loop.ActionCloseApproach || len(f.labels()) != 0 {
 		t.Fatalf("calls %+v, labels %v", calls, f.labels())
 	}
 }

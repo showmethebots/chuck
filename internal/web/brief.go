@@ -255,7 +255,7 @@ func (b *briefer) parentOnly(it memory.Item) bool {
 // hold says why Approve all leaves an issue of an approach out, or "".
 // Everything it reads is GitHub's word as of the live read: that the issue
 // is still a sub-issue of this parent, that its body retires no test, and
-// that a person in humans or an App installed on the repo opened it, since
+// that a person in humans or a bot in issue_authors opened it, since
 // on a public repo anyone can open an issue and anyone who can triage can
 // attach it. #113's holds.
 func (b *briefer) hold(rp memory.Repo, parent, it memory.Item, live liveIssues) string {
@@ -268,8 +268,8 @@ func (b *briefer) hold(rp memory.Repo, parent, it memory.Item, live liveIssues) 
 		return fmt.Sprintf("GitHub no longer lists it under #%d; approve it on its own", parent.Number)
 	case len(loop.SupersedesTargets(is.Body)) > 0:
 		return "it retires tests (Supersedes); approve it on its own"
-	case is.User.Type != "Bot" && (b.p.auth == nil || b.p.auth.IsHuman == nil || !b.p.auth.IsHuman(is.User.ID)):
-		return "opened by someone outside humans; approve it on its own"
+	case !slices.Contains(b.p.IssueAuthors, is.User.ID) && (b.p.auth == nil || b.p.auth.IsHuman == nil || !b.p.auth.IsHuman(is.User.ID)):
+		return "opened by someone outside humans and issue_authors; approve it on its own"
 	}
 	return ""
 }
@@ -360,7 +360,7 @@ func (a approach) Buttons() []button {
 // closeApproach approves a parent that is only an approach, which closes
 // it out of the loop: nothing in it is built.
 func closeApproach(n int) button {
-	return button{Action: loop.ActionApprove, Label: "Close approach",
+	return button{Action: loop.ActionCloseApproach, Label: "Close approach",
 		Confirm: fmt.Sprintf("Close #%d as an approach? Nothing in it is built; its sub-issues are approved on their own.", n)}
 }
 
@@ -370,11 +370,11 @@ func (b *briefer) approachButtons(it memory.Item, bs []button) []button {
 	if !b.parentOnly(it) {
 		return bs
 	}
-	for i, x := range bs {
+	out := slices.Clone(bs)
+	for i, x := range out {
 		if x.Action == loop.ActionApprove {
-			bs = slices.Clone(bs)
-			bs[i] = closeApproach(it.Number)
+			out[i] = closeApproach(it.Number)
 		}
 	}
-	return bs
+	return out
 }

@@ -72,7 +72,10 @@ type Pages struct {
 	// Issues reads a repo's open issues from GitHub for the repo page's
 	// "open issues not in the loop". Nil leaves that section out.
 	Issues IssueLister
-	Log    *slog.Logger
+	// IssueAuthors are the bots, besides humans, whose issues Approve all
+	// may take (config issue_authors, #113).
+	IssueAuthors []int64
+	Log          *slog.Logger
 	// MonthlyCapUSD and PerRepoCapUSD are spend.monthly_usd and
 	// spend.per_repo_monthly_usd, shown on /spend.
 	MonthlyCapUSD float64

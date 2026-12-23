@@ -167,3 +167,33 @@ func TestAParentWithNoCriteriaIsClosedNotBuilt(t *testing.T) {
 		})
 	}
 }
+
+// Close approach reads the issue as GitHub has it now, and never approves
+// for building what the dashboard took for an approach (#113).
+func TestCloseApproachChecksGitHubNow(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		body  string
+		subs  []int
+		state loop.State
+	}{
+		{"an approach", "The approach.", []int{20, 21}, loop.StateClosed},
+		{"criteria added since", "- [ ] AC-1: build me", []int{20}, loop.StateAwaitingApproval},
+		{"sub-issues gone", "The approach.", nil, loop.StateAwaitingApproval},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := newFixture(t)
+			fx.discover()
+			it := fx.seed(memory.KindIssue, 12, 0, string(loop.StateAwaitingApproval))
+			fx.gh.issue(12).body = c.body
+			fx.gh.issue(12).subs = c.subs
+			if _, err := fx.e.Act(fx.ctx, fx.repo.ID, it.Kind, it.Number,
+				loop.DashboardInput{Action: loop.ActionCloseApproach, Actor: "x", ActorID: human}); err != nil {
+				t.Fatal(err)
+			}
+			if got := fx.item(memory.KindIssue, 12); got.State != string(c.state) || got.Approved {
+				t.Fatalf("state %s, approved %v; want %s, not approved", got.State, got.Approved, c.state)
+			}
+		})
+	}
+}
