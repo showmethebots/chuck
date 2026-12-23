@@ -10,7 +10,7 @@ import (
 
 var (
 	criterionRe  = regexp.MustCompile(`(?m)^[ \t]*[-*][ \t]*\[[ xX]\][ \t]*(AC-[0-9]+)[ \t]*:`)
-	supersedesRe = regexp.MustCompile(`(?m)^[ \t]*Supersedes:[ \t]*#([0-9]+)[ \t]+(AC-[0-9]+)[ \t]*$`)
+	supersedesRe = regexp.MustCompile(`(?m)^[ \t]*Supersedes:[ \t]*#([0-9]+)[ \t]+(AC-[0-9]+)[ \t\r]*$`)
 )
 
 // IssueCriteria are the AC-n ids of the checklist lines in an issue body

@@ -171,7 +171,7 @@ func (f *fakeGitHub) GetIssue(_ context.Context, n int) (github.Issue, error) {
 	if is.missing {
 		return github.Issue{}, &github.APIError{Status: 404}
 	}
-	out := github.Issue{Number: n, Body: is.body, State: "open"}
+	out := github.Issue{Number: n, Title: is.title, Body: is.body, State: "open"}
 	if is.isPR {
 		out.PullRequest = &struct{}{}
 	}

@@ -87,6 +87,8 @@ type Engine struct {
 	once  sync.Once
 
 	factErrors map[int64]int          // item id → consecutive ticks its facts failed
+	titleFails map[int64]int          // item id → failed title reads
+	titleNext  map[int64]int          // repo id → where the next rereads start
 	hookFails  map[int64]hookFailure  // webhook id → failures so far
 	logins     map[int64]string       // human id → login, for mentions
 	configs    map[int64]*config.Loop // repo id → parsed loop.json, by config sha
@@ -113,6 +115,8 @@ func (e *Engine) init() {
 	e.once.Do(func() {
 		e.nudge = make(chan struct{}, 1)
 		e.factErrors = map[int64]int{}
+		e.titleFails = map[int64]int{}
+		e.titleNext = map[int64]int{}
 		e.hookFails = map[int64]hookFailure{}
 		e.logins = map[int64]string{}
 		e.configs = map[int64]*config.Loop{}
@@ -329,6 +333,23 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 	if err != nil {
 		return err
 	}
+	// Titles are for display, so they are read once the state is committed,
+	// and after the effects so a slow read holds none of them up. One that
+	// fails is left to the tick.
+	defer func() {
+		for i, c := range mc {
+			if c.New == nil {
+				continue
+			}
+			title, count, superseded := e.fetchText(ctx, rc, c.New.Number)
+			if title == "" {
+				continue
+			}
+			if err := e.Store.SetItemText(ctx, done[i].ItemID, title, count, superseded); err != nil {
+				e.Log.Error("store title", "item", done[i].ItemID, "err", err.Error())
+			}
+		}
+	}()
 	for _, tid := range prior {
 		e.supersede(ctx, tid)
 	}

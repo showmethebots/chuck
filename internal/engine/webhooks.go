@@ -32,12 +32,14 @@ type payload struct {
 	Issue *struct {
 		Number      int       `json:"number"`
 		Title       string    `json:"title"`
+		Body        string    `json:"body"`
 		PullRequest *struct{} `json:"pull_request"`
 	} `json:"issue"`
 	PullRequest *struct {
-		Number int  `json:"number"`
-		Merged bool `json:"merged"`
-		Draft  bool `json:"draft"`
+		Number int    `json:"number"`
+		Title  string `json:"title"`
+		Merged bool   `json:"merged"`
+		Draft  bool   `json:"draft"`
 		Head   struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
@@ -59,6 +61,7 @@ type payload struct {
 
 // loopActions are the deliveries the transition table has rows for. Any
 // other is recorded and left, before chuck spends a GitHub call on it.
+// An edited title is stored first (editTitle), outside the table.
 var loopActions = map[string]bool{
 	"issues.labeled":                true,
 	"pull_request.labeled":          true,
@@ -137,6 +140,9 @@ func (e *Engine) tickEvery() time.Duration {
 // handleWebhook maps one stored delivery to an input and applies it. The
 // result is what the webhook row records.
 func (e *Engine) handleWebhook(ctx context.Context, w memory.Webhook) (string, error) {
+	if err := e.editTitle(ctx, w); err != nil {
+		return "", err
+	}
 	if !loopActions[w.Event+"."+w.Action] {
 		return "no rule for " + w.Event + "." + w.Action, nil
 	}

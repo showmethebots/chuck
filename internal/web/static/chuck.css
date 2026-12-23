@@ -53,6 +53,7 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; }
 dt { color: var(--muted); }
 dd { margin: 0; }
 .empty { color: var(--muted); }
+.brief { color: var(--muted); font-size: 0.9em; margin: 0.2em 0; overflow-wrap: anywhere; }
 .state-needs-human { color: var(--hot-text); }
 .evidence { list-style: none; padding: 0; }
 .evidence img { display: block; max-width: 20rem; max-height: 12rem; border: 1px solid var(--line); margin-bottom: .3rem; }

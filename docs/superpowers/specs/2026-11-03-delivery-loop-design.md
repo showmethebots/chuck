@@ -148,6 +148,8 @@ items        id, repo_id, kind ('issue'|'pr'), number, title,
              state, state_since, escalated_from, pending_stage,
              builder, nudged_at,             -- the assigned builder and its nudge (#73)
              criteria,                       -- the issue body as approved (#73)
+             criteria_count,                 -- AC-n lines in the body as last read; display only
+             superseded,                     -- tests its Supersedes lines name; display only
              created_at, updated_at
              UNIQUE (repo_id, kind, number)
 transitions  id, item_id, from_state, to_state, input_kind, input_ref,
@@ -851,7 +853,7 @@ Light and dark from the same tokens.
 | Route | Shows | Actions |
 |---|---|---|
 | `/` | Repos: enabled or read-only, config status, active and queued counts, open escalations, month spend. Repos with `unstaffed` items, named as needing a builder. Running jobs with elapsed time. | Cancel run |
-| `/r/{owner}/{repo}` | Items by state with issue and PR links, state age, attempts and rounds. Open issues not in the loop. `loop.json` as last read, flagged when main has moved. | Start intake, Approve, Promote, Re-queue, Close out, Run next stage |
+| `/r/{owner}/{repo}` | Items by state with title, issue and PR links, state age, attempts and rounds. Each item waiting on a person shows what chuck has stored to decide on it (intake summary, criteria count, superseded tests, split parent or sub-issues, open questions, why it is held), as clipped text. Titles are stored at create, follow `edited` deliveries, and are backfilled on the tick. Open issues not in the loop. `loop.json` as last read, flagged when main has moved. | Start intake, Approve, Promote, Re-queue, Close out, Run next stage |
 | `/r/{owner}/{repo}/i/{n}` | State, criteria rendered from `items.criteria` (from the issue before approval) with an edit link, flagged when the issue has changed since approval, `Supersedes` lines, linked PR with head and checks, every run with its verdict rendered, escalation reason, full transitions with actor and effects. Links to issue, PR, Machines, deploy runs. | Same per item |
 | `/r/{owner}/{repo}/runs/{id}` | Stage, attempt, model, credential, cost, timings, verdict JSON, log tail, evidence thumbnails. | Cancel |
 | `/webhooks` | Last 200 deliveries and how each was handled. | none |
