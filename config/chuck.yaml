@@ -10,6 +10,12 @@
 humans:
   - id: 40615752 # cwinters8
 
+# Bots whose issues Approve all may approve with an approach (#113), besides
+# humans. Never a builder's bot: smtb-builder files issues from a model's words.
+issue_authors:
+  - 343315853 # chuck-showme-bot[bot], which opens the sub-issues intake splits off
+  - 366027164 # smtb-claude[bot], which files issues for Clark
+
 apps:
   - owner: showmethebots
     app_id: ${GITHUB_APP_ID}

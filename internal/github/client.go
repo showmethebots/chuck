@@ -197,7 +197,10 @@ type Issue struct {
 	Body   string `json:"body"`
 	State  string `json:"state"`
 	User   User   `json:"user"`
-	Labels []struct {
+	// ParentIssueURL is the API URL of the issue this one is a sub-issue
+	// of, or "".
+	ParentIssueURL string `json:"parent_issue_url"`
+	Labels         []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
 	PullRequest *struct{} `json:"pull_request"`

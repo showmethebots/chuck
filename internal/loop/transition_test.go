@@ -220,6 +220,30 @@ func TestTransitionTable(t *testing.T) {
 			moves: []string{"issue#12:ready"}},
 		{name: "dashboard approve", item: issue(12, StateAwaitingApproval), in: withFacts(dash(ActionApprove, nil), Facts{ActiveCount: 1}),
 			moves: []string{"issue#12:ready"}},
+		{name: "approve an issue with sub-issues and criteria of its own", item: issue(12, StateAwaitingApproval),
+			in:    withFacts(dash(ActionApprove, nil), Facts{ActiveCount: 1, SubIssues: []int{20}, ApprovalBody: ptr("- [ ] AC-1: it works")}),
+			moves: []string{"issue#12:ready"}},
+		{name: "approve an issue with no sub-issues and no criteria", item: issue(12, StateAwaitingApproval),
+			in:    withFacts(dash(ActionApprove, nil), Facts{ActiveCount: 1, ApprovalBody: ptr("plain")}),
+			moves: []string{"issue#12:ready"}},
+		{name: "ready label by a human on a parent with no criteria", item: issue(12, StateAwaitingApproval),
+			in:    withFacts(webhook("issues", "labeled", func(w *WebhookInput) { w.Label = LabelReady; w.Number = 12 }), Facts{SubIssues: []int{20, 21}, ApprovalBody: ptr("the approach")}),
+			moves: []string{"issue#12:closed"}, reason: "approach approved"},
+		{name: "dashboard approve of a parent with no criteria", item: issue(12, StateAwaitingApproval),
+			in:    withFacts(dash(ActionApprove, nil), Facts{SubIssues: []int{20}, ApprovalBody: ptr("")}),
+			moves: []string{"issue#12:closed"}, reason: "each approved on its own"},
+		{name: "close an approach", item: issue(12, StateAwaitingApproval),
+			in:    withFacts(dash(ActionCloseApproach, nil), Facts{SubIssues: []int{20}, ApprovalBody: ptr("the approach")}),
+			moves: []string{"issue#12:closed"}, reason: "approach closed by cwinters8"},
+		{name: "close an approach that gained criteria", item: issue(12, StateAwaitingApproval),
+			in:     withFacts(dash(ActionCloseApproach, nil), Facts{SubIssues: []int{20}, ApprovalBody: ptr("- [ ] AC-1: build me")}),
+			reason: "criteria of its own"},
+		{name: "close an approach whose sub-issues are gone", item: issue(12, StateAwaitingApproval),
+			in:     withFacts(dash(ActionCloseApproach, nil), Facts{ApprovalBody: ptr("the approach")}),
+			reason: "not an approach"},
+		{name: "close an approach not waiting", item: issue(12, StateReady),
+			in:     withFacts(dash(ActionCloseApproach, nil), Facts{SubIssues: []int{20}, ApprovalBody: ptr("x")}),
+			reason: "not awaiting-approval"},
 		{name: "ready label removed by a human", item: issue(12, StateReady),
 			in:    webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelReady; w.Number = 12 }),
 			moves: []string{"issue#12:awaiting-approval"}, reason: "loop:ready removed"},
@@ -526,6 +550,7 @@ func TestLabelsNeedAHumanAndTheRightState(t *testing.T) {
 		{name: "ready label removed once building", item: issue(12, StateBuilding), in: webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelReady }), reason: "only a ready or unstaffed item"},
 		{name: "withdraw once building", item: issue(12, StateBuilding), in: dash(ActionUnapprove, nil), reason: "only a ready or unstaffed item"},
 		{name: "withdraw a PR", item: pr(13, 12, StateReview), in: dash(ActionUnapprove, nil), reason: "not a loop issue"},
+		{name: "close an approach by a non-human", item: issue(12, StateAwaitingApproval), in: withFacts(dash(ActionCloseApproach, func(d *DashboardInput) { d.ActorID = 77 }), Facts{SubIssues: []int{20}, ApprovalBody: ptr("")}), reason: "non-human"},
 		{name: "withdraw by a non-human", item: issue(12, StateReady), in: dash(ActionUnapprove, func(d *DashboardInput) { d.ActorID = 77 }), reason: "non-human"},
 		{name: "another label removed", item: issue(12, StateReady), in: webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelIntake }), reason: "no rule"},
 	})
@@ -944,3 +969,5 @@ func mergeOnlyCfg(t *testing.T) *config.Loop {
 	}
 	return c
 }
+
+func ptr(s string) *string { return &s }

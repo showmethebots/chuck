@@ -111,7 +111,7 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 
 	for path, wants := range map[string][]string{
 		"/r/showmethebots/demos": {"Parent &lt;script&gt;", "chuck&#39;s intake summary: Adds a thing &lt;script&gt;",
-			"Acceptance criteria: 3", "Acceptance criteria: 7", "Split into #20, #22: approve those, not this.", "Sub-issue of #10.",
+			"Acceptance criteria: 3", "Acceptance criteria: 7", "Split into #20, #22: approve them with Approve all on the repo page.", "Sub-issue of #10.",
 			"chuck&#39;s intake summary of #10:", "Supersedes #3 AC-2", "chuck&#39;s intake asks: Which color?",
 			strings.Repeat("t", titleClip-1) + "…"},
 		"/r/showmethebots/demos/i/10": {"Acceptance criteria: 3", "Split into #20, #22"},

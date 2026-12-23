@@ -58,6 +58,7 @@ type pendingApproval struct {
 	login       string
 	repo        memory.Repo
 	numbers     []int
+	closeAfter  int // an approach to close once every number is approved
 	back        string
 	verifier    string
 	expires     time.Time
@@ -69,7 +70,7 @@ type stepUpFinisher func(w http.ResponseWriter, r *http.Request, sess memory.Ses
 
 // beginApproval starts the sign-in for an Approve press. The session must
 // be on the request's context (the route sits behind Action).
-func (a *Auth) beginApproval(w http.ResponseWriter, r *http.Request, rp memory.Repo, numbers []int, back string) {
+func (a *Auth) beginApproval(w http.ResponseWriter, r *http.Request, rp memory.Repo, numbers []int, closeAfter int, back string) {
 	sess, _ := SessionFrom(r.Context())
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
@@ -79,7 +80,7 @@ func (a *Auth) beginApproval(w http.ResponseWriter, r *http.Request, rp memory.R
 	state, verifier := randomToken(), randomToken()
 	p := pendingApproval{
 		sessionHash: memory.HashToken(c.Value), userID: sess.UserID, login: sess.Login,
-		repo: rp, numbers: append([]int(nil), numbers...), back: back, verifier: verifier,
+		repo: rp, numbers: append([]int(nil), numbers...), closeAfter: closeAfter, back: back, verifier: verifier,
 		expires: a.now().Add(stateTTL),
 	}
 	a.mu.Lock()

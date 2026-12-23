@@ -26,13 +26,18 @@ const ChuckFile = "chuck.yaml"
 // `chuck validate` checks the file in
 // CI, where none of the secrets exist.
 type Chuck struct {
-	Humans           []Human   `yaml:"humans"`
-	Apps             []App     `yaml:"apps"`
-	Builders         []Builder `yaml:"builders"`
-	Workers          Workers   `yaml:"workers"`
-	Spend            Spend     `yaml:"spend"`
-	Tick             Duration  `yaml:"tick"`
-	WebhookRetention Duration  `yaml:"webhook_retention"`
+	Humans   []Human   `yaml:"humans"`
+	Apps     []App     `yaml:"apps"`
+	Builders []Builder `yaml:"builders"`
+	// IssueAuthors are the bot users, besides humans, whose issues the
+	// dashboard's Approve all may approve with an approach (#113): chuck's
+	// own App, which opens the sub-issues intake splits off, and any other
+	// bot trusted to write work. A builder's bot never is.
+	IssueAuthors     []int64  `yaml:"issue_authors"`
+	Workers          Workers  `yaml:"workers"`
+	Spend            Spend    `yaml:"spend"`
+	Tick             Duration `yaml:"tick"`
+	WebhookRetention Duration `yaml:"webhook_retention"`
 	// SetupApp is nil when chuck.yaml has no setup_app section, and on
 	// Resolve's copy. ResolveSetupApp says whether the App is configured.
 	SetupApp *SetupApp `yaml:"setup_app"`
@@ -212,6 +217,7 @@ func (c *Chuck) validate() error {
 	}
 
 	c.validateBuilders(&p, seenHuman)
+	c.validateIssueAuthors(&p, seenHuman)
 	if c.SetupApp != nil {
 		c.SetupApp.validate(&p)
 	}
@@ -265,6 +271,31 @@ const MaxBuilders = 20
 // label, and GitHub caps a label at 50 characters. The schema's pattern
 // matches it.
 var builderNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
+
+// validateIssueAuthors checks issue_authors: positive ids listed once,
+// none a human (they are already trusted) and none a builder's bot, whose
+// issues the minions service files from a model's words.
+func (c *Chuck) validateIssueAuthors(p *problems, humans map[int64]bool) {
+	builders := map[int64]bool{}
+	for _, b := range c.Builders {
+		builders[b.BotID] = true
+	}
+	seen := map[int64]bool{}
+	for i, id := range c.IssueAuthors {
+		at := fmt.Sprintf("issue_authors[%d]", i)
+		switch {
+		case id <= 0:
+			p.add("%s: want the numeric id of a bot user, got %d", at, id)
+		case seen[id]:
+			p.add("%s: %d is listed twice", at, id)
+		case humans[id]:
+			p.add("%s: %d is in humans already", at, id)
+		case builders[id]:
+			p.add("%s: %d is a builder's bot; a builder's issues are never approved in a batch", at, id)
+		}
+		seen[id] = true
+	}
+}
 
 // validateBuilders checks builders: every id is a positive number listed
 // once and no bot is also a human (a builder's comment must never count
@@ -419,6 +450,7 @@ func (c *Chuck) Resolve(getenv func(string) string) (*Chuck, error) {
 	}
 	r.Humans = append([]Human(nil), c.Humans...)
 	r.Builders = append([]Builder(nil), c.Builders...)
+	r.IssueAuthors = append([]int64(nil), c.IssueAuthors...)
 	r.SetupApp = nil // resolved only by ResolveSetupApp
 	r.Workers.FlyApp = sub("workers.fly_app", c.Workers.FlyApp)
 	r.Workers.Image = sub("workers.image", c.Workers.Image)

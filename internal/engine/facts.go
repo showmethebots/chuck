@@ -143,12 +143,18 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 			switch w, d := in.Webhook, in.Action; {
 			case w != nil && w.Event == "issues" && w.Action == "labeled" && w.Label == loop.LabelReady:
 				f.ApprovalBody = &w.Body
-			case d != nil && d.Action == loop.ActionApprove:
+			case d != nil && (d.Action == loop.ActionApprove || d.Action == loop.ActionCloseApproach):
 				is, err := rc.api.GetIssue(ctx, item.Number)
 				if err != nil {
 					return f, err
 				}
 				f.ApprovalBody = &is.Body
+			}
+			// A parent with no criteria of its own is never approved (#113).
+			if f.ApprovalBody != nil {
+				if f.SubIssues, err = rc.api.SubIssues(ctx, item.Number); err != nil {
+					return f, err
+				}
 			}
 		}
 		return f, nil

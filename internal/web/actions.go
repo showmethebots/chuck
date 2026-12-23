@@ -22,6 +22,11 @@ type Actor interface {
 	Act(ctx context.Context, repoID int64, kind string, number int, a loop.DashboardInput) (loop.Result, error)
 }
 
+// actionApproveAll is Approve all on an approach (#113). It is the page's
+// own: it signs in once and then applies loop.ActionApprove to each issue
+// it labeled, so the transition table never sees it.
+const actionApproveAll loop.DashboardAction = "approve_all"
+
 // button is one action form on a page. Every field is a fixed value or
 // one chuck stored, never request text.
 type button struct {
@@ -29,6 +34,7 @@ type button struct {
 	Label   string
 	Stage   string // run_stage
 	SHA     string // approve_merge
+	Numbers string // approve_all: the issues its confirm named, in order
 	Confirm string // chuck.js asks this before sending; "" sends at once
 }
 
@@ -129,7 +135,7 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	}
 	in := loop.DashboardInput{Action: loop.DashboardAction(r.PostFormValue("action"))}
 	switch in.Action {
-	case loop.ActionApprove, loop.ActionUnapprove, loop.ActionPromote, loop.ActionRequeue, loop.ActionCloseOut, loop.ActionCancelRun:
+	case loop.ActionApprove, actionApproveAll, loop.ActionCloseApproach, loop.ActionUnapprove, loop.ActionPromote, loop.ActionRequeue, loop.ActionCloseOut, loop.ActionCancelRun:
 	case loop.ActionRunStage:
 		in.Stage = config.Stage(r.PostFormValue("stage"))
 		if in.Stage == "" {
@@ -157,8 +163,12 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("back") == "repo" {
 		back = repoPath(rp)
 	}
-	if in.Action == loop.ActionApprove {
+	switch in.Action {
+	case loop.ActionApprove:
 		p.approveAsYou(w, r, rp, it, back)
+		return
+	case actionApproveAll:
+		p.approveAll(w, r, rp, it, back)
 		return
 	}
 	p.press(w, r, rp, it.Kind, it.Number, in, back)
@@ -177,7 +187,48 @@ func (p *Pages) approveAsYou(w http.ResponseWriter, r *http.Request, rp memory.R
 		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
 		return
 	}
-	p.auth.beginApproval(w, r, rp, []int{it.Number}, back)
+	p.auth.beginApproval(w, r, rp, []int{it.Number}, 0, back)
+}
+
+// approveAll is Approve all on an approach (#113): one sign-in labels
+// every issue of it still waiting for approval, as the person, in the
+// order its intake listed them, and each is approved as it comes back.
+// A parent that is not an approach, or one with nothing waiting, is
+// refused here, before anything is sent to GitHub.
+func (p *Pages) approveAll(w http.ResponseWriter, r *http.Request, rp memory.Repo, it memory.Item, back string) {
+	var a approach
+	ok := false
+	if rp.Enabled && p.auth != nil {
+		items, err := p.Store.Items(r.Context(), rp.ID)
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		b, err := p.briefer(r.Context(), rp.ID, items)
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		// The list is worked out again from GitHub now, and must be the
+		// one the confirm named: an issue that came back to waiting, or
+		// one GitHub no longer lists, is never approved unseen.
+		a, ok = b.approachOf(rp, it, p.openIssues(r, rp, items).live)
+		ok = ok && len(a.Waiting) > 0 && a.List() == r.PostFormValue("numbers")
+	}
+	if !ok {
+		sess, _ := SessionFrom(r.Context())
+		p.Log.Info("dashboard action refused", "action", actionApproveAll, "repo", rp.Owner+"/"+rp.Name,
+			"number", it.Number, "login", sess.Login, "state", it.State)
+		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		return
+	}
+	// Only when this press leaves nothing of it waiting: a held issue is
+	// still to be approved on its own.
+	closeAfter := 0
+	if a.closable() && len(a.Held) == 0 && a.More == 0 {
+		closeAfter = it.Number
+	}
+	p.auth.beginApproval(w, r, rp, a.Numbers(), closeAfter, back)
 }
 
 // approved applies an approval whose sign-in came back. Each issue GitHub
@@ -198,6 +249,15 @@ func (p *Pages) approved(w http.ResponseWriter, r *http.Request, sess memory.Ses
 		}
 		p.Log.Info("dashboard action", "action", in.Action, "repo", pa.repo.Owner+"/"+pa.repo.Name, "number", n,
 			"login", sess.Login, "as_person", true, "reason", res.Reason)
+	}
+	// An approach whose issues were all approved is closed: nothing in
+	// it is built.
+	if err == nil && pa.closeAfter != 0 {
+		in := loop.DashboardInput{Action: loop.ActionCloseApproach, Actor: sess.Login, ActorID: sess.UserID}
+		if _, aerr := p.Actions.Act(r.Context(), pa.repo.ID, memory.KindIssue, pa.closeAfter, in); aerr != nil {
+			p.Log.Error("dashboard could not close the approach", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+				"number", pa.closeAfter, "login", sess.Login, "err", aerr)
+		}
 	}
 	back := pa.back
 	if err != nil {

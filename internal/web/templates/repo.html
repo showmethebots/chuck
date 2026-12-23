@@ -12,6 +12,27 @@
 </form>
 {{end}}
 
+{{if .Approaches}}
+<h2>Approaches waiting for you</h2>
+{{range .Approaches}}
+<section class="card">
+<h3><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Parent.Number}}">#{{.Parent.Number}}</a> {{clip .Parent.Title}}</h3>
+{{if .Summary}}<p class="brief">chuck's intake summary: {{.Summary}}</p>{{end}}
+{{if .Waiting}}<p>Approve all approves these, in this order:</p>
+<ol>
+{{range .Waiting}}<li><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a> {{clip .Title}}{{if .CriteriaCount}} <span class="brief">({{.CriteriaCount}} criteria)</span>{{end}}</li>
+{{end}}</ol>{{end}}
+{{if .More}}<p class="brief">{{.More}} more wait past these; press Approve all again once these are in.</p>{{end}}
+{{if .Held}}<p>Left out, to approve one by one:</p>
+<ul>
+{{range .Held}}<li><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a> {{clip .Title}} <span class="brief">({{.Why}})</span></li>
+{{end}}</ul>{{end}}
+{{if .ParentOnly}}<p class="brief">#{{.Parent.Number}} has no criteria of its own: it is never built, and approving its issues closes it.</p>{{end}}
+{{$p := .Parent.Number}}{{range .Buttons}}<form class="act" method="post" action="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{$p}}/act"{{if .Confirm}} data-confirm="{{.Confirm}}"{{end}}><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="back" value="repo">{{if .Numbers}}<input type="hidden" name="numbers" value="{{.Numbers}}">{{end}}<button type="submit">{{.Label}}</button></form>{{end}}
+</section>
+{{end}}
+{{end}}
+
 <h2>Items</h2>
 {{range .Groups}}
 <h3 class="mono state state-{{.State}}">{{.State}}</h3>

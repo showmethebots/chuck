@@ -353,6 +353,34 @@ builders:
 	}
 }
 
+func TestIssueAuthorProblemsReportedTogether(t *testing.T) {
+	bad := `
+builders:
+  - name: tinker
+    app_id: 5
+    bot_id: 77
+    branch_prefix: tinker/
+issue_authors: [0, 343315853, 343315853, 1234567, 77]
+`
+	_, err := ParseChuck([]byte(validChuck + bad))
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range []string{
+		`issue_authors[0]: want the numeric id`,
+		`issue_authors[2]: 343315853 is listed twice`,
+		`issue_authors[3]: 1234567 is in humans already`,
+		`issue_authors[4]: 77 is a builder's bot`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not mention %s:\n%v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "issue_authors[1]") {
+		t.Errorf("a good id was refused:\n%v", err)
+	}
+}
+
 func TestTooManyBuilders(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("builders:\n")

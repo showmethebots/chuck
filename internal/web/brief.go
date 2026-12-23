@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
 )
@@ -120,7 +123,7 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 		if len(subs) > 0 {
 			note := ""
 			if loop.State(it.State) == loop.StateAwaitingApproval {
-				note = ": approve those, not this"
+				note = ": approve them with Approve all on the repo page"
 			}
 			add("Split into %s%s.", clip(summaryClip, strings.Join(subs, ", ")), note)
 		}
@@ -182,4 +185,196 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 		}
 	}
 	return out, nil
+}
+
+// maxApproveAll bounds the issues one Approve all labels. GitHub lists at
+// most 100 sub-issues; past this the card says to press again.
+const maxApproveAll = 50
+
+// liveIssues is the repo's open issues as GitHub listed them just now:
+// what Approve all checks each issue against, so a press approves only
+// what GitHub still says (#113). ok is false when GitHub was not read.
+type liveIssues struct {
+	ok       bool
+	byNumber map[int]github.Issue
+}
+
+func newLiveIssues(issues []github.Issue, ok bool) liveIssues {
+	l := liveIssues{ok: ok, byNumber: map[int]github.Issue{}}
+	for _, is := range issues {
+		l.byNumber[is.Number] = is
+	}
+	return l
+}
+
+// heldIssue is an issue of an approach that waits for approval but that
+// Approve all leaves out: it is approved on its own, after a person has
+// read it.
+type heldIssue struct {
+	memory.Item
+	Why string
+}
+
+// approach is a parent issue chuck's intake split into sub-issues (#113),
+// and what Approve all would approve: the parent first when it has
+// criteria of its own, then its sub-issues in the order intake listed
+// them, each only while it waits for approval and nothing holds it.
+type approach struct {
+	Parent  memory.Item
+	Summary string
+	Waiting []memory.Item
+	Held    []heldIssue
+	More    int  // waiting past maxApproveAll, left for another press
+	Unread  bool // GitHub could not be read, so nothing is offered
+	// ParentOnly is a parent with no criteria of its own: it is never
+	// built, and approving it closes it out of the loop.
+	ParentOnly bool
+}
+
+// children are the sub-issues of a split chuck accepted, as items, in the
+// order intake listed them.
+func (b *briefer) children(parent memory.Item) []memory.Item {
+	if parent.Kind != memory.KindIssue || !b.split[parent.ID] {
+		return nil
+	}
+	var out []memory.Item
+	for _, n := range b.intake[parent.ID].SubIssues {
+		if c, ok := b.issues[n]; ok && b.parents[n] == parent.Number {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// parentOnly is an issue that is only an approach: split into sub-issues,
+// with no criteria of its own, so there is nothing in it to build.
+func (b *briefer) parentOnly(it memory.Item) bool {
+	return it.CriteriaCount == 0 && len(b.children(it)) > 0
+}
+
+// hold says why Approve all leaves an issue of an approach out, or "".
+// Everything it reads is GitHub's word as of the live read: that the issue
+// is still a sub-issue of this parent, that its body retires no test, and
+// that a person in humans or a bot in issue_authors opened it, since
+// on a public repo anyone can open an issue and anyone who can triage can
+// attach it. #113's holds.
+func (b *briefer) hold(rp memory.Repo, parent, it memory.Item, live liveIssues) string {
+	is, ok := live.byNumber[it.Number]
+	switch {
+	case !ok:
+		return "not among the open issues chuck just read from GitHub; approve it on its own"
+	case it.Number != parent.Number && !strings.HasSuffix(strings.ToLower(is.ParentIssueURL),
+		strings.ToLower(fmt.Sprintf("/repos/%s/%s/issues/%d", rp.Owner, rp.Name, parent.Number))):
+		return fmt.Sprintf("GitHub no longer lists it under #%d; approve it on its own", parent.Number)
+	case len(loop.SupersedesTargets(is.Body)) > 0:
+		return "it retires tests (Supersedes); approve it on its own"
+	case !slices.Contains(b.p.IssueAuthors, is.User.ID) && (b.p.auth == nil || b.p.auth.IsHuman == nil || !b.p.auth.IsHuman(is.User.ID)):
+		return "opened by someone outside humans and issue_authors; approve it on its own"
+	}
+	return ""
+}
+
+// approachOf is the approach a parent issue stands for, checked against
+// GitHub's live list, or false if it is not one.
+func (b *briefer) approachOf(rp memory.Repo, parent memory.Item, live liveIssues) (approach, bool) {
+	kids := b.children(parent)
+	if len(kids) == 0 {
+		return approach{}, false
+	}
+	a := approach{Parent: parent, Summary: clip(summaryClip, b.intake[parent.ID].Summary),
+		ParentOnly: parent.CriteriaCount == 0, Unread: !live.ok}
+	if !a.ParentOnly {
+		kids = append([]memory.Item{parent}, kids...)
+	}
+	for _, it := range kids {
+		if loop.State(it.State) != loop.StateAwaitingApproval {
+			continue
+		}
+		if !live.ok {
+			a.Held = append(a.Held, heldIssue{Item: it, Why: "GitHub could not be read just now; reload to try again"})
+			continue
+		}
+		if why := b.hold(rp, parent, it, live); why != "" {
+			a.Held = append(a.Held, heldIssue{Item: it, Why: why})
+			continue
+		}
+		if len(a.Waiting) == maxApproveAll {
+			a.More++
+			continue
+		}
+		a.Waiting = append(a.Waiting, it)
+	}
+	return a, true
+}
+
+// Shown is whether the repo page has anything to ask about it.
+func (a approach) Shown() bool {
+	return len(a.Waiting) > 0 || len(a.Held) > 0 || a.closable()
+}
+
+// closable is a parent that is only an approach and still waits.
+func (a approach) closable() bool {
+	return a.ParentOnly && loop.State(a.Parent.State) == loop.StateAwaitingApproval
+}
+
+// Numbers are the issues Approve all labels, in order.
+func (a approach) Numbers() []int {
+	out := make([]int, len(a.Waiting))
+	for i, it := range a.Waiting {
+		out[i] = it.Number
+	}
+	return out
+}
+
+// List is Numbers as the form posts them, so a press approves only the
+// list its confirm named.
+func (a approach) List() string {
+	ns := make([]string, len(a.Waiting))
+	for i, it := range a.Waiting {
+		ns[i] = strconv.Itoa(it.Number)
+	}
+	return strings.Join(ns, ",")
+}
+
+// Buttons are Approve all when an issue waits, and Close approach when
+// only the parent does.
+func (a approach) Buttons() []button {
+	if len(a.Waiting) > 0 {
+		var ns []string
+		for _, n := range a.Numbers()[:min(len(a.Waiting), 2*listClip)] {
+			ns = append(ns, fmt.Sprintf("#%d", n))
+		}
+		list := strings.Join(ns, ", ")
+		if n := len(a.Waiting) - 2*listClip; n > 0 {
+			list += fmt.Sprintf(" and %d more", n)
+		}
+		return []button{{Action: actionApproveAll, Label: fmt.Sprintf("Approve all %d", len(a.Waiting)), Numbers: a.List(),
+			Confirm: "Approve " + list + " as you? Each gets loop:ready and goes to the builder in this order."}}
+	}
+	if a.closable() {
+		return []button{closeApproach(a.Parent.Number)}
+	}
+	return nil
+}
+
+// closeApproach approves a parent that is only an approach, which closes
+// it out of the loop: nothing in it is built.
+func closeApproach(n int) button {
+	return button{Action: loop.ActionCloseApproach, Label: "Close approach",
+		Confirm: fmt.Sprintf("Close #%d as an approach? Nothing in it is built; its sub-issues are approved on their own.", n)}
+}
+
+// approachButtons swaps Approve criteria for Close approach on a parent
+// that is only an approach: it is never approved for building.
+func (b *briefer) approachButtons(it memory.Item, bs []button) []button {
+	if !b.parentOnly(it) {
+		return bs
+	}
+	out := slices.Clone(bs)
+	for i, x := range out {
+		if x.Action == loop.ActionApprove {
+			out[i] = closeApproach(it.Number)
+		}
+	}
+	return out
 }

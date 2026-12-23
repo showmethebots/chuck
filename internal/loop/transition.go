@@ -313,9 +313,35 @@ func (t *txn) approve(item *Item) {
 	if !t.is(item, KindIssue, StateAwaitingApproval) {
 		return
 	}
+	// A parent split into sub-issues with no criteria of its own is an
+	// approach, not work (#113): approving it closes it out of the loop,
+	// and only its sub-issues, each approved on its own, are built.
+	if b := t.f.ApprovalBody; b != nil && len(t.f.SubIssues) > 0 && len(IssueCriteria(*b)) == 0 {
+		t.move(*item, StateClosed, "approach approved; its sub-issues carry the work, each approved on its own", false)
+		return
+	}
 	t.move(*item, StateReady, "approved", false)
 	key := item.Key()
 	t.approved = &key
+}
+
+// closeApproach closes a parent that GitHub, as read now, shows is only an
+// approach: sub-issues and no AC-n criteria of its own (#113). Anything
+// else is refused, never approved: this press carries no person's label.
+func (t *txn) closeApproach(item *Item, actor string) {
+	if !t.is(item, KindIssue, StateAwaitingApproval) {
+		return
+	}
+	switch b := t.f.ApprovalBody; {
+	case b == nil:
+		t.skip("#%d's body was not read", item.Number)
+	case len(t.f.SubIssues) == 0:
+		t.skip("#%d has no sub-issues on GitHub; it is not an approach", item.Number)
+	case len(IssueCriteria(*b)) > 0:
+		t.skip("#%d has AC-n criteria of its own; approve it as work", item.Number)
+	default:
+		t.move(*item, StateClosed, "approach closed by "+actor+"; its sub-issues carry the work", false)
+	}
 }
 
 // unapprove takes back an approval no builder has picked up yet (#104):
@@ -1145,6 +1171,8 @@ func (t *txn) dashboard(item *Item, a DashboardInput) {
 		t.approve(item)
 	case ActionUnapprove:
 		t.unapprove(item, "approval withdrawn by "+a.Actor)
+	case ActionCloseApproach:
+		t.closeApproach(item, a.Actor)
 	case ActionPromote:
 		t.promote(item)
 	case ActionApproveMerge:

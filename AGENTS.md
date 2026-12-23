@@ -179,7 +179,18 @@ true, not before.
   approval is applied (#104). A minion builder counts only a person's
   `loop:ready`, since chuck's workers act on GitHub as chuck's App too.
   Only a person in `humans` removing `loop:ready`, or Withdraw approval,
-  sends a `ready` or `unstaffed` issue back to `awaiting-approval`.
+  sends a `ready` or `unstaffed` issue back to `awaiting-approval`. A
+  parent intake split into sub-issues, with no criteria of its own, is an
+  approach and never built (#113): approving it, or Close approach
+  (`loop.ActionCloseApproach`, which the transition applies only while
+  GitHub as read then shows sub-issues and no criteria, and never moves
+  anything to `ready`), closes it. Approve all labels, in the same one
+  sign-in, each of its issues still waiting, the parent first when it
+  has criteria, then the sub-issues in intake's order, but only the list
+  the page showed and only issues GitHub, read for the page and again at
+  the press, still lists under the parent, with no `Supersedes` line,
+  opened by a person in `humans` or a bot in `issue_authors` (never a
+  builder's bot).
 - **`loop.Transition` does no I/O.** It decides from the item, the repo,
   the config, the input and the `Facts` the caller gathered, and returns
   changes and effects. The package imports no network, database or
