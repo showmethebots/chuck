@@ -141,8 +141,7 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 			add("Review findings: %d", r.FindingsCount)
 		}
 	}
-	// Both come from the body as last read, which is what Approve takes, not
-	// from a verdict's lists.
+	// Both come from the issue body as last read, not from a verdict's lists.
 	fromBody := func() {
 		if !approving || it.Kind != memory.KindIssue {
 			return
