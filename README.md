@@ -157,7 +157,8 @@ changes nothing.
 `chuck gate` requires code-owner review with 0 approvals, the CI job `ci`
 (`--ci-job`) from GitHub Actions and `chuck/loop` from chuck's App, and
 blocks deletion and force push. Rules and required checks you add to it
-stay on a later run. Repository admins, and nobody else, may
+stay on a later run. So give the same `--ci-job` each time: a run with
+another name requires both until you remove the old one. Repository admins, and nobody else, may
 merge a pull request past it; `doctor` accepts that one bypass.
 
 ## Layout

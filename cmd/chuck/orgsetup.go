@@ -31,6 +31,9 @@ It signs you in to the chuck-setup App (you must be an org owner), prints
 every change and makes none. With --apply it makes them, after saving what
 they replace, and runs doctor on each repo whose rules changed (through gh).
 The sign-in is revoked when it ends.
+
+Give the same --ci-job on every run. A later run with another name requires
+both checks until you remove the old one from the ruleset.
 `
 
 func runOrgSetup(ctx context.Context, args []string, getenv func(string) string, configDir string, stdout, stderr io.Writer) int {

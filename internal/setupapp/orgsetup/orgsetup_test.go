@@ -282,12 +282,19 @@ func TestRerunKeepsAddedChecks(t *testing.T) {
 	p["required_status_checks"] = append(p["required_status_checks"].([]any), map[string]any{"context": "lint", "integration_id": 15368})
 	p["strict_required_status_checks_policy"] = true
 	f.sets[2]["enforcement"] = "disabled"
+	pr := f.sets[2]["rules"].([]any)[0].(map[string]any)["parameters"].(map[string]any)
+	pr["allowed_merge_methods"] = []any{"squash"}
 	plan := read(t, f)
 	if len(plan.Changes) != 1 {
 		t.Fatalf("plans %+v", plan.Changes)
 	}
 	b, _ := json.Marshal(plan.Changes[0].Body)
-	for _, want := range []string{`"context":"lint"`, `"strict_required_status_checks_policy":true`, `"context":"chuck/loop"`} {
+	var out strings.Builder
+	plan.Print(&out)
+	if !strings.Contains(out.String(), `required checks too: ["lint"]`) {
+		t.Errorf("the plan does not name the kept check:\n%s", out.String())
+	}
+	for _, want := range []string{`"context":"lint"`, `"allowed_merge_methods":["squash"]`, `"strict_required_status_checks_policy":true`, `"context":"chuck/loop"`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("sends %s, without %s", b, want)
 		}

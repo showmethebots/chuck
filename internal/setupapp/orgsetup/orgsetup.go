@@ -62,6 +62,9 @@ type Change struct {
 	// Before is what GitHub holds now; nil when the write makes it.
 	Before any
 	Body   map[string]any
+	// Kept is the required checks the write keeps that this run did not ask
+	// for.
+	Kept []string
 }
 
 // Plan is every write org-setup would make, in the order it makes them: the
@@ -283,7 +286,7 @@ func gateChange(org string, sets []object, opt Options) (*Change, error) {
 	}
 	// What someone added stays when it only makes the gate stricter: a rule
 	// beside ours, a required check, a setting turned on.
-	keepStricter(want["rules"].([]any), got["rules"])
+	kept := keepStricter(want["rules"].([]any), got["rules"])
 	have, _ := got["rules"].([]any)
 	var ours, added []any
 	for _, r := range have {
@@ -306,41 +309,48 @@ func gateChange(org string, sets []object, opt Options) (*Change, error) {
 	return &Change{
 		Title: "Change the org ruleset " + GateName, Method: http.MethodPut,
 		Path: fmt.Sprintf("%s/rulesets/%d", org, idOf(got)), Before: got, Body: want,
+		Kept: kept,
 	}, nil
 }
 
-// keepStricter copies into want, the gate's rules, the required checks and
-// strict settings that have, the rules GitHub holds, has beyond ours.
-func keepStricter(want []any, have any) {
+// keepStricter completes want, the gate's rules, with what have, the rules
+// GitHub holds, sets beyond ours: a PUT replaces a rule's parameters whole,
+// so one left out would be lost. It returns the required checks it kept.
+func keepStricter(want []any, have any) (kept []string) {
 	rules, _ := have.([]any)
-	params := func(rules []any, typ string) object {
+	for _, w := range want {
+		rule := w.(object)
+		ours, _ := rule["parameters"].(object)
+		if ours == nil {
+			continue
+		}
+		var theirs object
 		for _, r := range rules {
-			if m, _ := r.(object); m["type"] == typ {
-				p, _ := m["parameters"].(object)
-				return p
+			if m, _ := r.(object); m["type"] == rule["type"] {
+				theirs, _ = m["parameters"].(object)
 			}
 		}
-		return nil
-	}
-	keep := func(typ, key string) {
-		if w := params(want, typ); w != nil && params(rules, typ)[key] == true {
-			w[key] = true
+		for k, v := range theirs {
+			switch mine, set := ours[k]; {
+			case !set:
+				ours[k] = v
+			// Off in our gate, and stricter on.
+			case mine == false && v == true && (k == "required_review_thread_resolution" || k == "strict_required_status_checks_policy"):
+				ours[k] = true
+			case k == "required_status_checks":
+				list, _ := v.([]any)
+				for _, c := range list {
+					m, _ := c.(object)
+					// Ours by name are held to our source, whatever GitHub has.
+					if !slices.ContainsFunc(mine.([]any), func(o any) bool { return o.(object)["context"] == m["context"] }) {
+						ours[k] = append(ours[k].([]any), c)
+						kept = append(kept, fmt.Sprint(m["context"]))
+					}
+				}
+			}
 		}
 	}
-	keep("pull_request", "required_review_thread_resolution")
-	keep("required_status_checks", "strict_required_status_checks_policy")
-
-	const key = "required_status_checks"
-	w := params(want, key)
-	ours, _ := w[key].([]any)
-	theirs, _ := params(rules, key)[key].([]any)
-	for _, c := range theirs {
-		m, _ := c.(object)
-		// Ours by name are held to our source, whatever GitHub has.
-		if !slices.ContainsFunc(ours, func(o any) bool { return o.(object)["context"] == m["context"] }) {
-			w[key] = append(w[key].([]any), c)
-		}
-	}
+	return kept
 }
 
 // ownerReviewed says whether rs holds the owner-reviewed gate.
@@ -502,6 +512,9 @@ func (p *Plan) Print(w io.Writer) {
 			_, _ = fmt.Fprintf(w, "   now:\n   %s\n", indent(c.Before))
 		}
 		_, _ = fmt.Fprintf(w, "   sends:\n   %s\n\n", indent(c.Body))
+		if len(c.Kept) > 0 {
+			_, _ = fmt.Fprintf(w, "   keeps these required checks too: %q\n   Remove any you do not want in the ruleset's settings, such as an earlier --ci-job.\n\n", c.Kept)
+		}
 	}
 	if len(p.Uncovered) > 0 {
 		_, _ = fmt.Fprintf(w, "The owner-reviewed ruleset does not bind these repos today and will, unless their %s is %s:\n  %s\n",
