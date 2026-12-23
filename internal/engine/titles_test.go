@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/showmethebots/chuck/internal/loop"
-
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
@@ -13,10 +11,10 @@ func TestTitleStoredOnCreate(t *testing.T) {
 	fx := newFixture(t)
 	fx.discover()
 	fx.gh.issue(5).title = "Add a thing"
-	fx.gh.issue(5).body = "- AC-1 one\n- AC-2 two"
+	fx.gh.issue(5).body = "- [ ] AC-1: one\n- [ ] AC-2: two"
 	fx.gh.labelBy(5, "loop:intake", human)
 	fx.tick()
-	if got := fx.item(memory.KindIssue, 5).CriteriaCount; got != len(loop.IssueCriteria(fx.gh.issue(5).body)) {
+	if got := fx.item(memory.KindIssue, 5).CriteriaCount; got != 2 {
 		t.Errorf("criteria count = %d", got)
 	}
 	if got := fx.item(memory.KindIssue, 5).Title; got != "Add a thing" {
@@ -55,13 +53,17 @@ func TestTitleFollowsAnEdit(t *testing.T) {
 		if event == "pull_request" {
 			extra = fmt.Sprintf(`"number":%d,`, n)
 		}
-		fx.deliver(event, "edited", extra+fmt.Sprintf(`%q:{"number":%d,"title":%q},"sender":{"id":%d}`, field, n, title, human))
+		body := "- [ ] AC-1: one\n- [ ] AC-2: two\n- [ ] AC-3: three"
+		fx.deliver(event, "edited", extra+fmt.Sprintf(`%q:{"number":%d,"title":%q,"body":%q},"sender":{"id":%d}`, field, n, title, body, human))
 	}
 	edit("issues", "issue", 5, "New issue title")
 	edit("pull_request", "pull_request", 6, "New PR title")
 	edit("issues", "issue", 99, "Not in the loop")
 	if got := fx.item(memory.KindIssue, 5).Title; got != "New issue title" {
 		t.Errorf("issue title = %q", got)
+	}
+	if got := fx.item(memory.KindIssue, 5).CriteriaCount; got != 3 {
+		t.Errorf("criteria count = %d", got)
 	}
 	if got := fx.item(memory.KindPR, 6).Title; got != "New PR title" {
 		t.Errorf("PR title = %q", got)

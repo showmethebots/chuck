@@ -140,23 +140,27 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 			add("Review findings: %d", r.FindingsCount)
 		}
 	}
+	// Counted from the body as last read, which is what Approve takes, not
+	// from a verdict's list.
+	criteria := func() {
+		if approving && it.Kind == memory.KindIssue && it.CriteriaCount > 0 {
+			add("Acceptance criteria: %d", it.CriteriaCount)
+		}
+	}
 	// A sub-issue has no intake of its own: its parent's wrote it.
 	if !ok {
 		v, ok = b.intake[b.issues[b.parents[num]].ID]
 		if ok {
 			add("chuck's intake summary of #%d: %s", b.parents[num], clip(summaryClip, v.Summary))
 		}
-		// Its own criteria are counted from its body.
-		if approving && it.Kind == memory.KindIssue && it.CriteriaCount > 0 {
-			add("Acceptance criteria: %d", it.CriteriaCount)
-		}
+		criteria()
 		return out, nil
 	}
 	if v.Summary != "" {
 		add("chuck's intake summary: %s", clip(summaryClip, v.Summary))
 	}
 	if approving {
-		add("Acceptance criteria: %d", len(v.CriteriaIDs))
+		criteria()
 		for _, s := range v.Supersedes[:min(len(v.Supersedes), listClip)] {
 			add("%s supersedes %s", clip(20, s.Criterion), clip(40, s.Test))
 		}

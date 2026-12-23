@@ -24,8 +24,11 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 		return memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: n, Title: title},
 			To: state, Reason: reason, InputKind: "tick", Actor: "chuck"}
 	}
+	// The parent's body holds three criteria, one more than its verdict lists.
+	parent := item(10, "Parent "+hostile, "awaiting-approval", "criteria written")
+	parent.New.CriteriaCount = 3
 	c, err := f.store.Commit(ctx, at,
-		item(10, "Parent "+hostile, "awaiting-approval", "criteria written"),
+		parent,
 		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 20, Title: "First half", CriteriaCount: 7},
 			To: "awaiting-approval", InputKind: "tick", Actor: "chuck"},
 		item(22, strings.Repeat("t", 200), "awaiting-approval", "sub-issue of #10"),
@@ -101,10 +104,10 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 
 	for path, wants := range map[string][]string{
 		"/r/showmethebots/demos": {"Parent &lt;script&gt;", "chuck&#39;s intake summary: Adds a thing &lt;script&gt;",
-			"Acceptance criteria: 2", "Acceptance criteria: 7", "Split into #20, #22: approve those, not this.", "Sub-issue of #10.",
+			"Acceptance criteria: 3", "Acceptance criteria: 7", "Split into #20, #22: approve those, not this.", "Sub-issue of #10.",
 			"chuck&#39;s intake summary of #10:", "AC-1 supersedes #3 AC-2", "chuck&#39;s intake asks: Which color?",
 			strings.Repeat("t", titleClip-1) + "…"},
-		"/r/showmethebots/demos/i/10": {"Acceptance criteria: 2", "Split into #20, #22"},
+		"/r/showmethebots/demos/i/10": {"Acceptance criteria: 3", "Split into #20, #22"},
 		"/r/showmethebots/demos/i/30": {"Which color?", "Why it is here: intake needs clarification"},
 	} {
 		rec := f.get(path)
