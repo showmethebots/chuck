@@ -133,3 +133,27 @@ func TestRemovingTheReadyLabelWithdrawsTheApproval(t *testing.T) {
 		t.Fatalf("state %s, want awaiting-approval", it.State)
 	}
 }
+
+// A parent split into sub-issues with no criteria of its own is an
+// approach (#113): neither its label nor the button makes it work.
+func TestAParentWithNoCriteriaIsNeverApproved(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	it := fx.seed(memory.KindIssue, 12, 0, string(loop.StateAwaitingApproval))
+	fx.gh.issue(12).body = "The approach, split into #20 and #21."
+	fx.gh.issue(12).subs = []int{20, 21}
+	fx.deliver("issues", "labeled", fmt.Sprintf(
+		`"issue":{"number":12,"title":"t","body":"the approach"},"label":{"name":%q},"sender":{"id":%d,"login":"x"}`,
+		loop.LabelReady, human))
+	res, err := fx.e.Act(fx.ctx, fx.repo.ID, it.Kind, it.Number,
+		loop.DashboardInput{Action: loop.ActionApprove, Actor: "x", ActorID: human})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Reason, "approve its sub-issues") {
+		t.Errorf("reason %q; want the sub-issues named", res.Reason)
+	}
+	if got := fx.item(memory.KindIssue, 12); got.State != string(loop.StateAwaitingApproval) || got.Approved {
+		t.Fatalf("state %s, approved %v; want it still awaiting approval", got.State, got.Approved)
+	}
+}

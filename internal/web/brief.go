@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/showmethebots/chuck/internal/config"
@@ -120,7 +121,7 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 		if len(subs) > 0 {
 			note := ""
 			if loop.State(it.State) == loop.StateAwaitingApproval {
-				note = ": approve those, not this"
+				note = ": Approve all approves them, in this order"
 			}
 			add("Split into %s%s.", clip(summaryClip, strings.Join(subs, ", ")), note)
 		}
@@ -182,4 +183,106 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 		}
 	}
 	return out, nil
+}
+
+// maxApproveAll bounds the issues one Approve all labels. GitHub lists at
+// most 100 sub-issues; past this the page says to approve the rest one by
+// one.
+const maxApproveAll = 50
+
+// approach is a parent issue chuck's intake split into sub-issues (#113),
+// and what Approve all would approve: the parent first when it has
+// criteria of its own, then its sub-issues in the order intake listed
+// them, each only while it waits for approval.
+type approach struct {
+	Parent  memory.Item
+	Summary string
+	Waiting []memory.Item
+	More    int // waiting past maxApproveAll, left for another press
+}
+
+// children are the sub-issues of a split chuck accepted, as items, in the
+// order intake listed them.
+func (b *briefer) children(parent memory.Item) []memory.Item {
+	if parent.Kind != memory.KindIssue || !b.split[parent.ID] {
+		return nil
+	}
+	var out []memory.Item
+	for _, n := range b.intake[parent.ID].SubIssues {
+		if c, ok := b.issues[n]; ok && b.parents[n] == parent.Number {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// parentOnly is an issue that is only an approach: split into sub-issues,
+// with no criteria of its own, so there is nothing in it to build.
+func (b *briefer) parentOnly(it memory.Item) bool {
+	return it.CriteriaCount == 0 && len(b.children(it)) > 0
+}
+
+// approachOf is the approach a parent issue stands for, or false if it is
+// not one.
+func (b *briefer) approachOf(parent memory.Item) (approach, bool) {
+	kids := b.children(parent)
+	if len(kids) == 0 {
+		return approach{}, false
+	}
+	a := approach{Parent: parent, Summary: clip(summaryClip, b.intake[parent.ID].Summary)}
+	if parent.CriteriaCount > 0 {
+		kids = append([]memory.Item{parent}, kids...)
+	}
+	for _, it := range kids {
+		if loop.State(it.State) != loop.StateAwaitingApproval {
+			continue
+		}
+		if len(a.Waiting) == maxApproveAll {
+			a.More++
+			continue
+		}
+		a.Waiting = append(a.Waiting, it)
+	}
+	return a, true
+}
+
+// Numbers are the issues Approve all labels, in order.
+func (a approach) Numbers() []int {
+	out := make([]int, len(a.Waiting))
+	for i, it := range a.Waiting {
+		out[i] = it.Number
+	}
+	return out
+}
+
+// Button is Approve all, or nothing when no issue waits.
+func (a approach) Button() (button, bool) {
+	if len(a.Waiting) == 0 {
+		return button{}, false
+	}
+	var ns []string
+	for _, n := range a.Numbers()[:min(len(a.Waiting), 2*listClip)] {
+		ns = append(ns, fmt.Sprintf("#%d", n))
+	}
+	list := strings.Join(ns, ", ")
+	if n := len(a.Waiting) - 2*listClip; n > 0 {
+		list += fmt.Sprintf(" and %d more", n)
+	}
+	return button{Action: actionApproveAll, Label: fmt.Sprintf("Approve all %d", len(a.Waiting)),
+		Confirm: "Approve " + list + " as you? Each gets loop:ready and goes to the builder in this order."}, true
+}
+
+// approachButtons swaps Approve criteria for Approve all on a parent: an
+// issue that is only an approach is never approved itself, and one with
+// criteria of its own is approved with its sub-issues.
+func (b *briefer) approachButtons(it memory.Item, bs []button) []button {
+	a, ok := b.approachOf(it)
+	if !ok {
+		return bs
+	}
+	out := slices.DeleteFunc(slices.Clone(bs), func(x button) bool { return x.Action == loop.ActionApprove })
+	if all, ok := a.Button(); ok {
+		out = append([]button{all}, out...)
+	}
+	return out
 }

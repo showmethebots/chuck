@@ -220,6 +220,18 @@ func TestTransitionTable(t *testing.T) {
 			moves: []string{"issue#12:ready"}},
 		{name: "dashboard approve", item: issue(12, StateAwaitingApproval), in: withFacts(dash(ActionApprove, nil), Facts{ActiveCount: 1}),
 			moves: []string{"issue#12:ready"}},
+		{name: "approve an issue with sub-issues and criteria of its own", item: issue(12, StateAwaitingApproval),
+			in:    withFacts(dash(ActionApprove, nil), Facts{ActiveCount: 1, SubIssues: []int{20}, ApprovalBody: ptr("- [ ] AC-1: it works")}),
+			moves: []string{"issue#12:ready"}},
+		{name: "approve an issue with no sub-issues and no criteria", item: issue(12, StateAwaitingApproval),
+			in:    withFacts(dash(ActionApprove, nil), Facts{ActiveCount: 1, ApprovalBody: ptr("plain")}),
+			moves: []string{"issue#12:ready"}},
+		{name: "ready label by a human on a parent with no criteria", item: issue(12, StateAwaitingApproval),
+			in:    withFacts(webhook("issues", "labeled", func(w *WebhookInput) { w.Label = LabelReady; w.Number = 12 }), Facts{SubIssues: []int{20, 21}, ApprovalBody: ptr("the approach")}),
+			reason: "approve its sub-issues"},
+		{name: "dashboard approve of a parent with no criteria", item: issue(12, StateAwaitingApproval),
+			in:     withFacts(dash(ActionApprove, nil), Facts{SubIssues: []int{20}, ApprovalBody: ptr("")}),
+			reason: "approve its sub-issues"},
 		{name: "ready label removed by a human", item: issue(12, StateReady),
 			in:    webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelReady; w.Number = 12 }),
 			moves: []string{"issue#12:awaiting-approval"}, reason: "loop:ready removed"},
@@ -944,3 +956,5 @@ func mergeOnlyCfg(t *testing.T) *config.Loop {
 	}
 	return c
 }
+
+func ptr(s string) *string { return &s }

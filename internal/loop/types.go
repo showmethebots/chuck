@@ -245,7 +245,7 @@ type Facts struct {
 	Supersedes     []string // "#N AC-n" targets of Supersedes lines in the issue body
 	SuiteTests     []string // "#N AC-n" provenance of every test in the suite
 	SubIssuesKnown []int    // sub-issues already in the loop
-	SubIssues      []int    // the issue's sub-issues as GitHub lists them
+	SubIssues      []int    // the issue's sub-issues as GitHub lists them (intake, and an approval)
 	// Claims are the loop issues that a PR not yet in the loop closes
 	// ("Closes #n"), for a handoff. Linked is that issue when there is
 	// exactly one.

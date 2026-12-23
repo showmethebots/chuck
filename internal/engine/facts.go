@@ -150,6 +150,12 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 				}
 				f.ApprovalBody = &is.Body
 			}
+			// A parent with no criteria of its own is never approved (#113).
+			if f.ApprovalBody != nil {
+				if f.SubIssues, err = rc.api.SubIssues(ctx, item.Number); err != nil {
+					return f, err
+				}
+			}
 		}
 		return f, nil
 	}

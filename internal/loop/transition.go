@@ -313,6 +313,12 @@ func (t *txn) approve(item *Item) {
 	if !t.is(item, KindIssue, StateAwaitingApproval) {
 		return
 	}
+	// A parent split into sub-issues with no criteria of its own is an
+	// approach, not work (#113): its sub-issues are approved, never it.
+	if b := t.f.ApprovalBody; b != nil && len(t.f.SubIssues) > 0 && len(IssueCriteria(*b)) == 0 {
+		t.skip("#%d has sub-issues and no AC-n criteria of its own; approve its sub-issues", item.Number)
+		return
+	}
 	t.move(*item, StateReady, "approved", false)
 	key := item.Key()
 	t.approved = &key

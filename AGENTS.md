@@ -179,7 +179,11 @@ true, not before.
   approval is applied (#104). A minion builder counts only a person's
   `loop:ready`, since chuck's workers act on GitHub as chuck's App too.
   Only a person in `humans` removing `loop:ready`, or Withdraw approval,
-  sends a `ready` or `unstaffed` issue back to `awaiting-approval`.
+  sends a `ready` or `unstaffed` issue back to `awaiting-approval`. A
+  parent intake split into sub-issues, with no criteria of its own, is an
+  approach and never approved itself (#113): Approve all labels, in the
+  same one sign-in, each of its issues still waiting, the parent first
+  when it has criteria, then the sub-issues in intake's order.
 - **`loop.Transition` does no I/O.** It decides from the item, the repo,
   the config, the input and the `Facts` the caller gathered, and returns
   changes and effects. The package imports no network, database or

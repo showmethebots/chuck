@@ -277,6 +277,14 @@ type stateGroup struct {
 	Items []repoItem
 }
 
+// approachRow is one approach on the repo page, with Approve all when the
+// page can act.
+type approachRow struct {
+	approach
+	Button     button
+	CanApprove bool
+}
+
 // repoItem is one row of the repo page: the item and the buttons its
 // state takes.
 type repoItem struct {
@@ -315,9 +323,27 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, r, err)
 		return
 	}
+	// An approach waiting on its sub-issues is shown above the items, with
+	// Approve all (#113); one that is only an approach is not a row of
+	// its own while it waits, since it is never approved itself.
+	var approaches []approachRow
+	for _, it := range items {
+		a, ok := brief.approachOf(it)
+		if !ok || len(a.Waiting) == 0 {
+			continue
+		}
+		row := approachRow{approach: a}
+		if canAct {
+			row.Button, row.CanApprove = a.Button()
+		}
+		approaches = append(approaches, row)
+	}
 	// Items come ordered by state, oldest first within each.
 	var groups []stateGroup
 	for _, it := range items {
+		if loop.State(it.State) == loop.StateAwaitingApproval && brief.parentOnly(it) {
+			continue
+		}
 		if n := len(groups); n == 0 || groups[n-1].State != it.State {
 			groups = append(groups, stateGroup{State: it.State})
 		}
@@ -326,7 +352,7 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 			// No reviewed sha, so no Approve merge here: the spec's repo
 			// page does not list it, and it belongs beside the review it
 			// approves, on the item page.
-			row.Buttons = itemButtons(rp, it, openByItem[it.ID], "")
+			row.Buttons = brief.approachButtons(it, itemButtons(rp, it, openByItem[it.ID], ""))
 		}
 		if row.Brief, err = brief.lines(r.Context(), it, len(row.Buttons) > 0); err != nil {
 			p.fail(w, r, err)
@@ -336,7 +362,7 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 	}
 	outside := p.openIssues(r, rp, items)
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
-		"Repo": rp, "Groups": groups, "Config": prettyJSON(rp.ConfigJSON),
+		"Repo": rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
 		"CanAct": canAct, "Refused": r.URL.Query().Has("refused"), "Outside": outside,
 		"NotApproved": r.URL.Query().Get("approval") == "failed"})
 }
@@ -432,6 +458,9 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		p.fail(w, r, err)
 		return
+	}
+	if p.Actions != nil {
+		buttons = brief.approachButtons(it, buttons)
 	}
 	lines, err := brief.lines(ctx, it, len(buttons) > 0)
 	if err != nil {
