@@ -78,6 +78,10 @@ type Auth struct {
 	windowStart time.Time
 	windowCount int
 	windowByIP  map[string]int
+	// pending holds Approve presses waiting for their sign-in, by state
+	// (stepup.go). stepUp finishes one; Pages.Mount sets it.
+	pending map[string]pendingApproval
+	stepUp  stepUpFinisher
 }
 
 type ctxKey struct{}
@@ -218,6 +222,10 @@ func clearCookie(w http.ResponseWriter, name string) {
 // happens, so a state is good for one attempt. An id not in humans gets
 // a 403 and nothing is stored.
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
+	if isStepUp(r) {
+		a.finishApproval(w, r)
+		return
+	}
 	c, err := r.Cookie(stateCookie)
 	clearCookie(w, stateCookie)
 	if err != nil {

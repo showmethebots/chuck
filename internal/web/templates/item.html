@@ -1,5 +1,6 @@
 {{define "main"}}
 {{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
+{{if .NotApproved}}<p class="notice">GitHub did not add <span class="mono">loop:ready</span> as you, so nothing was approved. Press Approve again; if it keeps failing, add the label on GitHub.</p>{{end}}
 <h1>{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</h1>
 <section class="card{{if eq .Item.State "needs-human"}} pop{{end}}">
 <p class="title">{{clip .Item.Title}}</p>

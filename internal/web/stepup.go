@@ -1,0 +1,260 @@
+package web
+
+// Approving as the person who pressed (#104).
+//
+// Approve criteria adds loop:ready to the issue as the person who pressed
+// it, with a user token from a fresh sign-in to chuck's App, so the
+// label's actor on GitHub is that person and not chuck's App. A minion
+// builder (minions #157) counts chuck's builder label only on an issue a
+// person labeled loop:ready, because chuck's workers act on GitHub as
+// chuck's App too, so a label chuck's App adds proves nothing.
+//
+// The press keeps a pending approval in memory under a random state and
+// sends the browser to GitHub's authorize page, which comes straight back
+// for someone who already signed in to the dashboard. The callback takes
+// the state only with the cookie set on that browser, the session only if
+// it is the one that pressed, and the token only if GitHub says it is the
+// same person. It adds the label, revokes the token and only then applies
+// the approval as the session's user. The token is never stored or
+// logged, and lives only in that one request.
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/showmethebots/chuck/internal/loop"
+	"github.com/showmethebots/chuck/internal/memory"
+)
+
+const (
+	// stepUpCookie holds the state of one pending approval, so only the
+	// browser that pressed can finish it.
+	stepUpCookie = "__Host-chuck_stepup"
+	// maxPending bounds the approvals waiting on GitHub at once.
+	maxPending = 64
+	// revokeTimeout bounds the revoke, which runs even if the request was
+	// cancelled.
+	revokeTimeout = 15 * time.Second
+)
+
+// errNotApproved is a press whose sign-in or label GitHub did not take.
+var errNotApproved = errors.New("GitHub did not add loop:ready as the person")
+
+// pendingApproval is an Approve press waiting for its sign-in. Every
+// field comes from the session or chuck's store, never from the request
+// that finishes it.
+type pendingApproval struct {
+	sessionHash string // sha256 of the session cookie that pressed
+	userID      int64
+	login       string
+	repo        memory.Repo
+	numbers     []int
+	back        string
+	verifier    string
+	expires     time.Time
+}
+
+// stepUpFinisher is what the callback hands a signed-in approval to: the
+// pages, which hold the store and the table.
+type stepUpFinisher func(w http.ResponseWriter, r *http.Request, sess memory.Session, p pendingApproval, labeled []int, err error)
+
+// beginApproval starts the sign-in for an Approve press. The session must
+// be on the request's context (the route sits behind Action).
+func (a *Auth) beginApproval(w http.ResponseWriter, r *http.Request, rp memory.Repo, numbers []int, back string) {
+	sess, _ := SessionFrom(r.Context())
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || c.Value == "" {
+		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+		return
+	}
+	state, verifier := randomToken(), randomToken()
+	p := pendingApproval{
+		sessionHash: memory.HashToken(c.Value), userID: sess.UserID, login: sess.Login,
+		repo: rp, numbers: append([]int(nil), numbers...), back: back, verifier: verifier,
+		expires: a.now().Add(stateTTL),
+	}
+	a.mu.Lock()
+	now := a.now()
+	for k, v := range a.pending {
+		if !now.Before(v.expires) {
+			delete(a.pending, k)
+		}
+	}
+	if len(a.pending) >= maxPending {
+		a.mu.Unlock()
+		a.Log.Warn("approval refused: too many waiting on GitHub", "login", sess.Login)
+		http.Error(w, "too many approvals waiting; try again in a few minutes", http.StatusServiceUnavailable)
+		return
+	}
+	if a.pending == nil {
+		a.pending = map[string]pendingApproval{}
+	}
+	a.pending[state] = p
+	a.mu.Unlock()
+
+	http.SetCookie(w, &http.Cookie{
+		Name: stepUpCookie, Value: state, Path: "/",
+		MaxAge: int(stateTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+	q := url.Values{
+		"client_id":             {a.ClientID},
+		"state":                 {state},
+		"code_challenge":        {pkceChallenge(verifier)},
+		"code_challenge_method": {"S256"},
+		"allow_signup":          {"false"},
+		"login":                 {sess.Login},
+	}
+	http.Redirect(w, r, a.githubURL()+"/login/oauth/authorize?"+q.Encode(), http.StatusSeeOther)
+}
+
+// isStepUp reports whether a callback is for a pending approval: this
+// browser holds the step-up cookie and its state is the one GitHub sent
+// back.
+func isStepUp(r *http.Request) bool {
+	c, err := r.Cookie(stepUpCookie)
+	got := r.URL.Query().Get("state")
+	return err == nil && c.Value != "" && got != "" && subtle.ConstantTimeCompare([]byte(c.Value), []byte(got)) == 1
+}
+
+// finishApproval is the callback for a pending approval. The pending
+// entry and the cookie are spent whatever happens, so a state is good for
+// one attempt.
+func (a *Auth) finishApproval(w http.ResponseWriter, r *http.Request) {
+	state := r.URL.Query().Get("state")
+	clearCookie(w, stepUpCookie)
+	a.mu.Lock()
+	p, ok := a.pending[state]
+	delete(a.pending, state)
+	a.mu.Unlock()
+	if !ok || !a.now().Before(p.expires) {
+		a.failLogin(w, r, http.StatusBadRequest, "approval: no pending approval for this state")
+		return
+	}
+	if !a.allowCallback(rateKey(clientIP(r))) {
+		a.failLogin(w, r, http.StatusTooManyRequests, "approval: rate limited")
+		return
+	}
+	// The session that pressed, still live, still a human.
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || c.Value == "" || subtle.ConstantTimeCompare([]byte(memory.HashToken(c.Value)), []byte(p.sessionHash)) != 1 {
+		a.failLogin(w, r, http.StatusForbidden, "approval: not the session that pressed")
+		return
+	}
+	sess, err := a.Sessions.TouchSession(r.Context(), c.Value, a.now(), SessionTTL)
+	if err != nil || sess.UserID != p.userID || a.IsHuman == nil || !a.IsHuman(sess.UserID) {
+		a.failLogin(w, r, http.StatusForbidden, "approval: session gone or not a human")
+		return
+	}
+	finish := a.stepUp
+	if finish == nil {
+		a.failLogin(w, r, http.StatusNotFound, "approval: no pages to finish it")
+		return
+	}
+	if e := r.URL.Query().Get("error"); e != "" {
+		a.Log.Warn("approval: github refused the sign-in", "login", sess.Login, "error", truncate(e, 100))
+		finish(w, r, sess, p, nil, errNotApproved)
+		return
+	}
+	code := r.URL.Query().Get("code")
+	if code == "" {
+		finish(w, r, sess, p, nil, errNotApproved)
+		return
+	}
+	token, err := a.exchange(r.Context(), code, p.verifier)
+	if err != nil {
+		a.Log.Warn("approval: code exchange failed", "login", sess.Login, "err", err.Error())
+		finish(w, r, sess, p, nil, errNotApproved)
+		return
+	}
+	labeled, err := a.labelAs(r.Context(), token, p)
+	a.revoke(r.Context(), token)
+	finish(w, r, sess, p, labeled, err)
+}
+
+// labelAs checks the token is the session's person, then adds
+// loop:ready to each issue as them, stopping at the first GitHub refuses.
+func (a *Auth) labelAs(ctx context.Context, token string, p pendingApproval) ([]int, error) {
+	id, _, err := a.user(ctx, token)
+	if err != nil {
+		return nil, fmt.Errorf("%w: reading the user: %v", errNotApproved, err)
+	}
+	if id != p.userID {
+		return nil, fmt.Errorf("%w: GitHub signed in user %d, not %d", errNotApproved, id, p.userID)
+	}
+	var labeled []int
+	for _, n := range p.numbers {
+		if err := a.addLabel(ctx, token, p.repo, n, loop.LabelReady); err != nil {
+			return labeled, fmt.Errorf("%w: #%d: %v", errNotApproved, n, err)
+		}
+		labeled = append(labeled, n)
+	}
+	return labeled, nil
+}
+
+// noRedirects is the client for calls made with a person's token: a
+// redirected write would turn into a read, or carry the token elsewhere.
+func (a *Auth) noRedirects() *http.Client {
+	c := *a.client()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
+}
+
+func (a *Auth) addLabel(ctx context.Context, token string, rp memory.Repo, n int, label string) error {
+	body, _ := json.Marshal(map[string][]string{"labels": {label}})
+	path := "/repos/" + url.PathEscape(rp.Owner) + "/" + url.PathEscape(rp.Name) + "/issues/" + strconv.Itoa(n) + "/labels"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.apiURL()+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.noRedirects().Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("POST %s: status %d", path, resp.StatusCode)
+	}
+	return nil
+}
+
+// revoke ends the token at once rather than leaving it to expire. A
+// failure is logged and changes nothing else: the token was only ever in
+// this request's memory.
+func (a *Auth) revoke(ctx context.Context, token string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
+	body, _ := json.Marshal(map[string]string{"access_token": token})
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+		a.apiURL()+"/applications/"+url.PathEscape(a.ClientID)+"/token", bytes.NewReader(body))
+	if err != nil {
+		a.Log.Warn("approval: revoking the sign-in token failed", "err", err.Error())
+		return
+	}
+	req.SetBasicAuth(a.ClientID, a.ClientSecret)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := a.noRedirects().Do(req)
+	if err != nil {
+		a.Log.Warn("approval: revoking the sign-in token failed", "err", err.Error())
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		a.Log.Warn("approval: revoking the sign-in token failed", "status", resp.StatusCode)
+	}
+}

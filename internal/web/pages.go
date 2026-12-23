@@ -81,6 +81,8 @@ type Pages struct {
 	Now func() time.Time
 
 	tmpl map[string]*template.Template
+	// auth signs a person in again for an approval (stepup.go); Mount sets it.
+	auth *Auth
 }
 
 func (p *Pages) now() time.Time {
@@ -139,6 +141,8 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		action := func(pattern string, h http.HandlerFunc) {
 			mux.Handle(pattern, Page(a.Action(h)))
 		}
+		p.auth = a
+		a.stepUp = p.approved
 		action("POST /r/{owner}/{repo}/intake", p.intake)
 		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
 		action("POST /r/{owner}/{repo}/runs/{id}/cancel", p.cancel)
@@ -333,7 +337,8 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 	outside := p.openIssues(r, rp, items)
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
 		"Repo": rp, "Groups": groups, "Config": prettyJSON(rp.ConfigJSON),
-		"CanAct": canAct, "Refused": r.URL.Query().Has("refused"), "Outside": outside})
+		"CanAct": canAct, "Refused": r.URL.Query().Has("refused"), "Outside": outside,
+		"NotApproved": r.URL.Query().Get("approval") == "failed"})
 }
 
 // outsideIssues is the repo page's "open issues not in the loop".
@@ -437,7 +442,8 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(trs, func(i, j int) bool { return trs[i].ID > trs[j].ID })
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
 		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
-		"Open": open, "Buttons": buttons, "Brief": lines, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused")})
+		"Open": open, "Buttons": buttons, "Brief": lines, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
+		"NotApproved": r.URL.Query().Get("approval") == "failed"})
 }
 
 // runFrom loads the run in the path, refusing one that is not the repo's.

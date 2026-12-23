@@ -45,6 +45,11 @@ func itemButtons(rp memory.Repo, it memory.Item, open *memory.Run, reviewedSHA s
 		if it.Kind == memory.KindIssue {
 			bs = append(bs, button{Action: loop.ActionApprove, Label: "Approve criteria"})
 		}
+	case loop.StateReady, loop.StateUnstaffed:
+		if it.Kind == memory.KindIssue {
+			bs = append(bs, button{Action: loop.ActionUnapprove, Label: "Withdraw approval",
+				Confirm: "Withdraw the approval? The issue goes back to waiting for approval."})
+		}
 	case loop.StateAwaitingMerge:
 		if it.Kind == memory.KindPR && reviewedSHA != "" {
 			bs = append(bs, button{Action: loop.ActionApproveMerge, Label: "Approve merge of " + shortSHA(reviewedSHA),
@@ -124,7 +129,7 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	}
 	in := loop.DashboardInput{Action: loop.DashboardAction(r.PostFormValue("action"))}
 	switch in.Action {
-	case loop.ActionApprove, loop.ActionPromote, loop.ActionRequeue, loop.ActionCloseOut, loop.ActionCancelRun:
+	case loop.ActionApprove, loop.ActionUnapprove, loop.ActionPromote, loop.ActionRequeue, loop.ActionCloseOut, loop.ActionCancelRun:
 	case loop.ActionRunStage:
 		in.Stage = config.Stage(r.PostFormValue("stage"))
 		if in.Stage == "" {
@@ -152,7 +157,55 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("back") == "repo" {
 		back = repoPath(rp)
 	}
+	if in.Action == loop.ActionApprove {
+		p.approveAsYou(w, r, rp, it, back)
+		return
+	}
 	p.press(w, r, rp, it.Kind, it.Number, in, back)
+}
+
+// approveAsYou is Approve criteria (#104): the label goes on as the
+// person who pressed, through a fresh sign-in, and the approval is
+// applied when it comes back (approved). An item that is not an issue
+// waiting for approval in an enabled repo is refused here, before
+// anything is sent to GitHub.
+func (p *Pages) approveAsYou(w http.ResponseWriter, r *http.Request, rp memory.Repo, it memory.Item, back string) {
+	if !rp.Enabled || it.Kind != memory.KindIssue || loop.State(it.State) != loop.StateAwaitingApproval || p.auth == nil {
+		sess, _ := SessionFrom(r.Context())
+		p.Log.Info("dashboard action refused", "action", loop.ActionApprove, "repo", rp.Owner+"/"+rp.Name,
+			"number", it.Number, "login", sess.Login, "state", it.State)
+		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		return
+	}
+	p.auth.beginApproval(w, r, rp, []int{it.Number}, back)
+}
+
+// approved applies an approval whose sign-in came back. Each issue GitHub
+// labeled as the person is approved as them; the label's own delivery
+// would approve it too, and whichever comes second changes nothing. If
+// GitHub refused the sign-in or a label, nothing past it is approved and
+// the page says so.
+func (p *Pages) approved(w http.ResponseWriter, r *http.Request, sess memory.Session, pa pendingApproval, labeled []int, err error) {
+	for _, n := range labeled {
+		in := loop.DashboardInput{Action: loop.ActionApprove, Actor: sess.Login, ActorID: sess.UserID}
+		res, aerr := p.Actions.Act(r.Context(), pa.repo.ID, memory.KindIssue, n, in)
+		if aerr != nil {
+			// The label is on as the person; its delivery or the tick
+			// applies the approval.
+			p.Log.Error("dashboard approval failed after labeling", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+				"number", n, "login", sess.Login, "err", aerr)
+			continue
+		}
+		p.Log.Info("dashboard action", "action", in.Action, "repo", pa.repo.Owner+"/"+pa.repo.Name, "number", n,
+			"login", sess.Login, "as_person", true, "reason", res.Reason)
+	}
+	back := pa.back
+	if err != nil {
+		p.Log.Warn("dashboard approval not made", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+			"numbers", pa.numbers, "labeled", labeled, "login", sess.Login, "err", err.Error())
+		back += "?approval=failed"
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
 // cancel is Cancel on a run page or in the home page's running list. The

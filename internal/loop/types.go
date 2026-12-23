@@ -193,6 +193,7 @@ type DashboardAction string
 const (
 	ActionStartIntake  DashboardAction = "start_intake"
 	ActionApprove      DashboardAction = "approve"
+	ActionUnapprove    DashboardAction = "unapprove"
 	ActionRunStage     DashboardAction = "run_stage"
 	ActionApproveMerge DashboardAction = "approve_merge"
 	ActionPromote      DashboardAction = "promote"

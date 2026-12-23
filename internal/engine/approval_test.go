@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,5 +107,29 @@ func TestTickReplayRefusesAnEditedBody(t *testing.T) {
 	fx.tick()
 	if it := fx.item(memory.KindIssue, 12); it.Approved || it.State != string(loop.StateAwaitingApproval) {
 		t.Fatalf("state %s, approved %v; want it to wait for a new approval", it.State, it.Approved)
+	}
+}
+
+// A person taking loop:ready off a ready issue sends it back to wait for
+// approval (#104). chuck's own label sync, or anyone not in humans, takes
+// nothing back, and a removal that cannot matter costs no GitHub read.
+func TestRemovingTheReadyLabelWithdrawsTheApproval(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindIssue, 12, 0, string(loop.StateReady))
+	if w := fx.deliver("issues", "unlabeled", labeled(12, loop.LabelIntake, human)); !strings.Contains(w.Result, "only a person") {
+		t.Fatalf("another label: %q", w.Result)
+	}
+	if w := fx.deliver("issues", "unlabeled", labeled(12, loop.LabelReady, stranger)); !strings.Contains(w.Result, "only a person") {
+		t.Fatalf("a stranger: %q", w.Result)
+	}
+	if it := fx.item(memory.KindIssue, 12); it.State != string(loop.StateReady) {
+		t.Fatalf("state %s after removals that do not count", it.State)
+	}
+	if w := fx.deliver("issues", "unlabeled", labeled(12, loop.LabelReady, human)); !strings.Contains(w.Result, "awaiting-approval") {
+		t.Fatalf("a person: %q", w.Result)
+	}
+	if it := fx.item(memory.KindIssue, 12); it.State != string(loop.StateAwaitingApproval) {
+		t.Fatalf("state %s, want awaiting-approval", it.State)
 	}
 }

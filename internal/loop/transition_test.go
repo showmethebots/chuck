@@ -220,6 +220,13 @@ func TestTransitionTable(t *testing.T) {
 			moves: []string{"issue#12:ready"}},
 		{name: "dashboard approve", item: issue(12, StateAwaitingApproval), in: withFacts(dash(ActionApprove, nil), Facts{ActiveCount: 1}),
 			moves: []string{"issue#12:ready"}},
+		{name: "ready label removed by a human", item: issue(12, StateReady),
+			in:    webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelReady; w.Number = 12 }),
+			moves: []string{"issue#12:awaiting-approval"}, reason: "loop:ready removed"},
+		{name: "dashboard withdraws a ready approval", item: issue(12, StateReady), in: dash(ActionUnapprove, nil),
+			moves: []string{"issue#12:awaiting-approval"}, reason: "approval withdrawn by"},
+		{name: "dashboard withdraws an unstaffed approval", item: issue(12, StateUnstaffed), in: dash(ActionUnapprove, nil),
+			moves: []string{"issue#12:awaiting-approval"}},
 
 		{name: "tick starts the oldest ready", item: issue(12, StateReady),
 			in:    withFacts(Input{Kind: InputTick}, Facts{Ready: []Item{*issue(12, StateReady), *issue(14, StateReady)}}),
@@ -514,6 +521,13 @@ func TestLabelsNeedAHumanAndTheRightState(t *testing.T) {
 		{name: "push by a stranger", item: pr(13, 12, StateAwaitingMerge), in: webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA = newHead; stranger(w) }),
 			moves: []string{"pr#13:needs-human"}, effects: []string{"disable_auto_merge"}, reason: "someone other than the builder"},
 		{name: "dashboard by a non-human", item: issue(12, StateAwaitingApproval), in: dash(ActionApprove, func(d *DashboardInput) { d.ActorID = 77 }), reason: "non-human"},
+		{name: "ready label removed by chuck's App", item: issue(12, StateReady), in: webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelReady; w.SenderID = app }), reason: "non-human"},
+		{name: "ready label removed by a stranger", item: issue(12, StateReady), in: webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelReady; stranger(w) }), reason: "non-human"},
+		{name: "ready label removed once building", item: issue(12, StateBuilding), in: webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelReady }), reason: "only a ready or unstaffed item"},
+		{name: "withdraw once building", item: issue(12, StateBuilding), in: dash(ActionUnapprove, nil), reason: "only a ready or unstaffed item"},
+		{name: "withdraw a PR", item: pr(13, 12, StateReview), in: dash(ActionUnapprove, nil), reason: "not a loop issue"},
+		{name: "withdraw by a non-human", item: issue(12, StateReady), in: dash(ActionUnapprove, func(d *DashboardInput) { d.ActorID = 77 }), reason: "non-human"},
+		{name: "another label removed", item: issue(12, StateReady), in: webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelIntake }), reason: "no rule"},
 	})
 }
 

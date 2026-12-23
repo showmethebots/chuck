@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +65,7 @@ type payload struct {
 // An edited title is stored first (editTitle), outside the table.
 var loopActions = map[string]bool{
 	"issues.labeled":                true,
+	"issues.unlabeled":              true,
 	"pull_request.labeled":          true,
 	"pull_request.synchronize":      true,
 	"pull_request.edited":           true,
@@ -154,6 +156,12 @@ func (e *Engine) handleWebhook(ctx context.Context, w memory.Webhook) (string, e
 	var p payload
 	if err := json.Unmarshal(w.Payload, &p); err != nil {
 		return "payload is not JSON", nil
+	}
+	if w.Event == "issues" && w.Action == "unlabeled" &&
+		(p.Label == nil || p.Label.Name != loop.LabelReady || !slices.Contains(e.Humans, p.Sender.ID)) {
+		// chuck removes labels as it moves items; only a person taking
+		// loop:ready off means anything, so nothing else costs a read.
+		return "only a person removing " + loop.LabelReady + " has a rule", nil
 	}
 	owner, name, found := strings.Cut(p.Repository.FullName, "/")
 	if !found {
