@@ -364,7 +364,7 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 		if !ok {
 			return nil
 		}
-		return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "issues", Action: "labeled", Label: loop.LabelReady,
+		return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "issues", Action: "labeled", Label: loop.LabelReady, Body: is.Body,
 			Number: it.Number, SenderID: sender})
 	}
 

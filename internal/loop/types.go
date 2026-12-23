@@ -149,6 +149,7 @@ type WebhookInput struct {
 	SHA         string // PR head (pull_request), commit_id (review), head_sha (workflow_run)
 	BaseRef     string // base branch in the signed handoff
 	BaseChanged bool   // pull_request.edited with changes.base
+	Body        string // issues: the issue body in the signed delivery
 	Merged      bool   // pull_request.closed
 	Draft       bool   // pull_request.opened: the PR was opened as a draft
 	// pull_request_review.
@@ -237,7 +238,9 @@ type Facts struct {
 	// follows.
 	Linked *Item
 	// Intake.
-	IssueCriteria  []string // AC-n ids in the issue body
+	IssueCriteria []string // AC-n ids in the issue body
+	// ApprovalBody is the issue body an approval is for; nil otherwise.
+	ApprovalBody   *string
 	Supersedes     []string // "#N AC-n" targets of Supersedes lines in the issue body
 	SuiteTests     []string // "#N AC-n" provenance of every test in the suite
 	SubIssuesKnown []int    // sub-issues already in the loop
@@ -326,6 +329,9 @@ type Change struct {
 	// Nudge sets items.nudged_at to the change's time. Only a change
 	// that keeps the item's state sets it; any change of state clears it.
 	Nudge bool
+	// Criteria is set by an approval: the issue body it approved, which
+	// sets items.criteria. Nil leaves it as it is.
+	Criteria *string
 }
 
 // EffectKind is what the executor does.

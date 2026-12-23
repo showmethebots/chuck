@@ -14,6 +14,7 @@ import (
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/engine"
 	"github.com/showmethebots/chuck/internal/github"
+	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
@@ -799,6 +800,50 @@ func TestReviewPromptNamesAnIssueWithNoCriteria(t *testing.T) {
 			}
 			if strings.Contains(run.Prompt, "Fix the thing.") {
 				t.Error("the issue's text reached the prompt")
+			}
+		})
+	}
+}
+
+// Review and validate are told the criteria as approved, so an edit to the
+// issue after approval does not change what they check.
+func TestPromptCarriesTheApprovedIssue(t *testing.T) {
+	body := "- [ ] AC-1: the approved text"
+	for _, c := range []struct {
+		stage    config.Stage
+		approved *string
+		want     bool
+	}{
+		{config.StageReview, &body, true},
+		{config.StageValidate, &body, true},
+		{config.StageReview, nil, false},
+		{config.StageValidate, nil, false},
+	} {
+		t.Run(fmt.Sprintf("%s %v", c.stage, c.want), func(t *testing.T) {
+			fx := newFixture(t)
+			pr := openPR(14)
+			state := "review"
+			if c.stage == config.StageValidate {
+				pr.State, pr.Merged, pr.MergeSHA, state = "closed", true, mergeSHA, "validating"
+			}
+			fx.api.prs[14] = pr
+			issue := fx.item(memory.KindIssue, 12, "ready")
+			if c.approved != nil {
+				if _, err := fx.store.Commit(fx.ctx, fx.now, memory.Change{ItemID: issue.ID,
+					From: "ready", To: "ready", InputKind: "tick", Actor: "chuck", Criteria: c.approved}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, err := fx.m.prepare(fx.ctx, fx.req(fx.item(memory.KindPR, 14, state), c.stage), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt, err := loop.Prompt(c.stage, p.context)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(prompt, "### Issue as approved") && strings.Contains(prompt, body); got != c.want {
+				t.Errorf("prompt carries the approved issue = %v; want %v", got, c.want)
 			}
 		})
 	}

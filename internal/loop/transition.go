@@ -57,6 +57,15 @@ func Transition(item *Item, repo Repo, cfg *config.Loop, in Input, now time.Time
 	if len(t.res.Changes) > 0 || in.Kind == InputTick {
 		t.startNext()
 	}
+	// Set last: startNext replaces an approved item's change when a slot
+	// takes it at once.
+	if t.approved != nil {
+		for i := range t.res.Changes {
+			if t.res.Changes[i].Item.Key() == *t.approved {
+				t.res.Changes[i].Criteria = t.f.ApprovalBody
+			}
+		}
+	}
 	return t.res
 }
 
@@ -75,6 +84,8 @@ type txn struct {
 	// merged is set once the PR in merging is known to have merged, so a move
 	// out of merging to done (a merge-only repo) keeps its approval.
 	merged bool
+	// approved is the issue this input approved, if any.
+	approved *Key
 }
 
 func (t *txn) skip(format string, a ...any) {
@@ -295,6 +306,8 @@ func (t *txn) approve(item *Item) {
 		return
 	}
 	t.move(*item, StateReady, "approved", false)
+	key := item.Key()
+	t.approved = &key
 }
 
 func (t *txn) promote(item *Item) {

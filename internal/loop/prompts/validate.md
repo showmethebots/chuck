@@ -7,8 +7,9 @@ the issue's acceptance criteria say, by using it.
 
 ## Method
 
-1. Read the linked issue's `AC-n` criteria first. Do not read the PR diff yet:
-   decide what each criterion means from the issue alone.
+1. Read the issue's `AC-n` criteria first, from "Issue as approved" in
+   Context when it is there, else from the linked issue. Do not read the PR
+   diff yet: decide what each criterion means from that text alone.
 2. For each criterion, write a small Playwright script under `evidence/` that
    drives the dev URL as a user would, and saves screenshots to
    `evidence/<AC-id>-*.png`. Run it with `npx playwright`. API-only criteria
@@ -34,5 +35,5 @@ write their values into evidence files, notes or your verdict.
   the honest answer when it applies. It sends the item to a human; it does not
   fail the build.
 
-Report every criterion in the issue, by id, plus `tested_sha` (the commit in
+Report every one of those criteria, by id, plus `tested_sha` (the commit in
 Context). chuck compares your list against the issue and escalates on any gap.

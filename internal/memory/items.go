@@ -118,6 +118,7 @@ type Item struct {
 	Builder       string    // the builder chuck assigned; "" if none
 	NudgedAt      time.Time // when chuck nudged the builder in this state; zero if not
 	Criteria      string    // the issue body as approved; "" before approval
+	Approved      bool      // Criteria was recorded, even if the body was empty
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -149,6 +150,9 @@ type Change struct {
 	Effects   string // JSON effect list; "" is []
 	// Builder assigns items.builder; "" leaves it as it is.
 	Builder string
+	// Criteria sets items.criteria, the issue body as approved; nil leaves
+	// it as it is.
+	Criteria *string
 	// Nudged sets items.nudged_at to the commit's time. It counts only on
 	// a change that keeps the state; any change of state clears nudged_at.
 	Nudged bool
@@ -243,10 +247,11 @@ func applyChange(ctx context.Context, tx *sql.Tx, at time.Time, c Change) (itemI
 		state_since = CASE WHEN state = ? THEN state_since ELSE ? END,
 		escalated_from = ?, pending_stage = ?, updated_at = ?,
 		nudged_at = CASE WHEN ? THEN ? WHEN state = ? THEN nudged_at ELSE NULL END,
-		builder = COALESCE(?, builder)
+		builder = COALESCE(?, builder),
+		criteria = COALESCE(?, criteria)
 		WHERE id = ? AND state = ?`,
 		c.To, c.To, ts(at), nullStr(c.EscalatedFrom), nullStr(c.PendingStage), ts(at),
-		c.Nudged && c.To == c.From, ts(at), c.To, nullStr(c.Builder), c.ItemID, c.From)
+		c.Nudged && c.To == c.From, ts(at), c.To, nullStr(c.Builder), c.Criteria, c.ItemID, c.From)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -292,7 +297,7 @@ func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 	}
 	it.IssueNumber, it.RatchetOf = int(issue.Int64), int(ratchet.Int64)
 	it.EscalatedFrom, it.PendingStage = esc.String, pending.String
-	it.Builder, it.Criteria = builder.String, criteria.String
+	it.Builder, it.Criteria, it.Approved = builder.String, criteria.String, criteria.Valid
 	var err error
 	if it.NudgedAt, err = scanTS(nudged); err != nil {
 		return it, err

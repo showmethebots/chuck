@@ -791,7 +791,10 @@ builds a prompt, and the prompt never sees the rest:
   the validate row checks every `AC-n` in it. An edit to the issue after
   approval changes nothing in the loop; the item page flags that the
   issue differs from what was approved. To change the criteria, Close out
-  the item and run intake again.
+  the item and run intake again. An item with no recorded approval (one
+  approved before chuck recorded the body, or a self-started issue) is
+  read from the live issue. The item page does not yet render the snapshot
+  or flag a difference.
 - The builder reads the review's findings comment on the PR. Which
   comments a builder trusts is the builder's own rule (minions#58), not
   chuck's.

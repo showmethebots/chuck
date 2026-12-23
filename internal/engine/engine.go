@@ -303,7 +303,7 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 			EscalatedFrom: string(c.EscalatedFrom), PendingStage: string(c.PendingStage),
 			InputKind: m.kind, InputRef: m.ref, Reason: c.Reason, Actor: m.actor,
 			ConfigSHA: rc.row.ConfigSHA, Effects: encodeRecords(rows[i]),
-			Builder: c.Builder, Nudged: c.Nudge,
+			Builder: c.Builder, Nudged: c.Nudge, Criteria: c.Criteria,
 		}
 		id := c.Item.ID
 		if id == 0 {
