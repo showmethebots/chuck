@@ -116,7 +116,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | chuck's GitHub App (`showmethebots`, formerly `orionsbelt-dev`) | Webhooks, labels, comments, the `chuck/loop` commit status, merge, workflow dispatch, minting worker tokens, dashboard OAuth | Permissions: contents, issues, pull requests, statuses, actions (write); checks (read). `contents` write is for chuck's own merge. Needs a private key as a Fly secret; today's Apps have none. chuck never approves a PR, and neither does a worker: no stage's prompt or verdict asks for one, and only an approval from a user in `humans` counts in the transition table. Every loop PR is a builder's, so GitHub does not refuse chuck's App an approval as the author; a consumer's ruleset therefore requires no approving reviews beyond code-owner review (see "Builders"). |
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`, and never `contents` write: no worker pushes code. Intake: issues write. Review: pull requests write, to post its findings, and issues read, to check the diff against the issue it closes (in a private repo a plain issue is not readable with pull requests alone). Validate: read only. GitHub caps the TTL at 1 h, which a stage's wall clock can pass, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
-| Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. |
+| Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. Dashboard Approve criteria adds `loop:ready` as the person, with a user access token from chuck's App's OAuth client that lives only in that request and is revoked before the approval applies (#104), so the label's actor on GitHub is the person, never the App. |
 | Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. The assigned builder can hand off a PR (a `self_start` builder can also start its own, see "Self-started work"), and its pushes can invalidate a review or resolve an unknown sender. It never counts as a human. |
 | Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
@@ -252,7 +252,7 @@ them. Every row below applies to every repo.
 | verdict intake `ready_for_approval` | issue has `AC-n` lines, or sub-issues were opened; every reported sub-issue is one GitHub lists under the issue, and every `Supersedes` target is a suite test | → `awaiting-approval`; sub-issues → `awaiting-approval` |
 | verdict intake `needs_clarification`, no criteria, an unlisted sub-issue or a missing `Supersedes` target | | → `needs-human` |
 | `issues.labeled loop:ready` by a human, or dashboard Approve | `awaiting-approval` | → `ready`, `items.criteria` set to the issue body at approval (from the webhook payload, or read by the dashboard action). Dashboard Approve first adds `loop:ready` as the person who pressed, with a user token from a fresh sign-in to chuck's App that is revoked before the approval is applied (#104), so a minion builder, which counts only a person's `loop:ready`, sees the approval; if GitHub refuses the sign-in or the label, nothing is approved. An issue with sub-issues and no AC-n criteria of its own is an approach and is never approved (#113); the dashboard shows it with Approve all, which does the same for each of its issues still waiting, in one sign-in, the parent first when it has criteria, then its sub-issues in intake's order |
-| `issues.unlabeled loop:ready` by a human, or dashboard Withdraw approval | `ready` or `unstaffed` | → `awaiting-approval`. Once a builder is assigned, close the item out or close its PR instead. chuck's own label sync removing `loop:ready` changes nothing |
+| `issues.unlabeled loop:ready` by a human, or dashboard Withdraw approval | `ready` or `unstaffed` | → `awaiting-approval`. Once a builder is assigned, close the item out or close its PR instead. chuck's own label sync removing `loop:ready` changes nothing. The tick does not replay a lost `unlabeled` delivery; Withdraw approval does the same from the dashboard |
 | tick, or any transition into `ready` | `ready`, the repo's `loop.json` names no builder | → `unstaffed`; the dashboard names the repo as needing a builder |
 | tick | `unstaffed`, the repo's `loop.json` now names a builder | → `ready` |
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, at least one builder in `loop.json` whose App passes the permission check in "Builders" | → `building` with the least-busy of those builders, `items.builder` set, `builder:<name>` label; no launch |
@@ -832,6 +832,17 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
   `GET /user`, compares the numeric id against `humans`. Unknown: 403,
   nothing stored. Known: a `sessions` row and a `Secure; HttpOnly;
   SameSite=Lax` cookie with the session id, 7-day sliding expiry.
+- Approve criteria is a step-up (#104): its `POST` stores the pending
+  approval in memory under a fresh `state` (bound to the session that
+  pressed, in the `__Host-chuck_stepup` cookie) and redirects to GitHub's
+  authorize page with PKCE and `login` set to the session's user, which
+  comes straight back for a person already signed in. `/oauth/callback`
+  with that cookie finishes it instead of logging in: same browser, same
+  live session, and `GET /user` must name the same id. The user token
+  adds `loop:ready` to the issue, is revoked, and only then is the
+  approval applied as the session's user. It is never stored or logged.
+  `PageCSP`'s `form-action` names `https://github.com`, since browsers
+  apply it to the redirect a form's `POST` follows.
 - Every mutating route is `POST`, checks the session's CSRF token from a
   hidden field, records `actor`. `/logout` revokes. Failed logins are
   logged with IP; the callback is rate-limited to 10 a minute per client (an IPv4
@@ -859,7 +870,7 @@ Light and dark from the same tokens.
 | Route | Shows | Actions |
 |---|---|---|
 | `/` | Repos: enabled or read-only, config status, active and queued counts, open escalations, month spend. Repos with `unstaffed` items, named as needing a builder. Running jobs with elapsed time. | Cancel run |
-| `/r/{owner}/{repo}` | Items by state with title, issue and PR links, state age, attempts and rounds. Each item waiting on a person shows what chuck has stored to decide on it (intake summary, criteria count, superseded tests, split parent or sub-issues, open questions, why it is held), as clipped text. Titles are stored at create, follow `edited` deliveries, and are backfilled on the tick. Open issues not in the loop. `loop.json` as last read, flagged when main has moved. | Start intake, Approve, Promote, Re-queue, Close out, Run next stage |
+| `/r/{owner}/{repo}` | Items by state with title, issue and PR links, state age, attempts and rounds. Each item waiting on a person shows what chuck has stored to decide on it (intake summary, criteria count, superseded tests, split parent or sub-issues, open questions, why it is held), as clipped text. Titles are stored at create, follow `edited` deliveries, and are backfilled on the tick. Open issues not in the loop. `loop.json` as last read, flagged when main has moved. | Start intake, Approve, Withdraw approval, Promote, Re-queue, Close out, Run next stage |
 | `/r/{owner}/{repo}/i/{n}` | State, criteria rendered from `items.criteria` (from the issue before approval) with an edit link, flagged when the issue has changed since approval, `Supersedes` lines, linked PR with head and checks, every run with its verdict rendered, escalation reason, full transitions with actor and effects. Links to issue, PR, Machines, deploy runs. | Same per item |
 | `/r/{owner}/{repo}/runs/{id}` | Stage, attempt, model, credential, cost, timings, verdict JSON, log tail, evidence thumbnails. | Cancel |
 | `/webhooks` | Last 200 deliveries and how each was handled. | none |

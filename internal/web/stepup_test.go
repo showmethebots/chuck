@@ -212,3 +212,21 @@ func TestWithdrawApprovalIsAPress(t *testing.T) {
 		t.Fatal("withdrawing labeled something")
 	}
 }
+
+// Browsers apply form-action to every redirect a form's POST follows, so
+// the page's CSP must let Approve criteria's redirect reach GitHub, and
+// nothing else beyond chuck.
+func TestPageCSPLetsApproveReachGitHub(t *testing.T) {
+	var formAction []string
+	for _, d := range strings.Split(PageCSP, ";") {
+		if f := strings.Fields(d); len(f) > 0 && f[0] == "form-action" {
+			formAction = f[1:]
+		}
+	}
+	if !slices.Equal(formAction, []string{"'self'", "https://github.com"}) {
+		t.Fatalf("form-action %v; want 'self' and GitHub only", formAction)
+	}
+	if (&Auth{}).githubURL() != "https://github.com" {
+		t.Fatal("the sign-in origin and the CSP disagree")
+	}
+}
