@@ -137,6 +137,20 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 				}
 			}
 		}
+		if state == loop.StateAwaitingApproval {
+			// The body the approval is for: the labeled delivery's own,
+			// or what the dashboard press reads now.
+			switch w, d := in.Webhook, in.Action; {
+			case w != nil && w.Event == "issues" && w.Action == "labeled" && w.Label == loop.LabelReady:
+				f.ApprovalBody = &w.Body
+			case d != nil && d.Action == loop.ActionApprove:
+				is, err := rc.api.GetIssue(ctx, item.Number)
+				if err != nil {
+					return f, err
+				}
+				f.ApprovalBody = &is.Body
+			}
+		}
 		return f, nil
 	}
 
@@ -180,13 +194,27 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 		}
 	}
 	if state == loop.StateValidating && item.IssueNumber > 0 {
-		is, err := rc.api.GetIssue(ctx, item.IssueNumber)
+		body, err := e.criteriaBody(ctx, rc, item.IssueNumber)
 		if err != nil {
 			return f, err
 		}
-		f.IssueCriteria = loop.IssueCriteria(is.Body)
+		f.IssueCriteria = loop.IssueCriteria(body)
 	}
 	return f, nil
+}
+
+// criteriaBody is the text an issue's criteria are read from: the body as
+// approved, or the live issue for one with no recorded approval.
+func (e *Engine) criteriaBody(ctx context.Context, rc *repoCtx, number int) (string, error) {
+	it, err := e.Store.ItemByNumber(ctx, rc.row.ID, memory.KindIssue, number)
+	switch {
+	case err == nil && it.Approved:
+		return it.Criteria, nil
+	case err != nil && !errors.Is(err, memory.ErrNotFound):
+		return "", err
+	}
+	is, err := rc.api.GetIssue(ctx, number)
+	return is.Body, err
 }
 
 // handoffFacts reads a PR not yet in the loop for a handoff: which loop

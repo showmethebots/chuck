@@ -144,6 +144,10 @@ func (f *fakeGitHub) IssueComments(_ context.Context, n int) ([]github.IssueComm
 	return append([]github.IssueComment(nil), f.issue(n).comments...), nil
 }
 
+func (f *fakeGitHub) IssueBodyEditedAt(context.Context, int) (time.Time, error) {
+	return time.Time{}, f.enter("IssueBodyEditedAt")
+}
+
 func (f *fakeGitHub) IssueEvents(_ context.Context, n int) ([]github.IssueEvent, error) {
 	if err := f.enter("IssueEvents"); err != nil {
 		return nil, err

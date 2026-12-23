@@ -366,7 +366,19 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 		if !ok {
 			return nil
 		}
-		return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "issues", Action: "labeled", Label: loop.LabelReady,
+		// The replay records is.Body as approved, so it must be the body
+		// the label was put on. Checked after reading it: an edit in
+		// between fails here too.
+		edited, err := rc.api.IssueBodyEditedAt(ctx, it.Number)
+		if err != nil {
+			return err
+		}
+		if ev, _ := lastLabeled(events, loop.LabelReady); !edited.IsZero() && !edited.Before(ev.CreatedAt) {
+			e.Log.Warn("approval label not replayed: the issue was edited after it; approve again",
+				"repo", rc.loop.FullName, "issue", it.Number)
+			return nil
+		}
+		return e.replay(ctx, rc, &it, loop.WebhookInput{Event: "issues", Action: "labeled", Label: loop.LabelReady, Body: is.Body,
 			Number: it.Number, SenderID: sender})
 	}
 

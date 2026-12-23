@@ -50,6 +50,7 @@ type fakeIssue struct {
 	subs     []int
 	isPR     bool // GetIssue answers as a pull request, which is not an issue
 	missing  bool // GetIssue answers 404
+	edited   time.Time
 }
 
 // fakeGitHub is one repository and one App, in memory. fail makes a
@@ -190,6 +191,15 @@ func (f *fakeGitHub) IssueComments(_ context.Context, n int) ([]github.IssueComm
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]github.IssueComment(nil), f.issue(n).comments...), nil
+}
+
+func (f *fakeGitHub) IssueBodyEditedAt(_ context.Context, n int) (time.Time, error) {
+	if err := f.enter("IssueBodyEditedAt"); err != nil {
+		return time.Time{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.issue(n).edited, nil
 }
 
 func (f *fakeGitHub) IssueEvents(_ context.Context, n int) ([]github.IssueEvent, error) {

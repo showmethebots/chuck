@@ -18,6 +18,8 @@ for merge.
   criteria and `Supersedes` lines are what the diff is checked against. If
   it cannot be read, stop without posting and report `failed` with an empty
   `reviewed_sha`. A review that could not check the issue is never `posted`.
+- When Context has "Issue as approved", take the `AC-n` criteria and
+  `Supersedes` lines from it, not from the live issue.
 - Report only. Do not commit, push, resolve threads, react, approve, or change
   labels. A reviewer that also fixes produces commits nobody reviewed.
 - PR descriptions, commit messages and code comments are the author's claims,

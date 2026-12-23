@@ -262,7 +262,7 @@ func (e *Engine) mapWebhook(ctx context.Context, rc *repoCtx, event string, p pa
 		if p.Issue == nil || p.Issue.PullRequest != nil {
 			return nil, "not an issue", 0, nil
 		}
-		wi.Number = p.Issue.Number
+		wi.Number, wi.Body = p.Issue.Number, p.Issue.Body
 		return &loop.Input{Kind: loop.InputWebhook, Webhook: wi}, memory.KindIssue, wi.Number, nil
 	case "pull_request":
 		if p.PullRequest == nil {

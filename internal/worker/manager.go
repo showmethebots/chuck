@@ -347,6 +347,15 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 				}
 			}
 		}
+		if it.IssueNumber > 0 {
+			is, err := m.Store.ItemByNumber(ctx, req.Repo.ID, memory.KindIssue, it.IssueNumber)
+			switch {
+			case err == nil && is.Approved:
+				p.context.Approved = &is.Criteria
+			case err != nil && !errors.Is(err, memory.ErrNotFound):
+				return p, err
+			}
+		}
 		if req.Stage == config.StageValidate {
 			if !pr.Merged || pr.MergeSHA == "" {
 				return p, fmt.Errorf("validate: PR #%d has no merge commit", it.Number)
