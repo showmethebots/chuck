@@ -19,7 +19,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
 )
