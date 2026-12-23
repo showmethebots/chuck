@@ -19,6 +19,14 @@ func TestSupersedesTargets(t *testing.T) {
 	}
 }
 
+// A body with CRLF line endings must not hide its Supersedes lines.
+func TestSupersedesTargetsCRLF(t *testing.T) {
+	body := "Supersedes: #4 AC-2\r\nSupersedes: #5 AC-1 \r\n"
+	if got := SupersedesTargets(body); !slices.Equal(got, []string{"#4 AC-2", "#5 AC-1"}) {
+		t.Errorf("SupersedesTargets = %q", got)
+	}
+}
+
 func TestClosesIssue(t *testing.T) {
 	for body, want := range map[string]bool{
 		"Closes #12":        true,
