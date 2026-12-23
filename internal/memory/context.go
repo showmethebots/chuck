@@ -5,11 +5,11 @@ import (
 	"database/sql"
 )
 
-// SetItemText records an item's title and criteria count as GitHub has them.
-// Both are display
-// only, so this moves no state and no clock.
-func (s *Store) SetItemText(ctx context.Context, id int64, title string, criteria int) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE items SET title = ?, criteria_count = ? WHERE id = ?`, title, criteria, id)
+// SetItemText records an item's title, criteria count and superseded tests as
+// GitHub has them.
+// All are display only, so this moves no state and no clock.
+func (s *Store) SetItemText(ctx context.Context, id int64, title string, criteria int, superseded string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE items SET title = ?, criteria_count = ?, superseded = ? WHERE id = ?`, title, criteria, superseded, id)
 	return oneRow(res, err)
 }
 

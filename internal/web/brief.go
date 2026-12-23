@@ -141,11 +141,24 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 			add("Review findings: %d", r.FindingsCount)
 		}
 	}
-	// Counted from the body as last read, which is what Approve takes, not
-	// from a verdict's list.
-	criteria := func() {
-		if approving && it.Kind == memory.KindIssue && it.CriteriaCount > 0 {
+	// Both come from the body as last read, which is what Approve takes, not
+	// from a verdict's lists.
+	fromBody := func() {
+		if !approving || it.Kind != memory.KindIssue {
+			return
+		}
+		if it.CriteriaCount > 0 {
 			add("Acceptance criteria: %d", it.CriteriaCount)
+		}
+		var tests []string
+		if it.Superseded != "" {
+			tests = strings.Split(it.Superseded, "\n")
+		}
+		for _, t := range tests[:min(len(tests), listClip)] {
+			add("Supersedes %s", clip(40, t))
+		}
+		if n := len(tests) - listClip; n > 0 {
+			add("and %d more superseded tests", n)
 		}
 	}
 	// A sub-issue has no intake of its own: its parent's wrote it.
@@ -154,21 +167,13 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 		if ok {
 			add("chuck's intake summary of #%d: %s", b.parents[num], clip(summaryClip, v.Summary))
 		}
-		criteria()
+		fromBody()
 		return out, nil
 	}
 	if v.Summary != "" {
 		add("chuck's intake summary: %s", clip(summaryClip, v.Summary))
 	}
-	if approving {
-		criteria()
-		for _, s := range v.Supersedes[:min(len(v.Supersedes), listClip)] {
-			add("%s supersedes %s", clip(20, s.Criterion), clip(40, s.Test))
-		}
-		if n := len(v.Supersedes) - listClip; n > 0 {
-			add("and %d more superseded tests", n)
-		}
-	}
+	fromBody()
 	if loop.State(it.State) == loop.StateNeedsHuman && v.Outcome == "needs_clarification" {
 		for _, q := range v.Questions[:min(len(v.Questions), listClip)] {
 			add("chuck's intake asks: %s", clip(summaryClip, q))

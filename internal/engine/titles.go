@@ -16,16 +16,16 @@ import (
 // backfills and rereads, so neither can starve the other.
 const titleReads = 50
 
-// fetchText reads an issue's or PR's title and counts the criteria in its
-// body. Both are for display, so
+// fetchText reads an issue's or PR's title, and from its body the criteria count
+// and superseded tests. All are for display, so
 // a failed read returns "" and the tick tries again.
-func (e *Engine) fetchText(ctx context.Context, rc *repoCtx, number int) (title string, criteria int) {
+func (e *Engine) fetchText(ctx context.Context, rc *repoCtx, number int) (title string, criteria int, superseded string) {
 	is, err := rc.api.GetIssue(ctx, number)
 	if err != nil {
 		e.Log.Warn("read title", "repo", rc.loop.FullName, "number", number, "err", err.Error())
-		return "", 0
+		return "", 0, ""
 	}
-	return is.Title, len(loop.IssueCriteria(is.Body))
+	return is.Title, len(loop.IssueCriteria(is.Body)), supersededBy(is.Body)
 }
 
 // syncTitles backfills the items with no title, then rereads those waiting
@@ -55,19 +55,23 @@ func (e *Engine) syncTitles(ctx context.Context, rc *repoCtx, items []memory.Ite
 		if ctx.Err() != nil {
 			return
 		}
-		title, count := e.fetchText(ctx, rc, it.Number)
+		title, count, superseded := e.fetchText(ctx, rc, it.Number)
 		if title == "" {
 			e.titleFails[it.ID]++
 			continue
 		}
 		delete(e.titleFails, it.ID)
-		if title == it.Title && count == it.CriteriaCount {
+		if title == it.Title && count == it.CriteriaCount && superseded == it.Superseded {
 			continue
 		}
-		if err := e.Store.SetItemText(ctx, it.ID, title, count); err != nil {
+		if err := e.Store.SetItemText(ctx, it.ID, title, count, superseded); err != nil {
 			e.Log.Error("store title", "item", it.ID, "err", err.Error())
 		}
 	}
+}
+
+func supersededBy(body string) string {
+	return strings.Join(loop.SupersedesTargets(body), "\n")
 }
 
 func waitsOnAPerson(s loop.State) bool {
@@ -118,7 +122,7 @@ func (e *Engine) editTitle(ctx context.Context, w memory.Webhook) error {
 	if err != nil {
 		return retry(err)
 	}
-	if err := e.Store.SetItemText(ctx, it.ID, title, len(loop.IssueCriteria(body))); err != nil {
+	if err := e.Store.SetItemText(ctx, it.ID, title, len(loop.IssueCriteria(body)), supersededBy(body)); err != nil {
 		return retry(err)
 	}
 	return nil

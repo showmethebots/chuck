@@ -53,7 +53,7 @@ func TestTitleFollowsAnEdit(t *testing.T) {
 		if event == "pull_request" {
 			extra = fmt.Sprintf(`"number":%d,`, n)
 		}
-		body := "- [ ] AC-1: one\n- [ ] AC-2: two\n- [ ] AC-3: three"
+		body := "- [ ] AC-1: one\n- [ ] AC-2: two\n- [ ] AC-3: three\n  Supersedes: #3 AC-2"
 		fx.deliver(event, "edited", extra+fmt.Sprintf(`%q:{"number":%d,"title":%q,"body":%q},"sender":{"id":%d}`, field, n, title, body, human))
 	}
 	edit("issues", "issue", 5, "New issue title")
@@ -61,6 +61,9 @@ func TestTitleFollowsAnEdit(t *testing.T) {
 	edit("issues", "issue", 99, "Not in the loop")
 	if got := fx.item(memory.KindIssue, 5).Title; got != "New issue title" {
 		t.Errorf("issue title = %q", got)
+	}
+	if got := fx.item(memory.KindIssue, 5).Superseded; got != "#3 AC-2" {
+		t.Errorf("superseded = %q", got)
 	}
 	if got := fx.item(memory.KindIssue, 5).CriteriaCount; got != 3 {
 		t.Errorf("criteria count = %d", got)
@@ -76,7 +79,7 @@ func TestTitleRereadsTakeTurns(t *testing.T) {
 	last := titleReads + 10
 	for n := 1; n <= last; n++ {
 		it := fx.seed(memory.KindIssue, n, 0, "awaiting-approval")
-		if err := fx.store.SetItemText(fx.ctx, it.ID, "old", 0); err != nil {
+		if err := fx.store.SetItemText(fx.ctx, it.ID, "old", 0, ""); err != nil {
 			t.Fatal(err)
 		}
 		fx.gh.issue(n).title = "new"

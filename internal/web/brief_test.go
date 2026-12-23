@@ -53,6 +53,10 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 		}
 		return run.ID
 	}
+	// A sub-issue's row lists what its own body supersedes.
+	if err := f.store.SetItemText(ctx, c[1].ItemID, "First half", 7, "#3 AC-2"); err != nil {
+		t.Fatal(err)
+	}
 	parentRun := intake(c[0].ItemID, "a", loop.IntakeVerdict{Outcome: "ready_for_approval", Summary: "Adds a thing " + hostile + strings.Repeat("s", 400),
 		CriteriaIDs: []string{"AC-1", "AC-2"}, SubIssues: []int{20, 22},
 		Supersedes: []loop.Supersedes{{Criterion: "AC-1", Test: "#3 AC-2"}}})
@@ -108,7 +112,7 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 	for path, wants := range map[string][]string{
 		"/r/showmethebots/demos": {"Parent &lt;script&gt;", "chuck&#39;s intake summary: Adds a thing &lt;script&gt;",
 			"Acceptance criteria: 3", "Acceptance criteria: 7", "Split into #20, #22: approve those, not this.", "Sub-issue of #10.",
-			"chuck&#39;s intake summary of #10:", "AC-1 supersedes #3 AC-2", "chuck&#39;s intake asks: Which color?",
+			"chuck&#39;s intake summary of #10:", "Supersedes #3 AC-2", "chuck&#39;s intake asks: Which color?",
 			strings.Repeat("t", titleClip-1) + "…"},
 		"/r/showmethebots/demos/i/10": {"Acceptance criteria: 3", "Split into #20, #22"},
 		"/r/showmethebots/demos/i/30": {"Which color?", "Why it is here: intake needs clarification"},

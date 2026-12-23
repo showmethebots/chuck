@@ -149,6 +149,7 @@ items        id, repo_id, kind ('issue'|'pr'), number, title,
              builder, nudged_at,             -- the assigned builder and its nudge (#73)
              criteria,                       -- the issue body as approved (#73)
              criteria_count,                 -- AC-n lines in the body as last read; display only
+             superseded,                     -- tests its Supersedes lines name; display only
              created_at, updated_at
              UNIQUE (repo_id, kind, number)
 transitions  id, item_id, from_state, to_state, input_kind, input_ref,
