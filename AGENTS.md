@@ -145,8 +145,15 @@ true, not before.
   opens nothing.
 - **Prompts carry no comment text.** No stage's prompt includes an
   issue's or PR's comments; chuck fences what it does pass (the suite's
-  test names for intake) as data. This governs chuck's prompt, not what a
+  test names for intake, the issue as approved for review and validate)
+  as data. This governs chuck's prompt, not what a
   worker can read: its token and the public API reach every comment.
+- **After approval, the criteria are the issue as approved.** Approval
+  records the body in `items.criteria`; review, validate and the ratchet
+  issue read that, never the live issue. The tick replays a missed
+  `loop:ready` label only if the body has not been edited since. An item
+  with no recorded approval (self-started, or approved before this was
+  recorded) reads the live issue.
 - **Evidence is served by its bytes, never by its claimed type.**
   `web.ServeEvidence` is the only way evidence reaches a browser.
   `web.EvidenceType` sniffs the content and allows inline only

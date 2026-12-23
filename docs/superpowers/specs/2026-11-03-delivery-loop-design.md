@@ -790,8 +790,10 @@ builds a prompt, and the prompt never sees the rest:
   change reaches prod. Review and validate prompts get the snapshot, and
   the validate row checks every `AC-n` in it. An edit to the issue after
   approval changes nothing in the loop; the item page flags that the
-  issue differs from what was approved. To change the criteria, Close out
-  the item and run intake again. An item with no recorded approval (one
+  issue differs from what was approved. Changing approved criteria is not
+  built: a closed item cannot run intake again. A missed `loop:ready` label
+  is replayed by the tick, from the body it reads then, only if the body
+  has not been edited since the label. An item with no recorded approval (one
   approved before chuck recorded the body, or a self-started issue) is
   read from the live issue. The item page does not yet render the snapshot
   or flag a difference.

@@ -18,6 +18,7 @@ type RepoAPI interface {
 	GetIssue(ctx context.Context, number int) (github.Issue, error)
 	IssueComments(ctx context.Context, number int) ([]github.IssueComment, error)
 	IssueEvents(ctx context.Context, number int) ([]github.IssueEvent, error)
+	IssueBodyEditedAt(ctx context.Context, number int) (time.Time, error)
 	SubIssues(ctx context.Context, number int) ([]int, error)
 	OpenIssuesWithLabel(ctx context.Context, label string) ([]github.Issue, error)
 	OpenIssues(ctx context.Context) ([]github.Issue, bool, error)

@@ -94,3 +94,17 @@ func TestTickReplayRecordsTheCriteria(t *testing.T) {
 		t.Fatalf("state %s, approved %v, criteria %q", it.State, it.Approved, it.Criteria)
 	}
 }
+
+// A body edited after the label is not the one the human approved.
+func TestTickReplayRefusesAnEditedBody(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindIssue, 12, 0, string(loop.StateAwaitingApproval))
+	fx.now = fx.now.Add(time.Minute)
+	fx.gh.labelBy(12, loop.LabelReady, human)
+	fx.gh.issue(12).body, fx.gh.issue(12).edited = editedBody, fx.now.Add(time.Minute)
+	fx.tick()
+	if it := fx.item(memory.KindIssue, 12); it.Approved || it.State != string(loop.StateAwaitingApproval) {
+		t.Fatalf("state %s, approved %v; want it to wait for a new approval", it.State, it.Approved)
+	}
+}

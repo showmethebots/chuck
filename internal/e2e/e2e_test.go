@@ -300,6 +300,10 @@ func TestOneIssueFromIntakeToDone(t *testing.T) {
 	s.gh.labelBy(12, loop.LabelReady, human)
 	s.deliver("issues", "labeled", label("issues", 12, loop.LabelReady, human))
 	s.waitState("issue", 12, "building")
+	// An edit after approval changes nothing validate or the ratchet reads.
+	s.gh.mu.Lock()
+	s.gh.issue(12).body = "- [ ] AC-1: edited later\n- [ ] AC-2: added later\n"
+	s.gh.mu.Unlock()
 	if it, _ := s.store.ItemByNumber(ctx, s.repo.ID, "issue", 12); it.Builder != "tinker" {
 		t.Fatalf("builder %q; want tinker", it.Builder)
 	}

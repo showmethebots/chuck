@@ -125,11 +125,11 @@ func (e *Engine) ratchetBody(ctx context.Context, rc *repoCtx, items []memory.It
 	if err != nil {
 		return "", 0, fmt.Errorf("stored validate verdict: %w", err)
 	}
-	src, err := rc.api.GetIssue(ctx, issue.Number)
+	src, err := e.criteriaBody(ctx, rc, issue.Number)
 	if err != nil {
 		return "", 0, err
 	}
-	texts := loop.CriterionTexts(src.Body)
+	texts := loop.CriterionTexts(src)
 	files, err := e.Store.EvidenceForRun(ctx, run.ID)
 	if err != nil {
 		return "", 0, err

@@ -409,3 +409,37 @@ func (c *Client) ReadBlob(ctx context.Context, sha string) (Blob, error) {
 	}
 	return Blob{SHA: sha, Content: b}, nil
 }
+
+// IssueBodyEditedAt is when an issue's body was last edited; zero if never.
+func (c *Client) IssueBodyEditedAt(ctx context.Context, number int) (time.Time, error) {
+	q := `query($o: String!, $r: String!, $n: Int!) {
+  repository(owner: $o, name: $r) { issue(number: $n) { lastEditedAt } }
+}`
+	var out struct {
+		Data struct {
+			Repository *struct {
+				Issue *struct {
+					LastEditedAt *time.Time `json:"lastEditedAt"`
+				} `json:"issue"`
+			} `json:"repository"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := c.call(ctx, http.MethodPost, "/graphql", map[string]any{
+		"query": q, "variables": map[string]any{"o": c.Owner, "r": c.Repo, "n": number},
+	}, &out); err != nil {
+		return time.Time{}, err
+	}
+	switch r := out.Data.Repository; {
+	case len(out.Errors) > 0:
+		return time.Time{}, fmt.Errorf("issue #%d last edit: %s", number, out.Errors[0].Message)
+	case r == nil || r.Issue == nil:
+		return time.Time{}, fmt.Errorf("issue #%d last edit: not found", number)
+	case r.Issue.LastEditedAt == nil:
+		return time.Time{}, nil
+	default:
+		return *r.Issue.LastEditedAt, nil
+	}
+}
