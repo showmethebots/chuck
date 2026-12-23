@@ -281,8 +281,7 @@ type stateGroup struct {
 // page can act.
 type approachRow struct {
 	approach
-	Button     button
-	CanApprove bool
+	Buttons []button
 }
 
 // repoItem is one row of the repo page: the item and the buttons its
@@ -323,18 +322,20 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, r, err)
 		return
 	}
-	// An approach waiting on its sub-issues is shown above the items, with
-	// Approve all (#113); one that is only an approach is not a row of
-	// its own while it waits, since it is never approved itself.
+	outside := p.openIssues(r, rp, items)
+	// An approach with something to decide is shown above the items, with
+	// Approve all checked against GitHub as just read (#113); a parent
+	// that is only an approach is not a row of its own while it waits,
+	// since it is never built.
 	var approaches []approachRow
 	for _, it := range items {
-		a, ok := brief.approachOf(it)
-		if !ok || len(a.Waiting) == 0 {
+		a, ok := brief.approachOf(rp, it, outside.live)
+		if !ok || !a.Shown() {
 			continue
 		}
 		row := approachRow{approach: a}
 		if canAct {
-			row.Button, row.CanApprove = a.Button()
+			row.Buttons = a.Buttons()
 		}
 		approaches = append(approaches, row)
 	}
@@ -360,7 +361,6 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 		}
 		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, row)
 	}
-	outside := p.openIssues(r, rp, items)
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
 		"Repo": rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
 		"CanAct": canAct, "Refused": r.URL.Query().Has("refused"), "Outside": outside,
@@ -375,6 +375,8 @@ type outsideIssues struct {
 	Failed, More bool
 	Issues       []github.Issue
 	Limit        int
+	// live is every open issue read, in the loop or not, for approaches.
+	live liveIssues
 }
 
 // openIssues reads the repo's open issues and leaves out every number the
@@ -402,6 +404,7 @@ func (p *Pages) openIssues(r *http.Request, rp memory.Repo, items []memory.Item)
 		}
 	}
 	out.More = more
+	out.live = newLiveIssues(issues, true)
 	return out
 }
 

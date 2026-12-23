@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
 )
@@ -55,11 +56,36 @@ func (f *pagesFixture) approach(withCriteria bool) {
 	}
 }
 
+// live sets what GitHub lists as demos' open issues: #30 to #33, each
+// opened by chuck's App and, but #30, a sub-issue of #30. mod changes one.
+func (f *pagesFixture) live(mod func(map[int]*github.Issue)) *fakeIssues {
+	f.t.Helper()
+	byN := map[int]*github.Issue{}
+	for _, n := range []int{30, 31, 32, 33} {
+		is := &github.Issue{Number: n, Title: fmt.Sprintf("Issue %d", n), User: github.User{ID: 343315853, Type: "Bot"}}
+		if n != 30 {
+			is.ParentIssueURL = "https://api.github.com/repos/showmethebots/demos/issues/30"
+		}
+		byN[n] = is
+	}
+	if mod != nil {
+		mod(byN)
+	}
+	l := &fakeIssues{}
+	for _, n := range []int{33, 32, 31, 30} {
+		if is := byN[n]; is != nil {
+			l.issues = append(l.issues, *is)
+		}
+	}
+	f.pages.Issues = l
+	return l
+}
+
 // pressApproveAll presses Approve all on #30 and returns the step-up
 // cookie and the state and challenge GitHub was sent.
-func (f *pagesFixture) pressApproveAll() (*http.Cookie, string, string) {
+func (f *pagesFixture) pressApproveAll(numbers string) (*http.Cookie, string, string) {
 	f.t.Helper()
-	rec := f.postForm("/r/showmethebots/demos/i/30/act", f.form("action", "approve_all", "back", "repo"))
+	rec := f.postForm("/r/showmethebots/demos/i/30/act", f.form("action", "approve_all", "back", "repo", "numbers", numbers))
 	if rec.Code != http.StatusSeeOther {
 		f.t.Fatalf("approve all press: status %d", rec.Code)
 	}
@@ -74,9 +100,11 @@ func TestAnApproachIsApprovedInOnePress(t *testing.T) {
 	f, act := newActionsFixture(t)
 	f.seed()
 	f.approach(false)
+	f.live(nil)
 
 	body := f.get("/r/showmethebots/demos").Body.String()
 	for _, want := range []string{"Approaches waiting for you", "Approve all 2", "Approve #33, #31 as you?", `value="approve_all"`,
+		`name="numbers" value="33,31"`, "is never built",
 		"intake summary: The approach"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("repo page: missing %q", want)
@@ -90,11 +118,11 @@ func TestAnApproachIsApprovedInOnePress(t *testing.T) {
 		t.Error("repo page: sub-issues lost their own Approve criteria")
 	}
 	item := f.get("/r/showmethebots/demos/i/30").Body.String()
-	if !strings.Contains(item, "Approve all 2") || strings.Contains(item, "Approve criteria") {
+	if !strings.Contains(item, "Close approach") || strings.Contains(item, "Approve criteria") {
 		t.Errorf("parent page buttons wrong:\n%s", item)
 	}
 
-	sc, state, challenge := f.pressApproveAll()
+	sc, state, challenge := f.pressApproveAll("33,31")
 	if len(act.calls()) != 0 || len(f.labels()) != 0 {
 		t.Fatal("the press acted before the sign-in came back")
 	}
@@ -120,8 +148,9 @@ func TestAnApproachIsApprovedInOnePress(t *testing.T) {
 		}
 		approved = append(approved, c.number)
 	}
-	if !slices.Equal(approved, []int{33, 31}) {
-		t.Fatalf("approved %v; want 33 then 31", approved)
+	// The approach itself is closed last, once its issues are in.
+	if !slices.Equal(approved, []int{33, 31, 30}) {
+		t.Fatalf("approved %v; want 33, 31, then the approach 30 closed", approved)
 	}
 }
 
@@ -130,11 +159,12 @@ func TestAnApproachWithItsOwnCriteriaStartsWithTheParent(t *testing.T) {
 	f, act := newActionsFixture(t)
 	f.seed()
 	f.approach(true)
+	f.live(nil)
 	body := f.get("/r/showmethebots/demos").Body.String()
 	if !strings.Contains(body, "Approve all 3") || !strings.Contains(body, "Approve #30, #33, #31 as you?") {
 		t.Errorf("repo page: approach with criteria wrong")
 	}
-	sc, state, challenge := f.pressApproveAll()
+	sc, state, challenge := f.pressApproveAll("30,33,31")
 	f.gh.issue("code-b", challenge, humanID)
 	if rec := f.callback(state, "code-b", sc, f.cookie); rec.Code != http.StatusSeeOther {
 		t.Fatalf("callback: %d", rec.Code)
@@ -150,13 +180,21 @@ func TestAnApproachWithItsOwnCriteriaStartsWithTheParent(t *testing.T) {
 
 func TestApproveAllRefusals(t *testing.T) {
 	for _, c := range []struct {
-		name, path string
-		setup      func(*pagesFixture)
+		name, path, numbers string
+		setup               func(*pagesFixture)
 	}{
-		{"not an approach", "/r/showmethebots/demos/i/31", func(f *pagesFixture) { f.approach(false) }},
-		{"a plain issue", "/r/showmethebots/demos/i/9", func(f *pagesFixture) { f.waiting() }},
-		{"nothing waiting", "/r/showmethebots/demos/i/30", func(f *pagesFixture) {
+		{"not an approach", "/r/showmethebots/demos/i/31", "31", func(f *pagesFixture) { f.approach(false); f.live(nil) }},
+		{"a plain issue", "/r/showmethebots/demos/i/9", "9", func(f *pagesFixture) { f.waiting(); f.live(nil) }},
+		{"GitHub not read", "/r/showmethebots/demos/i/30", "33,31", func(f *pagesFixture) {
 			f.approach(false)
+			f.live(nil).err = fmt.Errorf("down")
+		}},
+		// An issue that came back to waiting after the page was drawn is
+		// never approved by a confirm that did not name it.
+		{"the list changed", "/r/showmethebots/demos/i/30", "33", func(f *pagesFixture) { f.approach(false); f.live(nil) }},
+		{"nothing waiting", "/r/showmethebots/demos/i/30", "", func(f *pagesFixture) {
+			f.approach(false)
+			f.live(nil)
 			ctx := context.Background()
 			for _, n := range []int{31, 33} {
 				it, err := f.store.ItemByNumber(ctx, f.repoID("demos"), memory.KindIssue, n)
@@ -174,7 +212,7 @@ func TestApproveAllRefusals(t *testing.T) {
 			f, act := newActionsFixture(t)
 			f.seed()
 			c.setup(f)
-			rec := f.postForm(c.path+"/act", f.form("action", "approve_all"))
+			rec := f.postForm(c.path+"/act", f.form("action", "approve_all", "numbers", c.numbers))
 			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != c.path+"?refused=1" {
 				t.Fatalf("approve all: %d %q", rec.Code, rec.Header().Get("Location"))
 			}
@@ -182,5 +220,92 @@ func TestApproveAllRefusals(t *testing.T) {
 				t.Fatal("a refused approve all started a sign-in, labeled or acted")
 			}
 		})
+	}
+}
+
+// What only a person should read first is left out of Approve all and
+// listed with why: an issue GitHub no longer lists under the parent, one
+// that retires tests, one a stranger opened, one GitHub did not list.
+func TestApproveAllLeavesOutWhatIsHeld(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		mod  func(map[int]*github.Issue)
+		why  string
+	}{
+		{"moved to another parent", func(m map[int]*github.Issue) {
+			m[31].ParentIssueURL = "https://api.github.com/repos/showmethebots/demos/issues/300"
+		}, "GitHub no longer lists it under #30"},
+		{"supersedes a test", func(m map[int]*github.Issue) { m[31].Body = "Supersedes: #3 AC-2" }, "retires tests"},
+		{"opened by a stranger", func(m map[int]*github.Issue) { m[31].User = github.User{ID: 999, Type: "User"} }, "outside humans"},
+		{"not listed", func(m map[int]*github.Issue) { delete(m, 31) }, "not among the open issues"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, act := newActionsFixture(t)
+			f.seed()
+			f.approach(false)
+			f.live(c.mod)
+			body := f.get("/r/showmethebots/demos").Body.String()
+			if !strings.Contains(body, "Approve all 1") || !strings.Contains(body, `name="numbers" value="33"`) ||
+				!strings.Contains(body, "Left out, to approve one by one") || !strings.Contains(body, c.why) {
+				t.Fatalf("card does not hold #31 (%s):\n%s", c.why, body)
+			}
+			// The page's list is the one the press must match.
+			sc, state, challenge := f.pressApproveAll("33")
+			f.gh.issue("code-h", challenge, humanID)
+			if rec := f.callback(state, "code-h", sc, f.cookie); rec.Code != http.StatusSeeOther {
+				t.Fatalf("callback: %d", rec.Code)
+			}
+			var approved []int
+			for _, c := range act.calls() {
+				approved = append(approved, c.number)
+			}
+			// #31 still waits, so the approach is not closed.
+			if !slices.Equal(approved, []int{33}) {
+				t.Fatalf("approved %v; want only 33", approved)
+			}
+		})
+	}
+}
+
+// A person in humans may open an issue an approach takes.
+func TestApproveAllTakesAPersonsIssue(t *testing.T) {
+	f, _ := newActionsFixture(t)
+	f.seed()
+	f.approach(false)
+	f.live(func(m map[int]*github.Issue) { m[31].User = github.User{ID: humanID, Type: "User"} })
+	if body := f.get("/r/showmethebots/demos").Body.String(); !strings.Contains(body, "Approve all 2") {
+		t.Fatal("a human's issue was held")
+	}
+}
+
+// Once nothing of an approach waits, the parent still waiting is closed
+// with a plain press: nothing goes on GitHub as the person.
+func TestCloseApproachIsAPlainPress(t *testing.T) {
+	f, act := newActionsFixture(t)
+	f.seed()
+	f.approach(false)
+	f.live(nil)
+	ctx := context.Background()
+	for _, n := range []int{31, 33} {
+		it, err := f.store.ItemByNumber(ctx, f.repoID("demos"), memory.KindIssue, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Commit(ctx, f.clock(), memory.Change{ItemID: it.ID, From: "awaiting-approval", To: "ready",
+			InputKind: "dashboard", Actor: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := f.get("/r/showmethebots/demos").Body.String()
+	if !strings.Contains(body, "Close approach") || strings.Contains(body, "Approve all") {
+		t.Fatalf("card buttons wrong:\n%s", body)
+	}
+	rec := f.postForm("/r/showmethebots/demos/i/30/act", f.form("action", "approve", "back", "repo"))
+	if rec.Code != http.StatusSeeOther || cookieNamed(rec, stepUpCookie) != nil {
+		t.Fatalf("close approach: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	calls := act.calls()
+	if len(calls) != 1 || calls[0].number != 30 || calls[0].in.Action != loop.ActionApprove || len(f.labels()) != 0 {
+		t.Fatalf("calls %+v, labels %v", calls, f.labels())
 	}
 }

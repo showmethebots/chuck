@@ -314,9 +314,10 @@ func (t *txn) approve(item *Item) {
 		return
 	}
 	// A parent split into sub-issues with no criteria of its own is an
-	// approach, not work (#113): its sub-issues are approved, never it.
+	// approach, not work (#113): approving it closes it out of the loop,
+	// and only its sub-issues, each approved on its own, are built.
 	if b := t.f.ApprovalBody; b != nil && len(t.f.SubIssues) > 0 && len(IssueCriteria(*b)) == 0 {
-		t.skip("#%d has sub-issues and no AC-n criteria of its own; approve its sub-issues", item.Number)
+		t.move(*item, StateClosed, "approach approved; its sub-issues carry the work, each approved on its own", false)
 		return
 	}
 	t.move(*item, StateReady, "approved", false)
