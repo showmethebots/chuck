@@ -6,3 +6,6 @@
 
 .env
 /chuck-worker
+
+# chuck repo org-setup before-state: an org's rulesets, not for this public repo
+chuck-org-setup-*.json

@@ -148,7 +148,8 @@ In this order, it defines the org property `merge-gate` (`owner` or `chuck`,
 default `owner`, set by org owners only), creates the org ruleset
 `chuck gate` for repos set to `chuck`, and retargets the owner-reviewed
 ruleset from its list of repo names to `merge-gate=owner`. The plan names
-the repos that ruleset does not bind today and will. Nothing else in that
+the repos that ruleset does not bind today and will, and apart from them any
+its branch condition may not match. Nothing else in that
 ruleset changes. Before the first write, what the writes replace is saved to
 a JSON file in `--state-dir`, so a ruleset can be put back. Then `doctor`
 reads, through `gh`, each repo whose effective rules changed. A second run

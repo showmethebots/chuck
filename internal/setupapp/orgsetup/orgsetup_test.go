@@ -314,6 +314,21 @@ func TestReadBackCatchesAChange(t *testing.T) {
 	}
 }
 
+// A ruleset on a named branch does not promise to bind other defaults.
+func TestUnmatchedDefaultBranch(t *testing.T) {
+	f := newFake()
+	f.sets[1]["conditions"].(map[string]any)["ref_name"] = map[string]any{"include": []any{"refs/heads/trunk"}, "exclude": []any{}}
+	p := read(t, f)
+	if len(p.Uncovered) != 0 || !slices.Equal(p.Unmatched, []string{"o/b"}) {
+		t.Errorf("uncovered %v, unmatched %v", p.Uncovered, p.Unmatched)
+	}
+	var out strings.Builder
+	p.Print(&out)
+	if !strings.Contains(out.String(), "may stay without this gate") {
+		t.Errorf("plan:\n%s", out.String())
+	}
+}
+
 // Like setupapp itself, nothing here may sign with a key.
 func TestImportsNothingThatSigns(t *testing.T) {
 	files, err := filepath.Glob("*.go")

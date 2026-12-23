@@ -76,6 +76,10 @@ type Plan struct {
 	// Uncovered is the repos the owner-reviewed ruleset does not bind
 	// today, set only when it is being retargeted.
 	Uncovered []string
+	// Unmatched is the repos among those it does not bind whose default
+	// branch its branch condition does not plainly name, so the retarget may
+	// leave them outside it.
+	Unmatched []string
 
 	repos   []repo
 	rules   map[string]string
@@ -145,11 +149,27 @@ func Read(ctx context.Context, api API, opt Options) (*Plan, error) {
 			return nil, err
 		}
 		p.rules[r.Name] = rules
-		if owner != nil && !bound {
+		switch {
+		case owner == nil || bound:
+		case namesBranch(owner.Body["conditions"].(object)["ref_name"], r.DefaultBranch):
 			p.Uncovered = append(p.Uncovered, r.Name)
+		default:
+			p.Unmatched = append(p.Unmatched, r.Name)
 		}
 	}
 	return p, nil
+}
+
+// namesBranch says whether a ref_name condition surely covers branch as a
+// default branch: by name, with nothing excluded. Patterns are not matched,
+// so what only a pattern covers is left for the person to check.
+func namesBranch(refName any, branch string) bool {
+	m, _ := refName.(object)
+	include, _ := m["include"].([]any)
+	exclude, _ := m["exclude"].([]any)
+	return len(exclude) == 0 && slices.ContainsFunc(include, func(v any) bool {
+		return v == "~ALL" || v == "~DEFAULT_BRANCH" || v == "refs/heads/"+branch
+	})
 }
 
 func notFound(err error) bool {
@@ -529,6 +549,10 @@ func (p *Plan) Print(w io.Writer) {
 	if len(p.Uncovered) > 0 {
 		_, _ = fmt.Fprintf(w, "The owner-reviewed ruleset does not bind these repos today and will, unless their %s is %s:\n  %s\n",
 			Property, valueChuck, strings.Join(p.Uncovered, "\n  "))
+	}
+	if len(p.Unmatched) > 0 {
+		_, _ = fmt.Fprintf(w, "Its branch condition may not match the default branch of these, which it does not bind today. Check each; they may stay without this gate:\n  %s\n",
+			strings.Join(p.Unmatched, "\n  "))
 	}
 }
 
