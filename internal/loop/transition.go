@@ -254,6 +254,14 @@ func (t *txn) webhook(item *Item, w WebhookInput) {
 			return
 		}
 		t.approve(item)
+	case w.Event == "issues" && w.Action == "unlabeled" && w.Label == LabelReady:
+		// chuck's own label sync removes loop:ready as the item moves on;
+		// only a person taking it off withdraws an approval.
+		if !human {
+			t.skip("%s removed by a non-human", w.Label)
+			return
+		}
+		t.unapprove(item, w.Label+" removed")
 	case w.Event == "pull_request" && w.Action == "labeled" && w.Label == LabelApproveProd:
 		if !human {
 			t.skip("%s added by a non-human", w.Label)
@@ -308,6 +316,22 @@ func (t *txn) approve(item *Item) {
 	t.move(*item, StateReady, "approved", false)
 	key := item.Key()
 	t.approved = &key
+}
+
+// unapprove takes back an approval no builder has picked up yet (#104):
+// the item waits for approval again. Once assigned, the builder has the
+// work; close it out or close its PR instead.
+func (t *txn) unapprove(item *Item, reason string) {
+	switch {
+	case item == nil:
+		t.skip("not in the loop")
+	case item.Kind != KindIssue:
+		t.skip("not a loop issue")
+	case item.State != StateReady && item.State != StateUnstaffed:
+		t.skip("item is %s; only a ready or unstaffed item can be unapproved", item.State)
+	default:
+		t.move(*item, StateAwaitingApproval, reason, false)
+	}
 }
 
 func (t *txn) promote(item *Item) {
@@ -1119,6 +1143,8 @@ func (t *txn) dashboard(item *Item, a DashboardInput) {
 		t.startIntake(item, a.Number, a.RatchetOf)
 	case ActionApprove:
 		t.approve(item)
+	case ActionUnapprove:
+		t.unapprove(item, "approval withdrawn by "+a.Actor)
 	case ActionPromote:
 		t.promote(item)
 	case ActionApproveMerge:

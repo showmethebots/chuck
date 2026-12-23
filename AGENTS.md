@@ -170,6 +170,16 @@ true, not before.
   app id or a private key (`TestCannotMintInstallationTokens`,
   `TestSetupAppHoldsNoKey`). The token is never stored, and
   `setupapp.App.Apply` revokes it however the apply ends.
+- **A dashboard approval is the person's own label.** Approve criteria
+  never approves on chuck's App's word: it adds `loop:ready` with the
+  pressing person's user token from a fresh sign-in to chuck's App
+  (`web.Auth.beginApproval`), finished only by the browser and session
+  that pressed and only if GitHub names the same person, held in that one
+  request's memory, never stored or logged, and revoked before the
+  approval is applied (#104). A minion builder counts only a person's
+  `loop:ready`, since chuck's workers act on GitHub as chuck's App too.
+  Only a person in `humans` removing `loop:ready`, or Withdraw approval,
+  sends a `ready` or `unstaffed` issue back to `awaiting-approval`.
 - **`loop.Transition` does no I/O.** It decides from the item, the repo,
   the config, the input and the `Facts` the caller gathered, and returns
   changes and effects. The package imports no network, database or

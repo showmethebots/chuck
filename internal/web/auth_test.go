@@ -28,6 +28,12 @@ type fakeGitHub struct {
 	mu        sync.Mutex
 	codes     map[string]fakeCode
 	exchanges int
+	// labels records each label added with a user token, as
+	// "token path label"; labelStatus, if set, refuses them instead.
+	labels      []string
+	labelStatus int
+	// revoked records each token revoked with the client's credentials.
+	revoked []string
 }
 
 type fakeCode struct {
@@ -73,7 +79,32 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": c.userID, "login": "u" + tok})
+	case "/applications/cid/token":
+		if u, p, ok := r.BasicAuth(); r.Method != http.MethodDelete || !ok || u != "cid" || p != "csecret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var body struct {
+			AccessToken string `json:"access_token"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.revoked = append(f.revoked, body.AccessToken)
+		w.WriteHeader(http.StatusNoContent)
 	default:
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/") && strings.HasSuffix(r.URL.Path, "/labels") {
+			if f.labelStatus != 0 {
+				w.WriteHeader(f.labelStatus)
+				return
+			}
+			var body struct {
+				Labels []string `json:"labels"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			f.labels = append(f.labels, tok+" "+r.URL.Path+" "+strings.Join(body.Labels, ","))
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}
 }

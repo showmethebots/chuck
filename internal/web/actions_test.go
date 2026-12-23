@@ -89,11 +89,12 @@ func TestItemPageDrawsTheButtonsItsStateTakes(t *testing.T) {
 			t.Errorf("needs-human item page lacks %s", want)
 		}
 	}
-	// A ready item has no button; the review PR's run has ended.
-	for _, path := range []string{"/r/showmethebots/demos/i/8", "/r/showmethebots/demos/i/6"} {
-		if b := f.get(path).Body.String(); strings.Contains(b, `class="act"`) {
-			t.Errorf("%s draws an action form", path)
-		}
+	// A ready item offers only Withdraw approval; the review PR's run has ended.
+	if b := f.get("/r/showmethebots/demos/i/8").Body.String(); !strings.Contains(b, `value="unapprove"`) || strings.Count(b, `class="act"`) != 1 {
+		t.Errorf("ready item page: want one form, Withdraw approval")
+	}
+	if b := f.get("/r/showmethebots/demos/i/6").Body.String(); strings.Contains(b, `class="act"`) {
+		t.Errorf("/r/showmethebots/demos/i/6 draws an action form")
 	}
 	if b := f.get("/r/showmethebots/demos").Body.String(); !strings.Contains(b, `action="/r/showmethebots/demos/intake"`) {
 		t.Error("repo page lacks Start intake")
@@ -130,7 +131,9 @@ func TestButtonsFollowTheState(t *testing.T) {
 		{"no re-queue to a removed state", memory.Item{Kind: memory.KindPR, State: "needs-human", EscalatedFrom: "sweep"}, nil, "", "close_out"},
 		{"run next stage", memory.Item{Kind: memory.KindPR, State: "review", PendingStage: "review"}, nil, "", "run_stage"},
 		{"no run for a removed stage", memory.Item{Kind: memory.KindPR, State: "review", PendingStage: "sweep"}, nil, "", ""},
-		{"nothing for ready", memory.Item{Kind: memory.KindIssue, State: "ready"}, nil, "", ""},
+		{"withdraw a ready approval", memory.Item{Kind: memory.KindIssue, State: "ready"}, nil, "", "unapprove"},
+		{"withdraw an unstaffed approval", memory.Item{Kind: memory.KindIssue, State: "unstaffed"}, nil, "", "unapprove"},
+		{"nothing once building", memory.Item{Kind: memory.KindIssue, State: "building"}, nil, "", ""},
 	} {
 		if got := names(itemButtons(rp, tc.it, tc.open, tc.sha)); got != tc.want {
 			t.Errorf("%s: buttons %q, want %q", tc.name, got, tc.want)
@@ -363,9 +366,9 @@ func TestRepoPageRowsCarryTheirButtons(t *testing.T) {
 	if strings.Count(body, `value="requeue"`) != 1 {
 		t.Error("re-queue drawn for an item with an open run")
 	}
-	// A ready item has no button.
-	if strings.Contains(body, form(8)) {
-		t.Error("ready item #8 has a button on the repo page")
+	// A ready item offers Withdraw approval.
+	if !strings.Contains(body, form(8)) || !strings.Contains(body, `value="unapprove"`) {
+		t.Error("ready item #8 lacks Withdraw approval on the repo page")
 	}
 	if rec := f.postForm("/r/showmethebots/demos/i/7/act", f.form("action", "close_out", "back", "repo")); rec.Code != http.StatusSeeOther ||
 		rec.Header().Get("Location") != "/r/showmethebots/demos" {

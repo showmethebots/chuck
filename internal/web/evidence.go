@@ -17,7 +17,13 @@ import (
 // styles and images load only from chuck itself, so no inline script runs;
 // the one script lives under /static/. base-uri, form-action and
 // frame-ancestors are not covered by default-src, so they are set too.
-const PageCSP = "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+// form-action also names GitHub: browsers hold a form's redirects to it,
+// and Approve criteria answers its POST with a redirect to GitHub's
+// authorize page (#104), which a form-action of 'self' alone refuses.
+const PageCSP = "default-src 'self'; base-uri 'none'; form-action 'self' " + githubOrigin + "; frame-ancestors 'none'"
+
+// githubOrigin is where the dashboard sends a browser to sign in.
+const githubOrigin = "https://github.com"
 
 // evidenceCSP is stricter: an evidence file is never a page of chuck's,
 // so it loads nothing and, sandboxed, runs nothing even if a browser
