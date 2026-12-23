@@ -34,7 +34,8 @@ of the model's hands:
 
 - A worker can only *report*. It never changes labels, merges or deploys.
 - The merge gate is a commit status (`chuck/loop`) that only chuck can
-  set, required by the repo's branch ruleset with no bypass actors.
+  set, required by a branch ruleset that no App can bypass. The one bypass
+  allowed is a repository admin's, to merge a pull request.
 - A pull request merges with no person only when a fresh review of its
   exact head is clean and facts code can check agree: it touches no risk
   path (migrations, dependencies, CI, the loop's own config), the review's
@@ -155,7 +156,8 @@ changes nothing.
 
 `chuck gate` requires code-owner review with 0 approvals, the CI job `ci`
 (`--ci-job`) from GitHub Actions and `chuck/loop` from chuck's App, and
-blocks deletion and force push. Repository admins, and nobody else, may
+blocks deletion and force push. Rules and required checks you add to it
+stay on a later run. Repository admins, and nobody else, may
 merge a pull request past it; `doctor` accepts that one bypass.
 
 ## Layout

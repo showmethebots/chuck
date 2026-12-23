@@ -353,8 +353,9 @@ that:
 
 - A ruleset on the consumer's default branch (a Phase 0 prerequisite)
   requires a pull request, requires the repo's CI checks and the
-  `chuck/loop` status, and lists no bypass actor, so chuck's App is bound
-  by it too.
+  `chuck/loop` status, and lists no bypass actor but, at most, the
+  repository admin role for pull requests only (the `chuck gate` that
+  `chuck repo org-setup` makes, #114), so chuck's App is bound by it too.
 - `chuck/loop` is a commit status that needs `statuses: write`. Worker
   tokens never have it, and a builder App must not (see "Builders").
   chuck sets it `success` on a clean review of the head only when nothing
@@ -1064,7 +1065,8 @@ GitHub drives one issue from intake to done.
   same commit).
 - Each consumer repo: a ruleset on the default branch that requires a
   pull request, the CI checks and the `chuck/loop` status, with that
-  check pinned to chuck's App as its expected source, no bypass actors,
+  check pinned to chuck's App as its expected source, no bypass actor
+  but, at most, the repository admin role for pull requests only (#114),
   and no approving reviews required beyond code-owner review;
   `CODEOWNERS` covering `.claude/**` and `.github/**` with code-owner
   review required; a Playwright setup that targets `BASE_URL`;

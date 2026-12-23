@@ -617,6 +617,14 @@ func TestTagLockGapsAndGateBypass(t *testing.T) {
 	if got := status(Run(context.Background(), f, o), row); got != Review {
 		t.Errorf("owner-reviewed with a bypass actor: %s", got)
 	}
+	// org-setup's one bypass passes the chuck gate, and only that gate.
+	f[gate] = strings.Replace(gateRuleset, `"bypass_actors":[]`, `"bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"pull_request"}]`, 1)
+	if got := status(Run(context.Background(), f, opts(t)), row); got != Pass {
+		t.Errorf("chuck-gated with the admin bypass: %s", got)
+	}
+	if got := status(Run(context.Background(), f, o), row); got != Review {
+		t.Errorf("owner-reviewed with the admin bypass: %s", got)
+	}
 	f[gate] = strings.Replace(gateRuleset, `,
  "bypass_actors":[]`, "", 1)
 	if got := status(Run(context.Background(), f, opts(t)), row); got != Review {

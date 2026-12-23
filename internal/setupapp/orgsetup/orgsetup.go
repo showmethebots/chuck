@@ -281,8 +281,9 @@ func gateChange(org string, sets []object, opt Options) (*Change, error) {
 	if got["target"] != "branch" {
 		return nil, fmt.Errorf("the org ruleset %q does not target branches; delete it first", GateName)
 	}
-	// A rule someone added beside ours stays: it only makes the gate
-	// stricter.
+	// What someone added stays when it only makes the gate stricter: a rule
+	// beside ours, a required check, a setting turned on.
+	keepStricter(want["rules"].([]any), got["rules"])
 	have, _ := got["rules"].([]any)
 	var ours, added []any
 	for _, r := range have {
@@ -306,6 +307,40 @@ func gateChange(org string, sets []object, opt Options) (*Change, error) {
 		Title: "Change the org ruleset " + GateName, Method: http.MethodPut,
 		Path: fmt.Sprintf("%s/rulesets/%d", org, idOf(got)), Before: got, Body: want,
 	}, nil
+}
+
+// keepStricter copies into want, the gate's rules, the required checks and
+// strict settings that have, the rules GitHub holds, has beyond ours.
+func keepStricter(want []any, have any) {
+	rules, _ := have.([]any)
+	params := func(rules []any, typ string) object {
+		for _, r := range rules {
+			if m, _ := r.(object); m["type"] == typ {
+				p, _ := m["parameters"].(object)
+				return p
+			}
+		}
+		return nil
+	}
+	keep := func(typ, key string) {
+		if w := params(want, typ); w != nil && params(rules, typ)[key] == true {
+			w[key] = true
+		}
+	}
+	keep("pull_request", "required_review_thread_resolution")
+	keep("required_status_checks", "strict_required_status_checks_policy")
+
+	const key = "required_status_checks"
+	w := params(want, key)
+	ours, _ := w[key].([]any)
+	theirs, _ := params(rules, key)[key].([]any)
+	for _, c := range theirs {
+		m, _ := c.(object)
+		// Ours by name are held to our source, whatever GitHub has.
+		if !slices.ContainsFunc(ours, func(o any) bool { return o.(object)["context"] == m["context"] }) {
+			w[key] = append(w[key].([]any), c)
+		}
+	}
 }
 
 // ownerReviewed says whether rs holds the owner-reviewed gate.

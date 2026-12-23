@@ -30,6 +30,8 @@ type fake struct {
 	writes   []string
 	// fail is the write GitHub refuses, as "METHOD path".
 	fail string
+	// drops makes a ruleset update lose its rules.
+	drops bool
 }
 
 func decode(s string) (m map[string]any) {
@@ -88,6 +90,9 @@ func (f *fake) Do(_ context.Context, method, path string, in, out any) error {
 		if method == http.MethodPut {
 			for k, v := range body {
 				f.sets[id][k] = v
+			}
+			if f.drops {
+				f.sets[id]["rules"] = []any{}
 			}
 			return nil
 		}
@@ -213,6 +218,11 @@ func TestDrift(t *testing.T) {
 		{"a stricter rule someone added", func(f *fake) {
 			f.sets[2]["rules"] = append(rules(f), map[string]any{"type": "required_linear_history"})
 		}, 0},
+		{"a required check someone added", func(f *fake) {
+			p := rules(f)[1].(map[string]any)["parameters"].(map[string]any)
+			p["required_status_checks"] = append(p["required_status_checks"].([]any), map[string]any{"context": "lint", "integration_id": 15368})
+			p["strict_required_status_checks_policy"] = true
+		}, 0},
 		{"another bypass actor", func(f *fake) {
 			f.sets[2]["bypass_actors"] = append(f.sets[2]["bypass_actors"].([]any), map[string]any{"actor_id": 7, "actor_type": "Integration", "bypass_mode": "always"})
 		}, 1},
@@ -258,6 +268,39 @@ func TestRefuses(t *testing.T) {
 				t.Errorf("err %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A change to the gate for another reason keeps the added check.
+func TestRerunKeepsAddedChecks(t *testing.T) {
+	f := newFake()
+	save := func([]byte) error { return nil }
+	if _, err := read(t, f).Apply(context.Background(), f, save, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	p := f.sets[2]["rules"].([]any)[1].(map[string]any)["parameters"].(map[string]any)
+	p["required_status_checks"] = append(p["required_status_checks"].([]any), map[string]any{"context": "lint", "integration_id": 15368})
+	p["strict_required_status_checks_policy"] = true
+	f.sets[2]["enforcement"] = "disabled"
+	plan := read(t, f)
+	if len(plan.Changes) != 1 {
+		t.Fatalf("plans %+v", plan.Changes)
+	}
+	b, _ := json.Marshal(plan.Changes[0].Body)
+	for _, want := range []string{`"context":"lint"`, `"strict_required_status_checks_policy":true`, `"context":"chuck/loop"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("sends %s, without %s", b, want)
+		}
+	}
+}
+
+// A retarget that GitHub answers by changing more is reported.
+func TestReadBackCatchesAChange(t *testing.T) {
+	f := newFake()
+	f.drops = true
+	_, err := read(t, f).Apply(context.Background(), f, func([]byte) error { return nil }, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "rules changed") {
+		t.Errorf("err %v", err)
 	}
 }
 

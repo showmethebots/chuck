@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/doctor"
 	"github.com/showmethebots/chuck/internal/setupapp"
 )
 
@@ -53,7 +54,13 @@ func testOrgSetup(t *testing.T, apply bool) {
 				body = strings.Replace(body, `{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}}`, retargeted, 1)
 			}
 		case "/orgs/o/repos":
+			body = `[{"full_name":"o/a","default_branch":"main"}]`
+		case "/repos/o/a/rules/branches/main":
+			// The retarget is what brings the repo under the ruleset.
 			body = `[]`
+			if retargeted != "" {
+				body = `[{"type":"deletion","ruleset_id":1}]`
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -68,6 +75,11 @@ func testOrgSetup(t *testing.T, apply bool) {
 			Sleep: func(context.Context, time.Duration) error { return nil }}
 	}
 
+	oldReader := doctorReader
+	defer func() { doctorReader = oldReader }()
+	reader := &fakeReader{}
+	doctorReader = reader
+
 	env := map[string]string{"CHUCK_SETUP_CLIENT_ID": "id", "CHUCK_SETUP_CLIENT_SECRET": "s"}
 	var stdout, stderr strings.Builder
 	args := []string{"org-setup", "--chuck-app-id", "99", "o"}
@@ -77,8 +89,13 @@ func testOrgSetup(t *testing.T, apply bool) {
 	}
 	code := runRepo(context.Background(), args,
 		func(k string) string { return env[k] }, "../../config", &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr.String())
+	// The fake reader answers nothing, so doctor misses on the changed repo.
+	want := 0
+	if apply {
+		want = 1
+	}
+	if code != want || apply != strings.Contains(stderr.String(), "doctor found 1 misses") || apply != (reader.reads > 0) {
+		t.Fatalf("exit %d, %d doctor reads: %s", code, reader.reads, stderr.String())
 	}
 	saved, _ := filepath.Glob(filepath.Join(dir, "chuck-org-setup-o-*.json"))
 	if apply != (len(saved) == 1) || apply == strings.Contains(stdout.String(), "Nothing was changed") || !strings.Contains(stderr.String(), "AB-CD") {
@@ -92,6 +109,14 @@ func testOrgSetup(t *testing.T, apply bool) {
 	if calls[len(calls)-1] != "DELETE /applications/id/token" {
 		t.Errorf("last call %s, want the revoke", calls[len(calls)-1])
 	}
+}
+
+// fakeReader is a doctor.Reader that finds nothing.
+type fakeReader struct{ reads int }
+
+func (f *fakeReader) Get(_ context.Context, path string) ([]byte, error) {
+	f.reads++
+	return nil, &doctor.StatusError{Status: http.StatusNotFound, Path: path}
 }
 
 func TestOrgSetupUsage(t *testing.T) {
