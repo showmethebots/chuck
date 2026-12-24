@@ -246,7 +246,8 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 			continue
 		}
 		box.Cards = append(box.Cards, c)
-		covered[it.Number] = true
+		// Only what the one yes takes is covered: a parent it holds gets a
+		// card of its own below, and one with no criteria is skipped there.
 		for _, x := range a.Waiting {
 			covered[x.Number] = true
 		}
