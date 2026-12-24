@@ -95,11 +95,11 @@ func (p *Pages) now() time.Time {
 	return time.Now()
 }
 
-var pageNames = []string{"home", "repo", "item", "run", "webhooks", "spend"}
+var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend"}
 
 // refresh is how often, in seconds, chuck.js reloads a page that shows
 // work in progress.
-var refresh = map[string]int{"home": 30, "item": 30, "run": 30}
+var refresh = map[string]int{"home": 30, "repos": 30, "item": 30, "run": 30}
 
 func (p *Pages) parse() error {
 	funcs := template.FuncMap{
@@ -134,6 +134,7 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		mux.Handle(pattern, Page(a.Require(h)))
 	}
 	page("GET /{$}", p.home)
+	page("GET /repos", p.repos)
 	page("GET /r/{owner}/{repo}", p.repo)
 	page("GET /r/{owner}/{repo}/i/{n}", p.item)
 	page("GET /r/{owner}/{repo}/runs/{id}", p.run)
@@ -208,7 +209,9 @@ type openRun struct {
 	Item memory.Item
 }
 
-func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
+// repos is every repo chuck knows, with its counts and spend, and what is
+// running now. The home page is the inbox (inbox.go).
+func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	repos, err := p.Store.Repos(ctx)
 	if err != nil {
@@ -266,7 +269,7 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 		}
 		open = append(open, openRun{Run: run, Item: it, Repo: byRepo[it.RepoID]})
 	}
-	p.render(w, r, "home", "chuck", map[string]any{"Repos": rows, "Unstaffed": unstaffed, "Running": open,
+	p.render(w, r, "repos", "repos", map[string]any{"Repos": rows, "Unstaffed": unstaffed, "Running": open,
 		"CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused")})
 }
 
@@ -331,6 +334,9 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 	// that is only an approach is not a row of its own while it waits,
 	// since it is never built.
 	var approaches []approachRow
+	// An issue Approve all would take is shown in its approach only, not
+	// again as a row with a button of its own.
+	inApproach := map[int]bool{}
 	for _, it := range items {
 		a, ok := brief.approachOf(rp, it, outside.live)
 		if !ok || !a.Shown() {
@@ -339,13 +345,18 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 		row := approachRow{approach: a}
 		if canAct {
 			row.Buttons = a.Buttons()
+			if len(row.Buttons) > 0 && row.Buttons[0].Action == actionApproveAll {
+				for _, x := range a.Waiting {
+					inApproach[x.Number] = true
+				}
+			}
 		}
 		approaches = append(approaches, row)
 	}
 	// Items come ordered by state, oldest first within each.
 	var groups []stateGroup
 	for _, it := range items {
-		if loop.State(it.State) == loop.StateAwaitingApproval && brief.parentOnly(it) {
+		if loop.State(it.State) == loop.StateAwaitingApproval && (brief.parentOnly(it) || inApproach[it.Number]) {
 			continue
 		}
 		if n := len(groups); n == 0 || groups[n-1].State != it.State {
@@ -356,7 +367,13 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 			// No reviewed sha, so no Approve merge here: the spec's repo
 			// page does not list it, and it belongs beside the review it
 			// approves, on the item page.
-			row.Buttons = brief.approachButtons(it, itemButtons(rp, it, openByItem[it.ID], ""))
+			// Withdraw approval is on the item's page: queued work is a
+			// list here, not a row of asks.
+			for _, b := range brief.approachButtons(it, itemButtons(rp, it, openByItem[it.ID], "")) {
+				if b.Action != loop.ActionUnapprove {
+					row.Buttons = append(row.Buttons, b)
+				}
+			}
 		}
 		if row.Brief, err = brief.lines(r.Context(), it, len(row.Buttons) > 0); err != nil {
 			p.fail(w, r, err)

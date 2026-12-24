@@ -9,25 +9,53 @@
 :root {
   --ink: #0d0d12;
   --paper: #fbf8f1;
+  --paper-2: #f2ecdf;
+  --card: #ffffff;
+  --card-line: #cfc6b2;
   --hot: #ff4d1c;
   --hot-text: #b5330c; /* --hot darkened for text: 5.75:1 on --paper */
   --volt: #c8f135;
   --muted: #555362;
   --line: #ded6c4;
+  --title: #0d0d12;
+  --chip-bg: #0d0d12;
+  --chip-fg: #c8f135;
   --font-title: "Inter Display", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --pop: 6px 6px 0 var(--ink);
-  color-scheme: light dark;
+  color-scheme: light;
 }
+/* Dark follows the device unless the header's switch chose; the dark
+ * values are the marketing site's dark panels. The two blocks below are
+ * the same values: one for the device, one for the switch. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --ink: #fbf8f1;
     --paper: #0d0d12;
+    --paper-2: #121219;
+    --card: #1a1a24;
+    --card-line: #34344a;
     --hot-text: var(--hot); /* 5.84:1 on the dark paper */
-    --muted: #8c8ca0;
+    --muted: #a3a3b8;
     --line: #2a2a38;
+    --title: #ffffff;
+    --chip-bg: #2a2a38;
+    color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --ink: #fbf8f1;
+  --paper: #0d0d12;
+  --paper-2: #121219;
+  --card: #1a1a24;
+  --card-line: #34344a;
+  --hot-text: var(--hot);
+  --muted: #a3a3b8;
+  --line: #2a2a38;
+  --title: #ffffff;
+  --chip-bg: #2a2a38;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--font-body); }
@@ -37,11 +65,18 @@ h1 { font-size: 1.8rem; margin: 0 0 .5rem; }
 h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; }
 h3 { font-size: 1rem; margin: 1.2rem 0 .3rem; }
 .mono, pre, code { font-family: var(--font-mono); font-size: .9em; }
-.bar { display: flex; gap: 1.5rem; align-items: center; padding: .8rem 1.5rem; border-bottom: 2px solid var(--ink); }
+.bar { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; align-items: center; padding: .7rem 1rem; border-bottom: 2px solid var(--line); background: #0d0d12; color: #fbf8f1; }
 .bar nav { display: flex; gap: 1rem; flex: 1; }
+.bar button { background: transparent; color: inherit; border-color: #2a2a38; }
+.bar .theme { min-width: 2.75rem; min-height: 2.75rem; border-radius: 10px; font-size: 1.3rem; line-height: 1; }
 .brand { font-weight: 800; font-size: 1.2rem; text-decoration: none; }
 .who { display: flex; gap: .5rem; align-items: center; margin: 0; }
-main { padding: 1.5rem; max-width: 72rem; }
+main { padding: 1rem; max-width: 72rem; }
+@media (min-width: 40rem) { main { padding: 1.5rem; } }
+@media (max-width: 40rem) {
+  table { display: block; overflow-x: auto; }
+  .who .mono { display: none; }
+}
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-weight: 600; color: var(--muted); }
@@ -63,3 +98,45 @@ button { font: inherit; background: var(--volt); color: #0d0d12; border: 2px sol
 form.act { display: inline-block; margin: 0 .5rem .5rem 0; }
 .actions { margin: 1rem 0; }
 .notice { border: 2px solid var(--hot); padding: .5rem .75rem; }
+
+/* The inbox (home). Titles are the loudest thing on a card, the button
+ * comes after them, and every tap target is at least 44px tall. */
+.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; max-width: 36rem; margin: 0 0 1rem; }
+.tabs a { display: flex; align-items: center; justify-content: center; gap: .4rem; min-height: 44px; border: 2px solid var(--card-line); border-radius: 12px; text-decoration: none; font-weight: 700; }
+.tabs a[aria-current="page"] { background: var(--volt); border-color: var(--volt); color: #0d0d12; }
+.count { font-family: var(--font-mono); font-size: .8em; opacity: .8; }
+.kicker { font-family: var(--font-mono); font-size: .75rem; letter-spacing: .12em; text-transform: uppercase; color: var(--hot-text); margin: 0 0 .5rem; }
+.clear { background: var(--volt); color: #0d0d12; border-radius: 16px; padding: 1rem 1.1rem; font-weight: 700; max-width: 36rem; }
+.ask { background: var(--card); border: 1.5px solid var(--card-line); border-radius: 16px; padding: 1rem; margin: 0 0 1rem; max-width: 36rem; }
+.ask-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0; font-family: var(--font-mono); font-size: .8rem; color: var(--muted); }
+.ask-meta a { color: inherit; }
+.ask-meta .age { margin-left: auto; }
+.chip { background: var(--chip-bg); color: var(--chip-fg); border-radius: 6px; padding: .1rem .45rem; letter-spacing: .08em; text-transform: uppercase; font-size: .7rem; }
+.ask-title { font-size: 1.45rem; line-height: 1.12; letter-spacing: -.025em; font-weight: 900; color: var(--title); margin: .55rem 0 .45rem; overflow-wrap: anywhere; }
+.why { margin: 0 0 .6rem; overflow-wrap: anywhere; }
+.facts { list-style: none; display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; margin: 0 0 .6rem; }
+.facts li { background: var(--line); border-radius: 999px; padding: .1rem .6rem; font-size: .8rem; }
+.asks { background: var(--paper-2); border-radius: 12px; padding: .7rem .8rem; margin: 0 0 .6rem; }
+.asks p { margin: .2rem 0; font-weight: 700; overflow-wrap: anywhere; }
+.more { margin: 0 0 .6rem; }
+.more summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--muted); }
+.more p { margin: .3rem 0; overflow-wrap: anywhere; }
+form.do { margin: .2rem 0 0; }
+form.do button { width: 100%; min-height: 46px; border: 0; border-radius: 12px; background: var(--hot); color: #0d0d12; font-weight: 700; font-size: 1rem; }
+form.do.also button { background: transparent; color: var(--ink); border: 1.5px solid var(--card-line); font-weight: 600; }
+.effect { margin: .3rem 0 .5rem; font-size: .8rem; color: var(--muted); }
+.where { font-family: var(--font-mono); font-size: .8em; color: var(--muted); }
+.tidy { border: 1.5px dashed var(--card-line); border-radius: 16px; padding: .8rem 1rem; max-width: 36rem; }
+.tidy .kicker { color: var(--muted); }
+.tidy-row { display: flex; gap: .75rem; align-items: center; justify-content: space-between; padding: .3rem 0; }
+.tidy-row button { min-height: 40px; border-radius: 10px; }
+.flow { max-width: 36rem; }
+.flow h2 { font-size: 1.2rem; font-weight: 900; margin: 1.2rem 0 .3rem; }
+.flow .note, .age { font-family: var(--font-mono); font-size: .8rem; color: var(--muted); font-weight: 400; }
+.flow ul, .done { list-style: none; padding: 0; margin: 0; max-width: 36rem; }
+.flow li { display: flex; gap: .6rem; align-items: baseline; border-bottom: 1px solid var(--line); padding: .55rem 0; }
+.flow .num { font-family: var(--font-mono); font-size: .85rem; color: var(--muted); min-width: 2.6rem; }
+.flow .t { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+.done li { background: var(--card); border: 1.5px solid var(--card-line); border-radius: 14px; padding: .7rem .9rem; margin: 0 0 .6rem; display: flex; flex-direction: column; }
+.done .t { font-weight: 800; font-size: 1.05rem; text-decoration: none; }
+.foot { margin-top: 2rem; color: var(--muted); font-size: .85rem; }

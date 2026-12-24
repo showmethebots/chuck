@@ -1,0 +1,49 @@
+{{define "main"}}
+{{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
+<h1>Repos</h1>
+{{if .Unstaffed}}
+<section class="card pop">
+<h2>Needs a builder</h2>
+<p>Approved work in these repos waits in <span class="mono">unstaffed</span> because their <span class="mono">loop.json</span> names no builder.</p>
+<ul>
+{{range .Unstaffed}}<li><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a>: {{.Unstaffed}} unstaffed</li>
+{{end}}</ul>
+</section>
+{{end}}
+{{if .Repos}}
+<table>
+<thead><tr><th>Repo</th><th>Mode</th><th>loop.json</th><th>Active</th><th>Queued</th><th>Unstaffed</th><th>Escalations</th><th>Month spend</th></tr></thead>
+<tbody>
+{{range .Repos}}
+<tr{{if or .Escalations .Unstaffed}} class="attention"{{end}}>
+  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a></td>
+  <td>{{if .Repo.Enabled}}enabled{{else}}read-only{{end}}</td>
+  <td>{{if .Repo.ConfigSHA}}<span class="mono">{{short .Repo.ConfigSHA}}</span>, read {{ago .Repo.ConfigReadAt}} ago{{else}}never read{{end}}</td>
+  <td>{{.Active}}</td><td>{{.Queued}}</td><td>{{.Unstaffed}}</td><td>{{.Escalations}}</td><td>{{usd .SpendUSD}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">No repos yet. chuck adds one when its App is installed.</p>
+{{end}}
+
+<h2>Running</h2>
+{{if .Running}}
+<table>
+<thead><tr><th>Run</th><th>Item</th><th>Stage</th><th>Status</th><th>Elapsed</th>{{if $.CanAct}}<th></th>{{end}}</tr></thead>
+<tbody>
+{{range .Running}}
+<tr>
+  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run.ID}}">{{.Run.ID}}</a></td>
+  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</a></td>
+  <td class="mono">{{.Run.Stage}}</td><td class="mono">{{.Run.Status}}</td><td>{{ago .Run.CreatedAt}}</td>
+  {{if $.CanAct}}<td>{{if .Repo.Enabled}}<form class="act" method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run.ID}}/cancel" data-confirm="Cancel run {{.Run.ID}} and destroy its Machine?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="repos"><button type="submit">Cancel</button></form>{{end}}</td>{{end}}
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">Nothing running.</p>
+{{end}}
+{{end}}

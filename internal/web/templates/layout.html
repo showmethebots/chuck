@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/static/chuck.css">
 <script src="/static/chuck.js" defer></script>
@@ -10,7 +11,8 @@
 <body{{if .Refresh}} data-refresh="{{.Refresh}}"{{end}}>
 <header class="bar">
   <a class="brand" href="/">chuck</a>
-  <nav><a href="/">repos</a> <a href="/webhooks">webhooks</a> <a href="/spend">spend</a></nav>
+  <nav><a href="/">inbox</a> <a href="/repos">repos</a> <a href="/spend">spend</a> <a href="/webhooks">webhooks</a></nav>
+  <button type="button" class="theme" data-theme-toggle hidden aria-label="Switch light or dark">◐</button>
   {{if .Login}}<form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><span class="mono">{{.Login}}</span> <button type="submit">Log out</button></form>{{end}}
 </header>
 <main>

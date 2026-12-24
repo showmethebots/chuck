@@ -1,0 +1,523 @@
+package web
+
+// The home page is an inbox (#132): it opens on what needs a person, one
+// card per decision across every repo, and keeps what is moving and what
+// shipped on tabs of their own. Each card says why it is the person's,
+// what its button does, and what chuck has to say about it, so a press
+// never needs another page first. Nothing here decides anything: every
+// button is one the item or repo page already offers, posted to the same
+// routes, and the transition table still judges each press.
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/showmethebots/chuck/internal/loop"
+	"github.com/showmethebots/chuck/internal/memory"
+)
+
+// detailClip bounds a card's longer text: chuck's intake summary and a
+// hold's reason, which is where a question to the person sits.
+const detailClip = 1200
+
+// doneShown is how many finished items the Done tab lists.
+const doneShown = 30
+
+// Card kinds, shown as the chip on each card and used to order them: the
+// one closest to shipping first.
+const (
+	kindMerge    = "Merge"
+	kindDeploy   = "Deploy"
+	kindStuck    = "Stuck"
+	kindPlan     = "Plan"
+	kindCriteria = "Criteria"
+	kindStart    = "Start"
+)
+
+var kindOrder = map[string]int{kindMerge: 0, kindDeploy: 1, kindStuck: 2, kindStart: 3, kindPlan: 4, kindCriteria: 5}
+
+// card is one decision on the inbox. Every string is fixed text, chuck's
+// own numbers, or GitHub's or a worker's text clipped and rendered as
+// text by html/template.
+type card struct {
+	Kind   string
+	Repo   memory.Repo
+	Item   memory.Item // the item its buttons post to
+	Ref    string      // "PR 47 for #20", "#10, 3 parts"
+	Since  time.Time
+	Title  string
+	Why    string
+	Facts  []string
+	Asks   []string // chuck's questions to the person, in full
+	Detail []string
+	Link   string // the item on GitHub
+	Acts   []cardButton
+}
+
+// cardButton is a button with the one line that says what pressing it
+// does. The first of a card's is its primary.
+type cardButton struct {
+	button
+	Effect string
+}
+
+// flowRow is one line of the Moving or Done tab: a link, no button.
+type flowRow struct {
+	Repo  memory.Repo
+	Item  memory.Item
+	Title string
+	Note  string
+	Since time.Time
+	Run   int64 // an open run, linked when set
+}
+
+type flowGroup struct {
+	Name, Note string
+	Rows       []flowRow
+}
+
+// tidyRow is a plan whose every part is approved: nothing in it waits on
+// the person, so it is not an ask, but its parent stays open until
+// someone closes it.
+type tidyRow struct {
+	Repo   memory.Repo
+	Item   memory.Item
+	Title  string
+	Button button
+}
+
+// movingGroups are the Moving tab's groups, in the order a piece of work
+// passes through them.
+var movingGroups = []struct {
+	name, note string
+	states     []loop.State
+}{
+	{"Being read", "chuck's intake", []loop.State{loop.StateIntake}},
+	{"Building", "the builder has it", []loop.State{loop.StateBuilding, loop.StateChangesRequested}},
+	{"In review", "chuck is reviewing", []loop.State{loop.StateInPR, loop.StateReview}},
+	{"Shipping", "merging, checking or deploying", []loop.State{loop.StateMerging, loop.StateMerged, loop.StateValidating, loop.StatePromoting}},
+	{"Queued", "approved, oldest first", []loop.State{loop.StateReady}},
+	{"Needs a builder", "loop.json names none", []loop.State{loop.StateUnstaffed}},
+}
+
+type inbox struct {
+	Cards  []card
+	Tidy   []tidyRow
+	Moving []flowGroup
+	Done   []flowRow
+	// MovingCount and DoneCount are the tabs' counts.
+	MovingCount, DoneCount int
+	// ReadOnly counts the repos chuck only watches, folded away.
+	ReadOnly int
+}
+
+func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	repos, err := p.Store.Repos(ctx)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	runs, err := p.Store.OpenRuns(ctx)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	openByItem := map[int64]*memory.Run{}
+	for i := range runs {
+		openByItem[runs[i].ItemID] = &runs[i]
+	}
+	var box inbox
+	groups := make([]flowGroup, len(movingGroups))
+	for i, g := range movingGroups {
+		groups[i] = flowGroup{Name: g.name, Note: g.note}
+	}
+	for _, rp := range repos {
+		items, err := p.Store.Items(ctx, rp.ID)
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		if !rp.Enabled {
+			box.ReadOnly++
+		}
+		if len(items) == 0 {
+			continue
+		}
+		if err := p.fill(r, &box, groups, rp, items, openByItem); err != nil {
+			p.fail(w, r, err)
+			return
+		}
+	}
+	for _, g := range groups {
+		if len(g.Rows) == 0 {
+			continue
+		}
+		sort.SliceStable(g.Rows, func(i, j int) bool { return g.Rows[i].Since.Before(g.Rows[j].Since) })
+		box.Moving = append(box.Moving, g)
+		box.MovingCount += len(g.Rows)
+	}
+	sort.SliceStable(box.Cards, func(i, j int) bool {
+		a, b := box.Cards[i], box.Cards[j]
+		if kindOrder[a.Kind] != kindOrder[b.Kind] {
+			return kindOrder[a.Kind] < kindOrder[b.Kind]
+		}
+		return a.Since.Before(b.Since)
+	})
+	sort.SliceStable(box.Done, func(i, j int) bool { return box.Done[i].Since.After(box.Done[j].Since) })
+	box.DoneCount = len(box.Done)
+	if len(box.Done) > doneShown {
+		box.Done = box.Done[:doneShown]
+	}
+	tab := r.URL.Query().Get("tab")
+	if tab != "moving" && tab != "done" {
+		tab = "needs"
+	}
+	spend, err := p.Store.SpendForMonth(ctx, p.now())
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	var month float64
+	for _, s := range spend {
+		month += s.USD
+	}
+	p.render(w, r, "home", "chuck", map[string]any{"Box": box, "Tab": tab, "Spend": month,
+		"Refused": r.URL.Query().Has("refused"), "NotApproved": r.URL.Query().Get("approval") == "failed"})
+}
+
+// fill adds one repo's cards and rows to the inbox.
+func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.Repo, items []memory.Item, openByItem map[int64]*memory.Run) error {
+	ctx := r.Context()
+	b, err := p.briefer(ctx, rp.ID, items)
+	if err != nil {
+		return err
+	}
+	canAct := p.Actions != nil && rp.Enabled
+	// GitHub is read only for a repo with a plan to show, since Approve
+	// all is checked against what it lists now (#113).
+	var live liveIssues
+	needLive := false
+	for _, it := range items {
+		if loop.State(it.State) == loop.StateAwaitingApproval && (len(b.children(it)) > 0 || b.parents[it.Number] != 0) {
+			needLive = true
+			break
+		}
+	}
+	if needLive && canAct {
+		live = p.openIssues(r, rp, items).live
+	}
+	covered := map[int]bool{}
+	byNumber := map[int]memory.Item{}
+	for _, it := range items {
+		if it.Kind == memory.KindIssue {
+			byNumber[it.Number] = it
+		}
+	}
+	// Plans first, so their parts are shown inside them and nowhere else.
+	for _, it := range items {
+		if !canAct {
+			break // without GitHub's word there is no Approve all to offer
+		}
+		a, ok := b.approachOf(rp, it, live)
+		if !ok {
+			continue
+		}
+		c, tidy, show := p.planCard(rp, a, b)
+		if tidy != nil {
+			box.Tidy = append(box.Tidy, *tidy)
+		}
+		if !show {
+			continue
+		}
+		box.Cards = append(box.Cards, c)
+		covered[it.Number] = true
+		for _, x := range a.Waiting {
+			covered[x.Number] = true
+		}
+		for _, x := range a.Held {
+			covered[x.Number] = true
+		}
+	}
+	for _, it := range items {
+		st := loop.State(it.State)
+		if st.Terminal() {
+			if st == loop.StateDone || st == loop.StateClosed {
+				box.Done = append(box.Done, flowRow{Repo: rp, Item: it, Title: titleOf(it, byNumber), Note: doneNote(it), Since: it.StateSince})
+			}
+			continue
+		}
+		if waits(it.State) || (it.PendingStage != "" && canAct) {
+			// A repo chuck only watches asks nothing of anyone.
+			if !rp.Enabled || covered[it.Number] {
+				continue
+			}
+			if st == loop.StateAwaitingApproval && canAct && b.parentOnly(it) {
+				continue // a plan: its card or tidy row is above
+			}
+			c, err := p.itemCard(ctx, rp, it, b, byNumber, openByItem[it.ID], canAct)
+			if err != nil {
+				return err
+			}
+			box.Cards = append(box.Cards, c)
+			continue
+		}
+		for gi, g := range movingGroups {
+			for _, s := range g.states {
+				if s != st {
+					continue
+				}
+				row := flowRow{Repo: rp, Item: it, Title: titleOf(it, byNumber), Since: it.StateSince, Note: string(st)}
+				if run := openByItem[it.ID]; run != nil {
+					row.Run = run.ID
+					row.Note = run.Stage + " run"
+				}
+				if it.Builder != "" && (st == loop.StateBuilding || st == loop.StateChangesRequested) {
+					row.Note = it.Builder
+					if st == loop.StateChangesRequested {
+						row.Note += ", fixing review findings"
+					}
+				}
+				groups[gi].Rows = append(groups[gi].Rows, row)
+			}
+		}
+	}
+	return nil
+}
+
+// titleOf is an item's title, or for a PR without one, its issue's.
+func titleOf(it memory.Item, issues map[int]memory.Item) string {
+	t := it.Title
+	if t == "" && it.Kind == memory.KindPR {
+		t = issues[it.IssueNumber].Title
+	}
+	if t == "" {
+		t = fmt.Sprintf("#%d", it.Number)
+	}
+	return clip(titleClip, t)
+}
+
+func doneNote(it memory.Item) string {
+	if loop.State(it.State) == loop.StateClosed {
+		return "closed without shipping"
+	}
+	if it.Kind == memory.KindPR {
+		return fmt.Sprintf("PR %d", it.Number)
+	}
+	return "shipped"
+}
+
+func ghLink(rp memory.Repo, it memory.Item) string {
+	kind := "issues"
+	if it.Kind == memory.KindPR {
+		kind = "pull"
+	}
+	return fmt.Sprintf("https://github.com/%s/%s/%s/%d", rp.Owner, rp.Name, kind, it.Number)
+}
+
+// numberList is "#25, #26 and #27".
+func numberList(ns []int) string {
+	parts := make([]string, len(ns))
+	for i, n := range ns {
+		parts[i] = fmt.Sprintf("#%d", n)
+	}
+	if len(parts) < 2 {
+		return strings.Join(parts, "")
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+}
+
+// planCard is an approach's card, or its tidy row when all that is left
+// of it is closing the parent. show is false when there is no card.
+func (p *Pages) planCard(rp memory.Repo, a approach, b *briefer) (c card, tidy *tidyRow, show bool) {
+	parent := a.Parent
+	title := clip(titleClip, parent.Title)
+	if title == "" {
+		title = fmt.Sprintf("#%d", parent.Number)
+	}
+	if len(a.Waiting) == 0 && len(a.Held) == 0 {
+		if a.closable() {
+			return card{}, &tidyRow{Repo: rp, Item: parent, Title: title, Button: closeApproach(parent.Number)}, false
+		}
+		return card{}, nil, false
+	}
+	// Only the parent is left, with criteria of its own: that is a
+	// criteria decision about the parent, not a plan.
+	if len(a.Waiting) == 1 && len(a.Held) == 0 && a.Waiting[0].Number == parent.Number {
+		return card{}, nil, false
+	}
+	parts := len(b.children(parent))
+	c = card{Kind: kindPlan, Repo: rp, Item: parent, Since: parent.StateSince, Title: title,
+		Ref: fmt.Sprintf("#%d, %d parts", parent.Number, parts), Link: ghLink(rp, parent)}
+	if len(a.Waiting) > 0 {
+		c.Why = fmt.Sprintf("One yes approves %s, in this order. Nothing in the plan is built until you do.", numberList(a.Numbers()))
+		for _, x := range a.Waiting {
+			if x.CriteriaCount > 0 {
+				c.Facts = append(c.Facts, fmt.Sprintf("#%d: %d criteria", x.Number, x.CriteriaCount))
+			} else {
+				c.Facts = append(c.Facts, fmt.Sprintf("#%d", x.Number))
+			}
+			c.Detail = append(c.Detail, fmt.Sprintf("#%d %s", x.Number, clip(titleClip, x.Title)))
+		}
+	} else {
+		c.Why = "Its parts are held back from one yes. Approve each on its own page."
+	}
+	for _, h := range a.Held {
+		c.Detail = append(c.Detail, fmt.Sprintf("#%d is held: %s", h.Number, h.Why))
+	}
+	if a.More > 0 {
+		c.Detail = append(c.Detail, fmt.Sprintf("%d more wait past these; press again once these are in.", a.More))
+	}
+	if a.Summary != "" {
+		c.Detail = append(c.Detail, "chuck's summary: "+clip(detailClip, b.intake[parent.ID].Summary))
+	}
+	if a.ParentOnly {
+		c.Detail = append(c.Detail, fmt.Sprintf("#%d has no criteria of its own, so it is never built. Approving its parts here closes it.", parent.Number))
+	}
+	for _, bt := range a.Buttons() {
+		cb := cardButton{button: bt}
+		switch bt.Action {
+		case actionApproveAll:
+			cb.Effect = fmt.Sprintf("One GitHub sign-in, then loop:ready goes on %s as you, in this order.", numberList(a.Numbers()))
+		case loop.ActionCloseApproach:
+			cb.Effect = fmt.Sprintf("Closes #%d out of the loop. Nothing in it is built.", parent.Number)
+		}
+		c.Acts = append(c.Acts, cb)
+	}
+	return c, nil, len(c.Acts) > 0 || len(a.Held) > 0
+}
+
+// itemCard is the card of one item that waits on the person.
+func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b *briefer, issues map[int]memory.Item, open *memory.Run, canAct bool) (card, error) {
+	c := card{Repo: rp, Item: it, Since: it.StateSince, Title: titleOf(it, issues), Link: ghLink(rp, it),
+		Ref: fmt.Sprintf("#%d", it.Number)}
+	reviewed := ""
+	if loop.State(it.State) == loop.StateAwaitingMerge && it.Kind == memory.KindPR {
+		runs, err := p.Store.AllRunsForItem(ctx, it.ID)
+		if err != nil {
+			return c, err
+		}
+		reviewed = reviewedSHAOf(runs)
+	}
+	reason := ""
+	if loop.State(it.State) != loop.StateAwaitingApproval {
+		t, err := p.Store.LatestTransition(ctx, it.ID)
+		if err != nil {
+			return c, err
+		}
+		reason = clip(detailClip, t.Reason)
+	}
+	v, hasIntake := b.intake[it.ID]
+	switch loop.State(it.State) {
+	case loop.StateAwaitingMerge:
+		c.Kind = kindMerge
+		if it.IssueNumber != 0 {
+			c.Ref = fmt.Sprintf("PR %d for #%d", it.Number, it.IssueNumber)
+		} else {
+			c.Ref = fmt.Sprintf("PR %d", it.Number)
+		}
+		c.Why = "chuck will not merge this on its own review."
+		if reason != "" {
+			c.Why = "chuck held it: " + reason
+		}
+		if rv, ok := b.review[it.ID]; ok {
+			c.Facts = append(c.Facts, fmt.Sprintf("Review: %d findings", rv.FindingsCount))
+		}
+		if reviewed != "" {
+			c.Facts = append(c.Facts, "Reviewed "+shortSHA(reviewed))
+		} else {
+			c.Detail = append(c.Detail, "No review of the current head yet, so there is nothing to approve here.")
+		}
+	case loop.StateAwaitingApproval:
+		c.Kind = kindCriteria
+		switch {
+		case len(b.children(it)) > 0:
+			c.Why = fmt.Sprintf("Its parts are past approval. Approving sends #%d itself to the builder, with its own %d criteria.", it.Number, it.CriteriaCount)
+		case it.CriteriaCount > 0:
+			c.Why = fmt.Sprintf("Nothing is built until you pass these %d criteria.", it.CriteriaCount)
+		default:
+			c.Why = "It has no AC lines; approving sends it to the builder as written."
+		}
+		if it.CriteriaCount > 0 {
+			c.Facts = append(c.Facts, fmt.Sprintf("%d criteria", it.CriteriaCount))
+		}
+		if parent := b.parents[it.Number]; parent != 0 {
+			c.Facts = append(c.Facts, fmt.Sprintf("Part of #%d", parent))
+		}
+		if it.Superseded != "" {
+			tests := strings.Split(it.Superseded, "\n")
+			c.Facts = append(c.Facts, fmt.Sprintf("Retires %d tests", len(tests)))
+			for _, t := range tests[:min(len(tests), listClip)] {
+				c.Detail = append(c.Detail, "Supersedes "+clip(40, t))
+			}
+		}
+		summary := v.Summary
+		if !hasIntake {
+			summary = b.intake[issues[b.parents[it.Number]].ID].Summary
+		}
+		if summary != "" {
+			c.Detail = append([]string{"chuck's summary: " + clip(detailClip, summary)}, c.Detail...)
+		}
+	case loop.StateNeedsHuman:
+		c.Kind = kindStuck
+		c.Why = "chuck stopped and needs you."
+		if reason != "" {
+			c.Why = "chuck stopped: " + reason
+		}
+		if it.EscalatedFrom != "" {
+			c.Facts = append(c.Facts, "Was "+it.EscalatedFrom)
+		}
+		if hasIntake && v.Outcome == "needs_clarification" {
+			for _, q := range v.Questions[:min(len(v.Questions), listClip)] {
+				c.Asks = append(c.Asks, clip(detailClip, q))
+			}
+			if n := len(v.Questions) - listClip; n > 0 {
+				c.Detail = append(c.Detail, fmt.Sprintf("%d more questions are on the issue.", n))
+			}
+		}
+	case loop.StateAwaitingProdApproval:
+		c.Kind = kindDeploy
+		c.Why = "It merged and passed its checks. Production waits for you."
+	default:
+		c.Kind = kindStart
+		c.Why = fmt.Sprintf("chuck holds the %s run until you start it.", it.PendingStage)
+		if reason != "" {
+			c.Detail = append(c.Detail, "Why: "+reason)
+		}
+	}
+	if !canAct {
+		return c, nil
+	}
+	for _, bt := range b.approachButtons(it, itemButtons(rp, it, open, reviewed)) {
+		if bt.Action == loop.ActionUnapprove {
+			continue // a queued item is not an ask; Withdraw is on its page
+		}
+		c.Acts = append(c.Acts, cardButton{button: bt, Effect: effectOf(bt, it)})
+	}
+	return c, nil
+}
+
+// effectOf is the one line under a button that says what it does.
+func effectOf(bt button, it memory.Item) string {
+	switch bt.Action {
+	case loop.ActionApprove:
+		return fmt.Sprintf("One GitHub sign-in, then loop:ready goes on #%d as you and the builder can take it.", it.Number)
+	case loop.ActionApproveMerge:
+		return "Sets chuck/loop to success on exactly " + shortSHA(bt.SHA) + " and merges it. A later push needs you again."
+	case loop.ActionCloseApproach:
+		return fmt.Sprintf("Closes #%d out of the loop. Nothing in it is built.", it.Number)
+	case loop.ActionRequeue:
+		return "Sends it back into the loop where it stopped."
+	case loop.ActionCloseOut:
+		return "Takes it out of the loop. Nothing more is built or merged."
+	case loop.ActionPromote:
+		return "Runs the production deploy workflow."
+	case loop.ActionRunStage:
+		return "Starts the " + bt.Stage + " run now."
+	}
+	return ""
+}

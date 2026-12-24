@@ -1,49 +1,73 @@
 {{define "main"}}
-{{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
-<h1>Repos</h1>
-{{if .Unstaffed}}
-<section class="card pop">
-<h2>Needs a builder</h2>
-<p>Approved work in these repos waits in <span class="mono">unstaffed</span> because their <span class="mono">loop.json</span> names no builder.</p>
-<ul>
-{{range .Unstaffed}}<li><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a>: {{.Unstaffed}} unstaffed</li>
-{{end}}</ul>
+{{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the inbox as it stands now.</p>{{end}}
+{{if .NotApproved}}<p class="notice">GitHub did not add <span class="mono">loop:ready</span> as you, so nothing was approved. Press Approve again; if it keeps failing, add the label on GitHub.</p>{{end}}
+{{with .Box}}
+<nav class="tabs" aria-label="Inbox">
+  <a href="/"{{if eq $.Tab "needs"}} aria-current="page"{{end}}>Needs you <span class="count">{{len .Cards}}</span></a>
+  <a href="/?tab=moving"{{if eq $.Tab "moving"}} aria-current="page"{{end}}>Moving <span class="count">{{.MovingCount}}</span></a>
+  <a href="/?tab=done"{{if eq $.Tab "done"}} aria-current="page"{{end}}>Done <span class="count">{{.DoneCount}}</span></a>
+</nav>
+
+{{if eq $.Tab "needs"}}
+<p class="kicker">{{if .Cards}}{{len .Cards}} {{if eq (len .Cards) 1}}thing needs{{else}}things need{{end}} you{{else}}All clear{{end}}</p>
+{{if not .Cards}}<p class="clear">Nothing needs you. {{if .MovingCount}}{{.MovingCount}} {{if eq .MovingCount 1}}item is{{else}}items are{{end}} moving without you.{{end}}</p>{{end}}
+{{range .Cards}}
+<article class="ask">
+  <p class="ask-meta"><span class="chip">{{.Kind}}</span> <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Ref}}</a> <span class="where">{{.Repo.Name}}</span> <span class="age">{{ago .Since}}</span></p>
+  <h2 class="ask-title">{{.Title}}</h2>
+  {{if .Why}}<p class="why">{{.Why}}</p>{{end}}
+  {{if .Facts}}<ul class="facts">{{range .Facts}}<li>{{.}}</li>{{end}}</ul>{{end}}
+  {{if .Asks}}<div class="asks"><p class="kicker">chuck asks</p>{{range .Asks}}<p>{{.}}</p>{{end}}</div>{{end}}
+  <details class="more">
+    <summary>Details</summary>
+    {{range .Detail}}<p>{{.}}</p>{{end}}
+    <p><a href="{{.Link}}">Open on GitHub</a> · <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">chuck's page</a></p>
+  </details>
+  {{$c := .}}{{range $i, $b := .Acts}}
+  <form class="do{{if $i}} also{{end}}" method="post" action="/r/{{$c.Repo.Owner}}/{{$c.Repo.Name}}/i/{{$c.Item.Number}}/act"{{if $b.Confirm}} data-confirm="{{$b.Confirm}}"{{end}}>
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{$b.Action}}"><input type="hidden" name="back" value="home">
+    {{if $b.Stage}}<input type="hidden" name="stage" value="{{$b.Stage}}">{{end}}{{if $b.SHA}}<input type="hidden" name="sha" value="{{$b.SHA}}">{{end}}{{if $b.Numbers}}<input type="hidden" name="numbers" value="{{$b.Numbers}}">{{end}}
+    <button type="submit">{{$b.Label}}</button>
+    {{if $b.Effect}}<p class="effect">{{$b.Effect}}</p>{{end}}
+  </form>
+  {{end}}
+</article>
+{{end}}
+{{if .Tidy}}
+<section class="tidy">
+  <p class="kicker">Not asks: plans with every part approved</p>
+  {{range .Tidy}}
+  <form class="tidy-row" method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}/act"{{if .Button.Confirm}} data-confirm="{{.Button.Confirm}}"{{end}}>
+    <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.Button.Action}}"><input type="hidden" name="back" value="home">
+    <span><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">#{{.Item.Number}}</a> {{.Title}} <span class="where">{{.Repo.Name}}</span></span>
+    <button type="submit">Close plan</button>
+  </form>
+  {{end}}
 </section>
 {{end}}
-{{if .Repos}}
-<table>
-<thead><tr><th>Repo</th><th>Mode</th><th>loop.json</th><th>Active</th><th>Queued</th><th>Unstaffed</th><th>Escalations</th><th>Month spend</th></tr></thead>
-<tbody>
-{{range .Repos}}
-<tr{{if or .Escalations .Unstaffed}} class="attention"{{end}}>
-  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a></td>
-  <td>{{if .Repo.Enabled}}enabled{{else}}read-only{{end}}</td>
-  <td>{{if .Repo.ConfigSHA}}<span class="mono">{{short .Repo.ConfigSHA}}</span>, read {{ago .Repo.ConfigReadAt}} ago{{else}}never read{{end}}</td>
-  <td>{{.Active}}</td><td>{{.Queued}}</td><td>{{.Unstaffed}}</td><td>{{.Escalations}}</td><td>{{usd .SpendUSD}}</td>
-</tr>
-{{end}}
-</tbody>
-</table>
+
+{{else if eq $.Tab "moving"}}
+{{range .Moving}}
+<section class="flow">
+  <h2>{{.Name}} <span class="note">{{.Note}}</span></h2>
+  <ul>
+  {{range .Rows}}<li><a class="num" href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">#{{.Item.Number}}</a> <span class="t">{{.Title}} <span class="where">{{.Repo.Name}}</span></span> <span class="age">{{if .Run}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run}}">{{.Note}}</a>{{else}}{{.Note}}{{end}} · {{ago .Since}}</span></li>
+  {{end}}</ul>
+</section>
 {{else}}
-<p class="empty">No repos yet. chuck adds one when its App is installed.</p>
+<p class="empty">Nothing is moving.</p>
 {{end}}
 
-<h2>Running</h2>
-{{if .Running}}
-<table>
-<thead><tr><th>Run</th><th>Item</th><th>Stage</th><th>Status</th><th>Elapsed</th>{{if $.CanAct}}<th></th>{{end}}</tr></thead>
-<tbody>
-{{range .Running}}
-<tr>
-  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run.ID}}">{{.Run.ID}}</a></td>
-  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</a></td>
-  <td class="mono">{{.Run.Stage}}</td><td class="mono">{{.Run.Status}}</td><td>{{ago .Run.CreatedAt}}</td>
-  {{if $.CanAct}}<td>{{if .Repo.Enabled}}<form class="act" method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run.ID}}/cancel" data-confirm="Cancel run {{.Run.ID}} and destroy its Machine?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="home"><button type="submit">Cancel</button></form>{{end}}</td>{{end}}
-</tr>
-{{end}}
-</tbody>
-</table>
 {{else}}
-<p class="empty">Nothing running.</p>
+{{if .Done}}
+<ul class="done">
+{{range .Done}}<li><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}" class="t">{{.Title}}</a> <span class="age">#{{.Item.Number}} {{.Repo.Name}}, {{.Note}}, {{ago .Since}} ago</span></li>
+{{end}}</ul>
+{{if gt .DoneCount (len .Done)}}<p class="empty">The newest {{len .Done}} of {{.DoneCount}}.</p>{{end}}
+{{else}}
+<p class="empty">Nothing has shipped yet.</p>
+{{end}}
+{{end}}
+<p class="foot">{{usd $.Spend}} spent this month · <a href="/repos">{{if .ReadOnly}}{{.ReadOnly}} watched {{if eq .ReadOnly 1}}repo{{else}}repos{{end}} and {{end}}every repo</a></p>
 {{end}}
 {{end}}
