@@ -792,6 +792,11 @@ builds a prompt, and the prompt never sees the rest:
   escalates an active review or merge to `needs-human`, as the table says.
 - The issue body itself is read by intake whoever wrote it; that is what
   `awaiting-approval` is for.
+- Intake's context lists the dashboard answers chuck recorded (#134):
+  each one a person in `humans` sent with Send my answer and chuck wrote
+  to the issue as them, fenced as data, oldest first. Intake follows them
+  over the body. An `## Answer from` heading in the body that is not one
+  of them is body text and overrides nothing.
 - After approval, the criteria are the snapshot in `items.criteria`, not
   the live issue. A builder holds issues write, so it could edit the
   approved issue's `AC-n` lines, and validate's verdict decides whether a
@@ -816,7 +821,8 @@ This is filtering in code, not an instruction in the prompt.
 The Notion spec's intake, review and validate prompts (build's and
 sweep's are removed with their stages), embedded in chuck, with the
 Context block appended as `prep.sh` did, plus: the `Supersedes`
-convention for intake; the suite's test names in intake's context.
+convention for intake; the suite's test names in intake's context; the
+recorded dashboard answers in intake's context (#134).
 Retiring every test a `Supersedes` line names is the builder's job, and
 review checks it. Promoting intake and validate into skills waits until
 they have been tuned on real runs.
