@@ -187,3 +187,22 @@ func TestAHeldPartOfAPlanGetsACardOfItsOwn(t *testing.T) {
 		t.Errorf("%d cards; want #7, the plan and #31", n)
 	}
 }
+
+func TestAHeldParentGetsACardOfItsOwn(t *testing.T) {
+	f, _ := newActionsFixture(t)
+	f.seed()
+	f.approach(true)
+	// #30 has criteria but was opened by someone outside humans and
+	// issue_authors, so Approve all takes only its parts.
+	f.live(func(m map[int]*github.Issue) { m[30].User = github.User{ID: 999, Type: "User"} })
+	body := f.needsYou()
+	for _, want := range []string{"Approve all 2", "#30 left out, on cards of their own",
+		"Left out of #30&#39;s one yes: opened by someone outside humans and issue_authors", `action="/r/showmethebots/demos/i/30/act"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("inbox: missing %q", want)
+		}
+	}
+	if n := cards(body); n != 3 {
+		t.Errorf("%d cards; want #7, the plan and #30", n)
+	}
+}
