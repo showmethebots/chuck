@@ -443,7 +443,18 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		c.Kind = kindCriteria
 		switch {
 		case len(b.children(it)) > 0:
-			c.Why = fmt.Sprintf("Its parts are past approval. Approving sends #%d itself to the builder, with its own %d criteria.", it.Number, it.CriteriaCount)
+			var waiting []int
+			for _, x := range b.children(it) {
+				if loop.State(x.State) == loop.StateAwaitingApproval {
+					waiting = append(waiting, x.Number)
+				}
+			}
+			if len(waiting) == 0 {
+				c.Why = fmt.Sprintf("Its parts are past approval. Approving sends #%d itself to the builder, with its own %d criteria.", it.Number, it.CriteriaCount)
+			} else {
+				c.Why = fmt.Sprintf("Approving sends #%d itself to the builder, with its own %d criteria. Parts still waiting: %s, each in the plan or on a card of its own.",
+					it.Number, it.CriteriaCount, numberList(waiting))
+			}
 		case it.CriteriaCount > 0:
 			c.Why = fmt.Sprintf("Nothing is built until you pass these %d criteria.", it.CriteriaCount)
 		default:
