@@ -205,4 +205,31 @@ func TestAHeldParentGetsACardOfItsOwn(t *testing.T) {
 	if n := cards(body); n != 3 {
 		t.Errorf("%d cards; want #7, the plan and #30", n)
 	}
+	if strings.Contains(body, "Its parts are past approval") || !strings.Contains(body, "Parts still waiting: #33 and #31") {
+		t.Error("the held parent's card misstates where its parts are")
+	}
+}
+
+func TestAParentLeftWithOnlyHeldPartsSaysTheyWait(t *testing.T) {
+	f, _ := newActionsFixture(t)
+	f.seed()
+	f.approach(true)
+	// Both waiting parts are held, so the one yes would take only #30.
+	f.live(func(m map[int]*github.Issue) {
+		m[31].User = github.User{ID: 999, Type: "User"}
+		m[33].User = github.User{ID: 999, Type: "User"}
+	})
+	body := f.needsYou()
+	if strings.Contains(body, "Approve all") || strings.Contains(body, "Its parts are past approval") {
+		t.Error("a plan card, or a parent that says its parts are done, while #31 and #33 wait")
+	}
+	for _, want := range []string{"Parts still waiting: #33 and #31", `action="/r/showmethebots/demos/i/30/act"`,
+		`action="/r/showmethebots/demos/i/31/act"`, `action="/r/showmethebots/demos/i/33/act"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("inbox: missing %q", want)
+		}
+	}
+	if n := cards(body); n != 4 {
+		t.Errorf("%d cards; want #7, #30, #31 and #33", n)
+	}
 }
