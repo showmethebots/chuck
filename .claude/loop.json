@@ -33,6 +33,7 @@
     "Makefile",
     "go.mod",
     "go.sum",
+    "LICENSE",
     "internal/config/**",
     "internal/doctor/**",
     "internal/egress/**",
