@@ -848,3 +848,23 @@ func TestPromptCarriesTheApprovedIssue(t *testing.T) {
 		})
 	}
 }
+
+// Intake is given the answers chuck itself wrote as a person (#134), in
+// order, so an answer heading anyone typed into the body counts for nothing.
+func TestIntakeIsGivenTheRecordedAnswers(t *testing.T) {
+	fx := newFixture(t)
+	issue := fx.item(memory.KindIssue, 12, "intake")
+	for i, body := range []string{"drop Y", "and keep Z"} {
+		if err := fx.store.InsertAnswer(fx.ctx, memory.Answer{ItemID: issue.ID, UserID: 7, Login: "ana", Body: body},
+			fx.now.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := fx.m.prepare(fx.ctx, fx.req(issue, config.StageIntake), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := p.context.Answers; len(a) != 2 || a[0].Text != "drop Y" || a[1].Text != "and keep Z" || a[1].Login != "ana" {
+		t.Fatalf("answers %+v", a)
+	}
+}

@@ -140,3 +140,8 @@ form.do.also button { background: transparent; color: var(--ink); border: 1.5px 
 .done li { background: var(--card); border: 1.5px solid var(--card-line); border-radius: 14px; padding: .7rem .9rem; margin: 0 0 .6rem; display: flex; flex-direction: column; }
 .done .t { font-weight: 800; font-size: 1.05rem; text-decoration: none; }
 .foot { margin-top: 2rem; color: var(--muted); font-size: .85rem; }
+.answer { margin: .4rem 0 0; }
+.answer summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; }
+.answer label { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; color: var(--muted); }
+.answer textarea { font: inherit; font-size: 1rem; color: var(--ink); background: var(--paper); border: 1.5px solid var(--card-line); border-radius: 10px; padding: .6rem; resize: vertical; }
+.answer button { width: 100%; min-height: 46px; margin-top: .5rem; border: 0; border-radius: 12px; background: var(--hot); color: #0d0d12; font-weight: 700; font-size: 1rem; }

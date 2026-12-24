@@ -47,6 +47,7 @@ type PageStore interface {
 	Items(ctx context.Context, repoID int64) ([]memory.Item, error)
 	ItemByID(ctx context.Context, id int64) (memory.Item, error)
 	ItemByNumber(ctx context.Context, repoID int64, kind string, number int) (memory.Item, error)
+	InsertAnswer(ctx context.Context, a memory.Answer, at time.Time) error
 	Transitions(ctx context.Context, itemID int64) ([]memory.Transition, error)
 	AllRunsForItem(ctx context.Context, itemID int64) ([]memory.Run, error)
 	OpenRuns(ctx context.Context) ([]memory.Run, error)
@@ -149,6 +150,7 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		a.stepUp = p.approved
 		action("POST /r/{owner}/{repo}/intake", p.intake)
 		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
+		action("POST /r/{owner}/{repo}/i/{n}/answer", p.answer)
 		action("POST /r/{owner}/{repo}/runs/{id}/cancel", p.cancel)
 	}
 	static, _ := fs.Sub(staticFS, "static")
@@ -495,7 +497,7 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
 		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
 		"Open": open, "Buttons": buttons, "Brief": lines, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
-		"NotApproved": r.URL.Query().Get("approval") == "failed"})
+		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
 // runFrom loads the run in the path, refusing one that is not the repo's.

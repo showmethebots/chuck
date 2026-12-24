@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
@@ -49,6 +50,10 @@ const (
 // errNotApproved is a press whose sign-in or label GitHub did not take.
 var errNotApproved = errors.New("GitHub did not add loop:ready as the person")
 
+// errMovedOn is an answer whose issue no longer takes one by the time its
+// sign-in came back, so nothing was written.
+var errMovedOn = errors.New("the item moved on during the sign-in")
+
 // pendingApproval is an Approve press waiting for its sign-in. Every
 // field comes from the session or chuck's store, never from the request
 // that finishes it.
@@ -59,9 +64,18 @@ type pendingApproval struct {
 	repo        memory.Repo
 	numbers     []int
 	closeAfter  int // an approach to close once every number is approved
-	back        string
-	verifier    string
-	expires     time.Time
+	// answer, when set, makes this an answer, not an approval (#134): it
+	// is appended to the one issue in numbers as the person, and no label
+	// is added. requeue says the issue waits in needs-human on intake's
+	// questions, so Re-queue, not Reintake, sends it back to intake.
+	answer  string
+	requeue bool
+	// still, for an answer, checks again after the sign-in and before
+	// any edit that the issue still takes one; errMovedOn if not.
+	still    func(context.Context) error
+	back     string
+	verifier string
+	expires  time.Time
 }
 
 // stepUpFinisher is what the callback hands a signed-in approval to: the
@@ -71,6 +85,19 @@ type stepUpFinisher func(w http.ResponseWriter, r *http.Request, sess memory.Ses
 // beginApproval starts the sign-in for an Approve press. The session must
 // be on the request's context (the route sits behind Action).
 func (a *Auth) beginApproval(w http.ResponseWriter, r *http.Request, rp memory.Repo, numbers []int, closeAfter int, back string) {
+	a.beginStepUp(w, r, pendingApproval{repo: rp, numbers: append([]int(nil), numbers...), closeAfter: closeAfter, back: back})
+}
+
+// beginAnswer starts the sign-in for an answer to chuck on issue n
+// (#134): the answer goes onto the issue as the person, like a label.
+func (a *Auth) beginAnswer(w http.ResponseWriter, r *http.Request, rp memory.Repo, n int, answer string, requeue bool,
+	still func(context.Context) error, back string) {
+	a.beginStepUp(w, r, pendingApproval{repo: rp, numbers: []int{n}, answer: answer, requeue: requeue, still: still, back: back})
+}
+
+// beginStepUp keeps p, bound to the session that pressed, and sends the
+// browser to GitHub's authorize page.
+func (a *Auth) beginStepUp(w http.ResponseWriter, r *http.Request, p pendingApproval) {
 	sess, _ := SessionFrom(r.Context())
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
@@ -78,11 +105,8 @@ func (a *Auth) beginApproval(w http.ResponseWriter, r *http.Request, rp memory.R
 		return
 	}
 	state, verifier := randomToken(), randomToken()
-	p := pendingApproval{
-		sessionHash: memory.HashToken(c.Value), userID: sess.UserID, login: sess.Login,
-		repo: rp, numbers: append([]int(nil), numbers...), closeAfter: closeAfter, back: back, verifier: verifier,
-		expires: a.now().Add(stateTTL),
-	}
+	p.sessionHash, p.userID, p.login = memory.HashToken(c.Value), sess.UserID, sess.Login
+	p.verifier, p.expires = verifier, a.now().Add(stateTTL)
 	a.mu.Lock()
 	now := a.now()
 	for k, v := range a.pending {
@@ -166,7 +190,12 @@ func (a *Auth) finishApproval(w http.ResponseWriter, r *http.Request) {
 		finish(w, r, sess, p, nil, errNotApproved)
 		return
 	}
-	labeled, err := a.labelAs(r.Context(), token, p)
+	var labeled []int
+	if p.answer != "" {
+		labeled, err = a.answerAs(r.Context(), token, p)
+	} else {
+		labeled, err = a.labelAs(r.Context(), token, p)
+	}
 	a.revoke(r.Context(), token)
 	finish(w, r, sess, p, labeled, err)
 }
@@ -214,6 +243,98 @@ func (a *Auth) labelAs(ctx context.Context, token string, p pendingApproval) ([]
 		labeled = append(labeled, n)
 	}
 	return labeled, nil
+}
+
+// maxIssueBody is GitHub's limit on an issue body, in characters.
+const maxIssueBody = 65536
+
+// answerBlock is what an answer adds to the end of an issue body: a
+// heading naming who answered, then their words as they wrote them.
+func answerBlock(login, answer string) string {
+	return "\n\n## Answer from " + login + " (chuck dashboard)\n\n" + answer + "\n"
+}
+
+// answerAs checks the token is the session's person, then appends their
+// answer to the issue's body as them. The body is read with the same
+// token just before, so an edit made in between is kept unless it lands
+// in that moment.
+func (a *Auth) answerAs(ctx context.Context, token string, p pendingApproval) ([]int, error) {
+	id, _, err := a.user(ctx, token)
+	if err != nil {
+		return nil, fmt.Errorf("%w: reading the user: %v", errNotApproved, err)
+	}
+	if id != p.userID {
+		return nil, fmt.Errorf("%w: GitHub signed in user %d, not %d", errNotApproved, id, p.userID)
+	}
+	if len(p.numbers) != 1 {
+		return nil, fmt.Errorf("%w: an answer is for one issue", errNotApproved)
+	}
+	if p.still != nil {
+		if err := p.still(ctx); err != nil {
+			if errors.Is(err, errMovedOn) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: checking the item again: %v", errNotApproved, err)
+		}
+	}
+	n := p.numbers[0]
+	path := "/repos/" + url.PathEscape(p.repo.Owner) + "/" + url.PathEscape(p.repo.Name) + "/issues/" + strconv.Itoa(n)
+	var is struct {
+		Body *string `json:"body"`
+	}
+	if err := a.callAs(ctx, token, http.MethodGet, path, nil, &is); err != nil {
+		return nil, fmt.Errorf("%w: #%d: %v", errNotApproved, n, err)
+	}
+	body := ""
+	if is.Body != nil {
+		body = *is.Body
+	}
+	body += answerBlock(p.login, p.answer)
+	if utf8.RuneCountInString(body) > maxIssueBody {
+		return nil, fmt.Errorf("%w: #%d: the body would pass GitHub's limit", errNotApproved, n)
+	}
+	if err := a.callAs(ctx, token, http.MethodPatch, path, map[string]string{"body": body}, nil); err != nil {
+		return nil, fmt.Errorf("%w: #%d: %v", errNotApproved, n, err)
+	}
+	return []int{n}, nil
+}
+
+// callAs makes one GitHub call with a person's token, following no
+// redirect, and decodes at most 1 MiB of a 200 answer into out.
+func (a *Auth) callAs(ctx context.Context, token, method, path string, in, out any) error {
+	var rd io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.apiURL()+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := a.noRedirects().Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	lim := io.LimitReader(resp.Body, 1<<20)
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, lim)
+		return fmt.Errorf("%s %s: status %d", method, path, resp.StatusCode)
+	}
+	if out == nil {
+		_, _ = io.Copy(io.Discard, lim)
+		return nil
+	}
+	return json.NewDecoder(lim).Decode(out)
 }
 
 // noRedirects is the client for calls made with a person's token: a

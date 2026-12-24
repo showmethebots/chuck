@@ -1,6 +1,7 @@
 {{define "main"}}
 {{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the inbox as it stands now.</p>{{end}}
 {{if .NotApproved}}<p class="notice">GitHub did not add <span class="mono">loop:ready</span> as you, so nothing was approved. Press Approve again; if it keeps failing, add the label on GitHub.</p>{{end}}
+{{with .Answer}}<p class="notice">{{.}}</p>{{end}}
 {{with .Box}}
 <nav class="tabs" aria-label="Inbox">
   <a href="/"{{if eq $.Tab "needs"}} aria-current="page"{{end}}>Needs you <span class="count">{{len .Cards}}</span></a>
@@ -30,6 +31,17 @@
     <button type="submit">{{$b.Label}}</button>
     {{if $b.Effect}}<p class="effect">{{$b.Effect}}</p>{{end}}
   </form>
+  {{end}}
+  {{if .Answer}}
+  <details class="answer">
+    <summary>Answer something else</summary>
+    <form method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}/answer">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="home">
+      <label>Your answer<textarea name="answer" rows="4" maxlength="2000" required></textarea></label>
+      <button type="submit">Send my answer</button>
+      <p class="effect">{{.AnswerEffect}}</p>
+    </form>
+  </details>
   {{end}}
 </article>
 {{end}}

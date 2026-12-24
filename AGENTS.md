@@ -153,7 +153,8 @@ delete it rather than rewrite it.
   opens nothing.
 - **Prompts carry no comment text.** No stage's prompt includes an
   issue's or PR's comments; chuck fences what it does pass (the suite's
-  test names for intake, the issue as approved for review and validate)
+  test names and dashboard answers for intake, the issue as approved for
+  review and validate)
   as data. This governs chuck's prompt, not what a
   worker can read: its token and the public API reach every comment.
 - **After approval, the criteria are the issue as approved.** Approval
@@ -195,6 +196,15 @@ delete it rather than rewrite it.
   request's memory, never stored or logged, and revoked before the
   approval is applied (#104). A minion builder counts only a person's
   `loop:ready`, since chuck's workers act on GitHub as chuck's App too.
+  An answer to chuck from the dashboard (#134) is the person's own edit
+  the same way: Send my answer appends it to the issue body under a
+  heading naming them, with that same kind of fresh, revoked token,
+  records it in `answers`, and only then sends the issue back to intake
+  (`loop.ActionReintake` from
+  `awaiting-approval`, Re-queue from intake's `needs-human`) as them. It
+  adds no label and approves nothing. Intake follows only the recorded
+  answers, which its Context lists: an answer heading anyone else writes
+  in the body counts for nothing.
   Only a person in `humans` removing `loop:ready`, or Withdraw approval,
   sends a `ready` or `unstaffed` issue back to `awaiting-approval`. A
   parent intake split into sub-issues, with no criteria of its own, is an

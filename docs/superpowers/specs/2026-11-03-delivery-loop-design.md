@@ -116,7 +116,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | chuck's GitHub App (`showmethebots`, formerly `orionsbelt-dev`) | Webhooks, labels, comments, the `chuck/loop` commit status, merge, workflow dispatch, minting worker tokens, dashboard OAuth | Permissions: contents, issues, pull requests, statuses, actions (write); checks (read). `contents` write is for chuck's own merge. Needs a private key as a Fly secret; today's Apps have none. chuck never approves a PR, and neither does a worker: no stage's prompt or verdict asks for one, and only an approval from a user in `humans` counts in the transition table. Every loop PR is a builder's, so GitHub does not refuse chuck's App an approval as the author; a consumer's ruleset therefore requires no approving reviews beyond code-owner review (see "Builders"). |
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`, and never `contents` write: no worker pushes code. Intake: issues write. Review: pull requests write, to post its findings, and issues read, to check the diff against the issue it closes (in a private repo a plain issue is not readable with pull requests alone). Validate: read only. GitHub caps the TTL at 1 h, which a stage's wall clock can pass, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
-| Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. Dashboard Approve criteria adds `loop:ready` as the person, with a user access token from chuck's App's OAuth client that lives only in that request and is revoked before the approval applies (#104), so the label's actor on GitHub is the person, never the App. |
+| Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. Dashboard Approve criteria adds `loop:ready` as the person, with a user access token from chuck's App's OAuth client that lives only in that request and is revoked before the approval applies (#104), so the label's actor on GitHub is the person, never the App. Send my answer (#134) edits the issue body as the person with the same kind of token, revoked the same way. |
 | Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. The assigned builder can hand off a PR (a `self_start` builder can also start its own, see "Self-started work"), and its pushes can invalidate a review or resolve an unknown sender. It never counts as a human. |
 | Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
@@ -174,6 +174,9 @@ sessions     id, user_id, login, csrf, created_at, expires_at, revoked_at
              -- id: sha256 of the cookie value, like runs.token_hash
 spend        month, repo_id, credential, usd, runs
 settings     key, value            -- e.g. api_key_exhausted_until
+answers      id, item_id, user_id, login, body, created_at
+             -- dashboard answers chuck wrote to the issue as the person (#134);
+             -- intake's Context lists them, the only answers it follows
 ```
 
 Decisions:
@@ -253,6 +256,7 @@ them. Every row below applies to every repo.
 | verdict intake `needs_clarification`, no criteria, an unlisted sub-issue or a missing `Supersedes` target | | → `needs-human` |
 | `issues.labeled loop:ready` by a human, or dashboard Approve | `awaiting-approval` | → `ready`, `items.criteria` set to the issue body at approval (from the webhook payload, or read by the dashboard action). Dashboard Approve first adds `loop:ready` as the person who pressed, with a user token from a fresh sign-in to chuck's App that is revoked before the approval is applied (#104), so a minion builder, which counts only a person's `loop:ready`, sees the approval; if GitHub refuses the sign-in or the label, nothing is approved. An issue with sub-issues and no AC-n criteria of its own is an approach (#113): approving it, by label or button, moves it to `closed`, so it is never built and no longer waits on a person; its sub-issues are each approved on their own. The dashboard's Approve all does that for every issue of an approach still waiting and not held, in one sign-in, the parent first when it has criteria, then its sub-issues in intake's order. A person's label on the parent approves no sub-issue: a minion builder counts only a person's `loop:ready` on the issue itself |
 | `issues.unlabeled loop:ready` by a human, or dashboard Withdraw approval | `ready` or `unstaffed` | → `awaiting-approval`. Once a builder is assigned, close the item out or close its PR instead. chuck's own label sync removing `loop:ready` changes nothing. The tick does not replay a lost `unlabeled` delivery; Withdraw approval does the same from the dashboard |
+| dashboard Send my answer (#134) | `awaiting-approval` issue | → `intake`, launch intake. The press first appends the person's answer to the issue body as them, through the same fresh sign-in as Approve; intake then rewrites the criteria section from the answers and the issue comes back to `awaiting-approval` for a yes. It approves nothing and adds no label. From intake's `needs-human` the same press appends the answer and Re-queues |
 | tick, or any transition into `ready` | `ready`, the repo's `loop.json` names no builder | → `unstaffed`; the dashboard names the repo as needing a builder |
 | tick | `unstaffed`, the repo's `loop.json` now names a builder | → `ready` |
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, at least one builder in `loop.json` whose App passes the permission check in "Builders" | → `building` with the least-busy of those builders, `items.builder` set, `builder:<name>` label; no launch |
@@ -791,6 +795,11 @@ builds a prompt, and the prompt never sees the rest:
   escalates an active review or merge to `needs-human`, as the table says.
 - The issue body itself is read by intake whoever wrote it; that is what
   `awaiting-approval` is for.
+- Intake's context lists the dashboard answers chuck recorded (#134):
+  each one a person in `humans` sent with Send my answer and chuck wrote
+  to the issue as them, fenced as data, oldest first. Intake follows them
+  over the body. An `## Answer from` heading in the body that is not one
+  of them is body text and overrides nothing.
 - After approval, the criteria are the snapshot in `items.criteria`, not
   the live issue. A builder holds issues write, so it could edit the
   approved issue's `AC-n` lines, and validate's verdict decides whether a
@@ -815,7 +824,8 @@ This is filtering in code, not an instruction in the prompt.
 The Notion spec's intake, review and validate prompts (build's and
 sweep's are removed with their stages), embedded in chuck, with the
 Context block appended as `prep.sh` did, plus: the `Supersedes`
-convention for intake; the suite's test names in intake's context.
+convention for intake; the suite's test names in intake's context; the
+recorded dashboard answers in intake's context (#134).
 Retiring every test a `Supersedes` line names is the builder's job, and
 review checks it. Promoting intake and validate into skills waits until
 they have been tuned on real runs.
@@ -847,6 +857,16 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
   approval applied as the session's user. It is never stored or logged.
   `PageCSP`'s `form-action` names `https://github.com`, since browsers
   apply it to the redirect a form's `POST` follows.
+- Send my answer (#134) is the same step-up: the pending answer is held
+  under the same cookie, and once `GET /user` names the same id chuck
+  checks again that the issue still takes an answer (nothing is written
+  if it moved on during the sign-in), reads the body with the user token,
+  appends the answer under `## Answer from <login> (chuck dashboard)`,
+  writes it back, revokes the token, records the answer in `answers`, and
+  only then sends the issue back to intake as the person. Intake's Context
+  lists the recorded answers, oldest first, as the ones it follows; an
+  answer heading in the body that is not one of them is body text. If the table refuses that, the page says the
+  answer is on the issue but intake did not run.
 - A setup apply from the dashboard is a step-up of the same shape (#114),
   to the `chuck-setup` App instead of chuck's: the pending apply is held
   in memory under its own cookie, `__Host-chuck_setup`, `/oauth/callback`
@@ -883,7 +903,7 @@ device unless the header's switch chose.
 
 | Route | Shows | Actions |
 |---|---|---|
-| `/` | The inbox (#132), built for a phone. Needs you: one card per decision in an enabled repo (a merge waiting on a person, a plan to approve, criteria to approve, an escalation, a production deploy, a held stage run), closest to shipping first, each with its kind, a link to chuck's page, how long it has waited, its title as the loudest thing on it, why it is the person's (the hold or escalation reason, or what approving does), chuck's numbers, chuck's questions in full, details folded away, and under each button one line on what pressing it does. The parts of a plan that Approve all takes are shown only inside the plan; a part it leaves out has a card of its own that says why. A plan whose every part is past approval is not an ask: it is a Close plan row below the cards. Queued work is never an ask, so no card offers Withdraw approval. Moving: items in flight by group (being read, building, in review, shipping, queued, needs a builder), with their open run. Done: the newest finished items. Read-only repos ask nothing. | The buttons the item and repo pages offer for that item, but Withdraw approval; Approve merge on the merge card |
+| `/` | The inbox (#132), built for a phone. Needs you: one card per decision in an enabled repo (a merge waiting on a person, a plan to approve, criteria to approve, an escalation, a production deploy, a held stage run), closest to shipping first, each with its kind, a link to chuck's page, how long it has waited, its title as the loudest thing on it, why it is the person's (the hold or escalation reason, or what approving does), chuck's numbers, chuck's questions in full, details folded away, and under each button one line on what pressing it does. The parts of a plan that Approve all takes are shown only inside the plan; a part it leaves out has a card of its own that says why. A plan whose every part is past approval is not an ask: it is a Close plan row below the cards. Queued work is never an ask, so no card offers Withdraw approval. Moving: items in flight by group (being read, building, in review, shipping, queued, needs a builder), with their open run. Done: the newest finished items. Read-only repos ask nothing. | The buttons the item and repo pages offer for that item, but Withdraw approval; Approve merge on the merge card; Send my answer (#134) on a criteria card that is not a plan's parent and on an issue intake escalated, a text box of up to 2,000 characters |
 | `/repos` | Repos: enabled or read-only, config status, active and queued counts, open escalations, month spend. Repos with `unstaffed` items, named as needing a builder. Running jobs with elapsed time. | Cancel run |
 | `/r/{owner}/{repo}` | Items by state with title, issue and PR links, state age, attempts and rounds. Each item waiting on a person shows what chuck has stored to decide on it (intake summary, criteria count, superseded tests, split parent or sub-issues, open questions, why it is held), as clipped text. Titles are stored at create, follow `edited` deliveries, and are backfilled on the tick. Open issues not in the loop. "Approaches waiting for you" (#113): each parent intake split into sub-issues, with the issues Approve all would approve in order and, apart, the ones it leaves out and why (not listed under the parent, `Supersedes`, opened by someone outside `humans` and `chuck.yaml`'s `issue_authors` (chuck's own App and smtb-claude; never a builder's bot, whose issues the minions service files from a model's words), or not in the open issues just read), checked against GitHub's open issues as read for the page; a parent with no criteria of its own is not a row of its own while it waits, and neither is an issue Approve all would take. `loop.json` as last read, flagged when main has moved. | Start intake, Approve, Approve all (one sign-in, refused unless the list is the one the page showed; closes the parent when nothing of it is left waiting), Close approach (closes the parent only while GitHub shows sub-issues and no criteria, otherwise refused), Promote, Re-queue, Close out, Run next stage (Withdraw approval is on the item page only) |
 | `/r/{owner}/{repo}/i/{n}` | State, criteria rendered from `items.criteria` (from the issue before approval) with an edit link, flagged when the issue has changed since approval, `Supersedes` lines, linked PR with head and checks, every run with its verdict rendered, escalation reason, full transitions with actor and effects. Links to issue, PR, Machines, deploy runs. | Same per item |

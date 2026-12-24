@@ -35,6 +35,12 @@ type fakeGitHub struct {
 	labelStatus int
 	// revoked records each token revoked with the client's credentials.
 	revoked []string
+	// bodies are issue bodies by path, read and edited with a user token;
+	// edits records each edit as "token path"; editStatus, if set,
+	// refuses them instead.
+	bodies     map[string]string
+	edits      []string
+	editStatus int
 	// holdRevoke, if set, makes a revoke wait until it is closed.
 	holdRevoke chan struct{}
 }
@@ -117,6 +123,30 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.labels = append(f.labels, tok+" "+r.URL.Path+" "+strings.Join(body.Labels, ","))
 			_, _ = w.Write([]byte("[]"))
 			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/repos/") && strings.Contains(r.URL.Path, "/issues/") && !strings.HasSuffix(r.URL.Path, "/labels") {
+			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			switch r.Method {
+			case http.MethodGet:
+				_ = json.NewEncoder(w).Encode(map[string]string{"body": f.bodies[r.URL.Path]})
+				return
+			case http.MethodPatch:
+				if f.editStatus != 0 {
+					w.WriteHeader(f.editStatus)
+					return
+				}
+				var body struct {
+					Body string `json:"body"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if f.bodies == nil {
+					f.bodies = map[string]string{}
+				}
+				f.bodies[r.URL.Path] = body.Body
+				f.edits = append(f.edits, tok+" "+r.URL.Path)
+				_, _ = w.Write([]byte("{}"))
+				return
+			}
 		}
 		w.WriteHeader(http.StatusNotFound)
 	}

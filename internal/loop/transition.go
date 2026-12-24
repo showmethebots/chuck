@@ -1181,6 +1181,11 @@ func (t *txn) dashboard(item *Item, a DashboardInput) {
 		t.unapprove(item, "approval withdrawn by "+a.Actor)
 	case ActionCloseApproach:
 		t.closeApproach(item, a.Actor)
+	case ActionReintake:
+		if !t.is(item, KindIssue, StateAwaitingApproval) {
+			return
+		}
+		t.move(*item, StateIntake, "answered by "+a.Actor+"; intake reads the issue again", true)
 	case ActionPromote:
 		t.promote(item)
 	case ActionApproveMerge:
