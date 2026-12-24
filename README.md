@@ -110,7 +110,8 @@ separate from chuck's own App, which keeps its narrow permissions. chuck
 uses it only as the person who asks, with their user access token, which is
 held in memory for one apply and revoked when the apply ends. chuck never
 holds a private key for it. `chuck repo org-setup` (below) is the one command
-that uses it so far.
+that uses it so far. The dashboard can sign a person in to it and run one
+apply as them, a step-up like an approval's, but no page starts one yet (#116).
 
 Create and install it once, as an owner of the organization:
 
@@ -123,7 +124,10 @@ Create and install it once, as an owner of the organization:
    private key, which chuck does not want. If the App is not in the list,
    create it there by hand with the manifest's permissions and no webhook.
 2. In the App's settings, turn on **Enable Device Flow**, leave user token
-   expiration on, and generate a client secret.
+   expiration on, and generate a client secret. Check that **Callback URL**
+   is chuck's `/oauth/callback` (`https://chuck.fly.dev/oauth/callback`), which
+   the dashboard's sign-in comes back to; an App created before the manifest
+   named it needs it added.
 3. Do not generate a private key unless GitHub will not install the App
    without one. If one exists, never give it to chuck, and keep it offline:
    GitHub's docs say an App's only key can be deleted only after another is

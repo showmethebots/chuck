@@ -23,8 +23,12 @@ import (
 
 const (
 	// revokeTimeout bounds the revoke, which runs even when the apply was
-	// cancelled.
-	revokeTimeout = 15 * time.Second
+	// cancelled. With exchangeTimeout it is the longest a stopping chuck
+	// waits here, and must leave room in deploy/fly.toml's kill_timeout.
+	revokeTimeout = 10 * time.Second
+	// exchangeTimeout bounds a web sign-in's code exchange, which also runs
+	// when cancelled.
+	exchangeTimeout = 8 * time.Second
 	// maxBody caps a response read into memory.
 	maxBody = 4 << 20
 	// deviceGrant is the device flow's grant_type (RFC 8628).
@@ -82,8 +86,8 @@ func (e *APIError) HTTPStatus() int { return e.Status }
 
 // Apply runs fn as the person token belongs to, then revokes token, whether
 // fn returns, fails or panics. It takes ownership of the token: the caller
-// must not keep or reuse it. The dashboard passes the token its web sign-in
-// got; the CLI uses ApplyDevice.
+// must not keep or reuse it. ApplyWeb (the dashboard) and ApplyDevice (the
+// CLI) call it with the token their sign-in got.
 func (a *App) Apply(ctx context.Context, token string, fn func(context.Context, *Client) error) (err error) {
 	if token == "" {
 		return errors.New("no user token")
@@ -229,8 +233,8 @@ func (a *App) oauth(ctx context.Context, path string, form url.Values, out any) 
 	return nil
 }
 
-// revoke deletes token. It authenticates as the App's OAuth client, which
-// is the one thing the client secret is for here.
+// revoke deletes token. It authenticates as the App's OAuth client, as
+// webToken does to trade a sign-in code.
 func (a *App) revoke(ctx context.Context, token string) error {
 	if err := a.configured(); err != nil {
 		return err

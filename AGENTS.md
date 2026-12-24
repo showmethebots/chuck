@@ -169,7 +169,11 @@ true, not before.
   nothing that could sign with a key, and `setup_app` has no field for an
   app id or a private key (`TestCannotMintInstallationTokens`,
   `TestSetupAppHoldsNoKey`). The token is never stored, and
-  `setupapp.App.Apply` revokes it however the apply ends.
+  `setupapp.App.Apply` revokes it however the apply ends. From the dashboard
+  an apply takes a step-up (`web.Auth.BeginSetup`): a fresh sign-in to
+  `chuck-setup`, finished only by the browser and session that pressed, and
+  `setupapp.App.ApplyWeb` runs nothing unless GitHub names that person. The
+  apply outlives a closed tab, not a stopping chuck, so the revoke still runs.
 - **Org setup never leaves a repo without a gate.** `orgsetup` saves what
   it replaces before its first write, then defines `merge-gate` (default
   `owner`), then makes the `chuck gate` ruleset, and only then retargets the

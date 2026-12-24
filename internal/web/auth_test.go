@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -34,12 +35,16 @@ type fakeGitHub struct {
 	labelStatus int
 	// revoked records each token revoked with the client's credentials.
 	revoked []string
+	// holdRevoke, if set, makes a revoke wait until it is closed.
+	holdRevoke chan struct{}
 }
 
 type fakeCode struct {
 	challenge string
 	userID    int64
 	used      bool
+	// client is the App the code was issued to; empty is chuck's ("cid").
+	client string
 }
 
 func (f *fakeGitHub) issue(code, challenge string, userID int64) {
@@ -49,18 +54,22 @@ func (f *fakeGitHub) issue(code, challenge string, userID int64) {
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodDelete && f.holdRevoke != nil {
+		<-f.holdRevoke
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch r.URL.Path {
 	case "/login/oauth/access_token":
 		f.exchanges++
 		_ = r.ParseForm()
-		if r.PostForm.Get("client_id") != "cid" || r.PostForm.Get("client_secret") != "csecret" {
+		id := r.PostForm.Get("client_id")
+		if secret := map[string]string{"cid": "csecret", "setup-cid": "setup-secret"}[id]; secret == "" || r.PostForm.Get("client_secret") != secret {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "incorrect_client_credentials"})
 			return
 		}
 		c, ok := f.codes[r.PostForm.Get("code")]
-		if !ok || c.used {
+		if !ok || c.used || cmp.Or(c.client, "cid") != id {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "bad_verification_code"})
 			return
 		}
@@ -79,8 +88,12 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": c.userID, "login": "u" + tok})
-	case "/applications/cid/token":
-		if u, p, ok := r.BasicAuth(); r.Method != http.MethodDelete || !ok || u != "cid" || p != "csecret" {
+	case "/applications/cid/token", "/applications/setup-cid/token":
+		want := "cid csecret"
+		if strings.Contains(r.URL.Path, "setup-cid") {
+			want = "setup-cid setup-secret"
+		}
+		if u, p, ok := r.BasicAuth(); r.Method != http.MethodDelete || !ok || u+" "+p != want {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

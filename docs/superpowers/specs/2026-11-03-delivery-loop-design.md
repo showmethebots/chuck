@@ -844,6 +844,14 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
   approval applied as the session's user. It is never stored or logged.
   `PageCSP`'s `form-action` names `https://github.com`, since browsers
   apply it to the redirect a form's `POST` follows.
+- A setup apply from the dashboard is a step-up of the same shape (#114),
+  to the `chuck-setup` App instead of chuck's: the pending apply is held
+  in memory under its own cookie, `__Host-chuck_setup`, `/oauth/callback`
+  takes it only from the session that pressed, and it runs only if
+  `GET /user` names that person. The token is revoked when the apply ends.
+  The apply does not stop with the request; it stops after 5 minutes or
+  when chuck shuts down. No page starts one yet (#116). chuck has no
+  passkey of its own: the step-up is GitHub's sign-in.
 - Every mutating route is `POST`, checks the session's CSRF token from a
   hidden field, records `actor`. `/logout` revokes. Failed logins are
   logged with IP; the callback is rate-limited to 10 a minute per client (an IPv4

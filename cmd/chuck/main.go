@@ -338,6 +338,12 @@ func newDashboard(c *config.Chuck, getenv func(string) string, store *memory.Sto
 		Store: store, Actions: eng, Issues: eng, Log: log, IssueAuthors: r.IssueAuthors,
 		MonthlyCapUSD: r.Spend.MonthlyUSD, PerRepoCapUSD: r.Spend.PerRepoMonthlyUSD,
 	}
+	// Resolved from c: Resolve's copy leaves setup_app out.
+	if sc, err := c.ResolveSetupApp(getenv); err != nil {
+		log.Info("dashboard setup off", "why", err.Error())
+	} else {
+		auth.Setup = newSetupApp(sc)
+	}
 	log.Info("dashboard on", "oauth_app", r.Apps[0].Owner)
 	return auth, pages
 }

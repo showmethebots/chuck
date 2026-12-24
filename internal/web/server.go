@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -54,7 +55,12 @@ func (d *Server) Run(ctx context.Context, ln net.Listener) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer stopJobs()
-	for _, job := range d.Background {
+	jobs := d.Background
+	if d.Auth != nil {
+		// A setup apply revokes its token before the process exits.
+		jobs = append(slices.Clip(jobs), d.Auth.drainSetups)
+	}
+	for _, job := range jobs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
