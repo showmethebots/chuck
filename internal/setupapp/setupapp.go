@@ -233,8 +233,8 @@ func (a *App) oauth(ctx context.Context, path string, form url.Values, out any) 
 	return nil
 }
 
-// revoke deletes token. It authenticates as the App's OAuth client, which
-// is the one thing the client secret is for here.
+// revoke deletes token. It authenticates as the App's OAuth client, as
+// webToken does to trade a sign-in code.
 func (a *App) revoke(ctx context.Context, token string) error {
 	if err := a.configured(); err != nil {
 		return err
