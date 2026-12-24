@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"strings"
 	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
@@ -100,14 +101,38 @@ type Repo struct {
 	Builders []config.Builder
 }
 
-// builderByBot is the builder whose bot user is id.
-func (r Repo) builderByBot(id int64) (config.Builder, bool) {
+// builderFor is the builder whose bot user is id and, when that bot
+// carries several builders (one App shared by many, told apart by branch
+// prefix), whose branch_prefix holds ref, the PR's head branch. With one
+// builder on the bot it is that builder whatever ref is, so the handoff's
+// own branch check names a wrong branch.
+func (r Repo) builderFor(id int64, ref string) (config.Builder, bool) {
+	var on []config.Builder
 	for _, b := range r.Builders {
 		if id > 0 && b.BotID == id {
+			on = append(on, b)
+		}
+	}
+	if len(on) == 1 {
+		return on[0], true
+	}
+	for _, b := range on {
+		if b.BranchPrefix != "" && strings.HasPrefix(ref, b.BranchPrefix) && ref != b.BranchPrefix {
 			return b, true
 		}
 	}
 	return config.Builder{}, false
+}
+
+// isBuilderNamed reports whether id is the bot user of the builder named
+// name: the one chuck's own record assigned.
+func (r Repo) isBuilderNamed(id int64, name string) bool {
+	for _, b := range r.Builders {
+		if id > 0 && name != "" && b.BotID == id && b.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (r Repo) isHuman(id int64) bool {

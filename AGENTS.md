@@ -8,6 +8,14 @@ agent is retired. This file records the conventions the code already
 depends on. A loop invariant is added here by the change that makes it
 true, not before.
 
+This file and `.claude/project-profile.md` are risk paths in chuck's own
+loop (`.claude/loop.json`), so a pull request that changes either waits for
+Clark. Update them in the same change when a rule, check, dependency, review
+focus item, trust boundary or known gap they record is added, made more exact
+or changed, and only then: what a feature built goes in the README. When a
+change makes a sentence here false that records no rule (a status line),
+delete it rather than rewrite it.
+
 ## Invariants
 
 - **Config decoding is strict.** Config files decode with

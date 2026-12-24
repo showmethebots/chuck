@@ -25,17 +25,21 @@ apps:
 
 # Builder Apps that open pull requests chuck then reviews and delivers
 # (#73); see config/README.md. smtb-builder is the one App every builder
-# minion shares (Tinker, Usher). chuck labels what it assigns
-# builder:<name>, the label that builder's queue reads, and refuses an App
-# listed twice, so the shared App is one entry, named after the one builder
-# on it that is in a loop: Usher, under its builders/usher/ branches. A
-# repo's loop.json names usher to staff the repo. Not self_start: the
-# shared key reaches more than one builder.
+# minion shares, so each builder is its own entry with the same app_id and
+# bot_id, told apart by its branch_prefix: a handoff counts for the
+# builder whose prefix holds the PR's branch. chuck labels what it assigns
+# builder:<name>, the label that builder's queue reads. A repo's loop.json
+# names the builder that staffs it: usher on docket, tinker on chuck. None
+# self_start: the shared key reaches more than one builder.
 builders:
   - name: usher
     app_id: 6176877 # smtb-builder
     bot_id: 368075152 # smtb-builder[bot]
     branch_prefix: builders/usher/
+  - name: tinker
+    app_id: 6176877 # smtb-builder
+    bot_id: 368075152 # smtb-builder[bot]
+    branch_prefix: builders/tinker/
 
 # The chuck-setup App (#114), which sets repos up as the person who asks.
 # chuck holds no app id or private key for it, only what their sign-in and

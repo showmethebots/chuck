@@ -510,7 +510,9 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   for `loop:*`.
 - **A handoff counts only when all of these hold**, checked in
   `Transition` from the webhook and `Facts`: (a `self_start` builder is the one exception to the issue being `building` and assigned: see "Self-started work") the sender id is the bot id
-  of a builder in `config/chuck.yaml`; that builder is the one in
+  of a builder in `config/chuck.yaml` (when one App carries several
+  builders, the one whose `branch_prefix` holds the PR's head branch);
+  that builder is the one in
   `items.builder` for the issue; the issue is in `building` (first
   handoff) or its PR is in `changes-requested` (later rounds); the PR's
   head branch is under that builder's `branch_prefix` and in the same

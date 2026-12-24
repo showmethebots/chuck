@@ -1,5 +1,11 @@
 # Project profile
 
+What the shared skills know about this repo. This file is a risk path, so a
+change to it waits for Clark. Update it in the same change when a rule, check,
+dependency, review focus item, trust boundary or known gap it records is
+added, made more exact or changed, and only then: what a feature built goes in
+the README.
+
 ## Rules source
 
 `AGENTS.md`. `CLAUDE.md` only imports it (`@AGENTS.md`). The design specs in
@@ -91,7 +97,7 @@ make skills-check
   loses or forks the only copy of chuck's state.
 - A change against the delivery loop spec's security rules (who can set
   `chuck/loop`, what a worker token carries, whose text reaches a prompt)
-  is the critical failure once the loop lands, even before `AGENTS.md`
+  is the critical failure, even before `AGENTS.md`
   records the rule.
 - A change to the config schema has to land with matching validation and
   tests, and `make validate` has to keep passing on the shipped `config/`.
@@ -135,9 +141,11 @@ Lean author: `smtb-builder[bot]`
 Lean fix cap: 5
 Full fix cap: 3
 
-A builder (Tinker) runs a lean review on each head before the full pr-review
-and posts it as the shared builder App, `smtb-builder[bot]`, which is not a
-trusted author here, so it is named. The lean cap ends lean rounds only; the
+Tinker builds here in chuck's own loop (`.claude/loop.json`): it hands each
+PR to chuck's review and runs no review of its own, and chuck counts its own
+rounds (`limits.review_rounds`). The caps below apply to a PR reviewed outside
+the loop. A builder's lean review would be posted as the shared builder App,
+`smtb-builder[bot]`, which is not a trusted author here, so it is named. The lean cap ends lean rounds only; the
 full review keeps its own 3 fix commits, so lean rounds can never spend it. A
 PR with no lean rounds (a Claude thread's, or Clark's own) has only the full
 cap, so it now stops at 3 review-driven fix commits where it used to have 5.
@@ -247,8 +255,7 @@ its author the builder's `bot_id`, its head in this repository under
 `branch_prefix`, its base the `default_branch`, and its body still
 closing its issue (whether the body also closes another loop issue is not
 checked again). Once `review_rounds` reviews have run, marking it ready
-again sends it to `needs-human` instead. Later parts of #73 (builder
-pushes, retargets, nudges) extend this as they land. Comments chuck posts
+again sends it to `needs-human` instead. Comments chuck posts
 can quote a worker's words, so it defuses `@` mentions and escapes the
 hidden-marker opener in them. No stage prompt carries comment text: with
 build and sweep gone (#73) chuck passes no feedback to a worker, and no
@@ -290,7 +297,7 @@ until then deliveries are stored as handled and nothing acts on them. The loop's
 per worker run, the `chuck/loop` status only chuck can set, the Claude
 proxy, the `humans` allowlist for dashboard logins, labels and approvals) is
 in the spec's "Identities", "Who can merge", "The Claude proxy" and
-"Trusted text" sections, and this model is rewritten as each piece lands.
+"Trusted text" sections.
 
 ## Trust boundary
 
