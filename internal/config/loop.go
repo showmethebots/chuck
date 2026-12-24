@@ -110,10 +110,10 @@ var (
 	e2eRe    = regexp.MustCompile(`^(npx playwright|node)( |$)`)
 	modelRe  = regexp.MustCompile(`^claude-[a-z0-9-]+$`)
 	branchRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	// labelRe is the label names "labels" may pin; the schema's agrees.
+	labelRe = regexp.MustCompile(`^(builder:[a-z][a-z0-9-]{0,39}|priority:p[0-3])$`)
 	// egressRe is the shape of an egress entry, the same as the schema's
 	// pattern; egress.ParseAllowlist then checks the port's range.
-	// labelRe is the label names "labels" may pin; the schema's agrees.
-	labelRe  = regexp.MustCompile(`^(builder:[a-z][a-z0-9-]{0,39}|priority:p[0-3])$`)
 	egressRe = regexp.MustCompile(`^(\*\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+|[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*)\.?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$`)
 )
 
