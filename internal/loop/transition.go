@@ -416,7 +416,7 @@ func (t *txn) handoff(item *Item, w WebhookInput) {
 		t.skip("opened as a draft; ready for review is the handoff")
 		return
 	}
-	b, ok := t.repo.builderByBot(w.SenderID)
+	b, ok := t.repo.builderFor(w.SenderID, headRef(t.f.PR))
 	if !ok {
 		t.skip("not sent by a builder")
 		return
@@ -506,6 +506,15 @@ func (t *txn) selfStart(b config.Builder, w WebhookInput) {
 	t.res.Changes[len(t.res.Changes)-1].Builder = b.Name
 }
 
+// headRef is the PR's head branch as GitHub returned it, or "" when it
+// could not be read.
+func headRef(pr *PRFacts) string {
+	if pr == nil {
+		return ""
+	}
+	return pr.HeadRef
+}
+
 // prChecks are the handoff checks on the PR itself, the same for the
 // first handoff and every later round: what is wrong, or nothing.
 func (t *txn) prChecks(w WebhookInput, b config.Builder, pr *PRFacts, issue int) []string {
@@ -543,7 +552,7 @@ func (t *txn) laterRound(item *Item, w WebhookInput) {
 		t.skip("PR is already in the loop (%s)", item.State)
 		return
 	}
-	b, ok := t.repo.builderByBot(w.SenderID)
+	b, ok := t.repo.builderFor(w.SenderID, headRef(t.f.PR))
 	if !ok {
 		t.skip("not sent by a builder")
 		return
@@ -594,8 +603,7 @@ func (t *txn) invalidateReview(item *Item, w WebhookInput, human bool) {
 		return
 	}
 	humanPush := human && w.Action == "synchronize"
-	b, builder := t.repo.builderByBot(w.SenderID)
-	assigned := builder && b.Name == item.Builder
+	assigned := t.repo.isBuilderNamed(w.SenderID, item.Builder)
 	switch {
 	case item.State == StateNeedsHuman && w.Action == "synchronize" && w.SHA != "" &&
 		t.f.UnattributedHead != "" && t.f.PR != nil && t.f.PR.Open && w.SHA == t.f.PR.HeadSHA:

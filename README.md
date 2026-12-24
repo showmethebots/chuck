@@ -13,16 +13,12 @@ transition between stages is decided by ordinary Go code, never by a model.
 The idea in one line: **agents do the work, code decides what happens next,
 and a person approves anything risky.**
 
-> **Status: under construction.** The design is settled and the core is
-> built and tested: config, state store, the transition engine, stage
-> prompts and verdict schemas, the GitHub client with a hardened webhook
-> receiver, the executor and tick that drive it, and the worker launcher
-> with its run API, watcher and Claude proxy, the chuck-worker entrypoint,
-> and the dashboard behind a GitHub login. What is left to run it end to
-> end is standing up the workers app, so chuck does not yet move real issues. Progress is
-> tracked on [issue #17](https://github.com/showmethebots/chuck/issues/17).
-> Production today serves `/healthz` and stores signed GitHub webhook
-> deliveries; the loop and the dashboard stay off until their secrets are set.
+> **Status: in use on its first repos.** The loop runs in production on
+> `showmethebots/docket`, where the Usher builder minion builds, and on
+> chuck's own repo, where the Tinker builder minion builds
+> (`.claude/loop.json`). Both are merge-only: chuck reviews each pull request
+> and merges what its gate allows. On chuck itself every pull request still
+> needs Clark's approval for now (its `CODEOWNERS` owns every path).
 
 ## Why
 

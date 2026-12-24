@@ -297,16 +297,25 @@ func (c *Chuck) validateIssueAuthors(p *problems, humans map[int64]bool) {
 	}
 }
 
-// validateBuilders checks builders: every id is a positive number listed
-// once and no bot is also a human (a builder's comment must never count
-// as a person's), and every branch prefix is a branch path ending in "/"
-// that overlaps no other builder's, so a branch
-// names at most one writer.
+// validateBuilders checks builders: every id is a positive number, no
+// bot is also a human (a builder's comment must never count as a
+// person's), and every branch prefix is a branch path ending in "/" that
+// overlaps no other builder's, so a branch names at most one writer. One
+// App may carry several builders (the minions share smtb-builder): the
+// branch prefix tells them apart, so an App listed twice must name the
+// same bot user each time, and none of its builders may self_start, since
+// its key reaches more than one builder.
 func (c *Chuck) validateBuilders(p *problems, humans map[int64]bool) {
 	if len(c.Builders) > MaxBuilders {
 		p.add("builders: at most %d, got %d", MaxBuilders, len(c.Builders))
 	}
-	names, apps, bots := map[string]bool{}, map[int64]bool{}, map[int64]bool{}
+	names := map[string]bool{}
+	botOf, appOf, uses := map[int64]int64{}, map[int64]int64{}, map[int64]int{}
+	for _, b := range c.Builders {
+		if b.AppID > 0 {
+			uses[b.AppID]++
+		}
+	}
 	for i, b := range c.Builders {
 		at := fmt.Sprintf("builders[%d]", i)
 		if !builderNameRe.MatchString(b.Name) {
@@ -317,19 +326,32 @@ func (c *Chuck) validateBuilders(p *problems, humans map[int64]bool) {
 		names[b.Name] = true
 		if b.AppID <= 0 {
 			p.add("%s.app_id: want a GitHub App id, got %d", at, b.AppID)
-		} else if apps[b.AppID] {
-			p.add("%s.app_id: %d is listed twice", at, b.AppID)
+		} else if bot, seen := botOf[b.AppID]; seen && bot != b.BotID {
+			p.add("%s.app_id: %d is listed before with bot_id %d; an App has one bot user", at, b.AppID, bot)
 		}
-		apps[b.AppID] = true
 		switch {
 		case b.BotID <= 0:
 			p.add("%s.bot_id: want the numeric id of the App's bot user, got %d", at, b.BotID)
-		case bots[b.BotID]:
-			p.add("%s.bot_id: %d is listed twice", at, b.BotID)
 		case humans[b.BotID]:
 			p.add("%s.bot_id: %d is also in humans; a builder is never a person", at, b.BotID)
+		default:
+			if app, seen := appOf[b.BotID]; seen && app != b.AppID {
+				p.add("%s.bot_id: %d is listed before with app_id %d; a bot user belongs to one App", at, b.BotID, app)
+			}
 		}
-		bots[b.BotID] = true
+		if b.AppID > 0 {
+			if _, seen := botOf[b.AppID]; !seen {
+				botOf[b.AppID] = b.BotID
+			}
+		}
+		if b.BotID > 0 {
+			if _, seen := appOf[b.BotID]; !seen {
+				appOf[b.BotID] = b.AppID
+			}
+		}
+		if b.SelfStart && uses[b.AppID] > 1 {
+			p.add("%s.self_start: App %d carries more than one builder, so its key reaches more than one; a shared App never self-starts", at, b.AppID)
+		}
 		if !validBranchPrefix(b.BranchPrefix) {
 			p.add("%s.branch_prefix: want a branch path ending in \"/\", like \"tinker/\", got %q", at, b.BranchPrefix)
 			continue

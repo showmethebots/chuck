@@ -430,9 +430,10 @@ Build and sweep are removed, not kept for repos with no builder (Clark,
 in a repo that names none waits in `unstaffed`, and the dashboard names
 the repo: that is the signal it needs a builder, and Clark decides
 whether to stand one up (tracked in showmethebots/minions#59). Builders
-start on a demo repo; chuck's own repo keeps today's flow (Tinker plus
-fresh-review threads, outside the loop) until the handoff has run
-cleanly there.
+started on Docket (Usher). chuck's own repo joined after the handoff ran
+cleanly there (#136): Tinker builds it in the loop, and every PR there
+still needs Clark's approval through `CODEOWNERS` until its gate is
+flipped to chuck's.
 
 #### Handoff
 
@@ -510,7 +511,9 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   for `loop:*`.
 - **A handoff counts only when all of these hold**, checked in
   `Transition` from the webhook and `Facts`: (a `self_start` builder is the one exception to the issue being `building` and assigned: see "Self-started work") the sender id is the bot id
-  of a builder in `config/chuck.yaml`; that builder is the one in
+  of a builder in `config/chuck.yaml` (when one App carries several
+  builders, the one whose `branch_prefix` holds the PR's head branch);
+  that builder is the one in
   `items.builder` for the issue; the issue is in `building` (first
   handoff) or its PR is in `changes-requested` (later rounds); the PR's
   head branch is under that builder's `branch_prefix` and in the same
@@ -1112,9 +1115,11 @@ merge"). Every prod promotion goes through `awaiting-prod-approval`.
 Add the other demos, each with a builder. Cross-repo WIP and cost
 budgets if they start to matter.
 
-chuck's own repo joins only after the handoff has run cleanly on a demo,
-and until then keeps today's flow: Tinker plus fresh-review threads,
-merged by Clark.
+chuck's own repo joined once the handoff had run cleanly on Docket
+(#136), with Tinker as its builder. Its `CODEOWNERS` still owns every path,
+so Clark approves each PR until a Tinker PR has run clean through the loop
+and the gate is flipped to chuck's, with chuck's `loop.json` risk paths
+still held for him.
 
 ### Metrics on the dashboard
 

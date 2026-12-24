@@ -340,10 +340,10 @@ builders:
 		`builders[0].branch_prefix: want a branch path`,
 		`builders[1].bot_id: 1234567 is also in humans`,
 		`builders[2].name: "twin" is listed twice`,
-		`builders[2].app_id: 5 is listed twice`,
+		`builders[2].app_id: 5 is listed before with bot_id 1234567`,
 		`builders[3].branch_prefix: "a/b/" overlaps builders[2]'s "a/"`,
 		`builders[4].branch_prefix: want a branch path`,
-		`builders[5].bot_id: 77 is listed twice`,
+		`builders[5].bot_id: 77 is listed before with app_id 5`,
 		`builders[5].branch_prefix: want a branch path`,
 		`builders[6].branch_prefix: want a branch path`,
 	} {
@@ -378,6 +378,48 @@ issue_authors: [0, 343315853, 343315853, 1234567, 77]
 	}
 	if strings.Contains(err.Error(), "issue_authors[1]") {
 		t.Errorf("a good id was refused:\n%v", err)
+	}
+}
+
+func TestOneAppCarriesSeveralBuilders(t *testing.T) {
+	shared := `
+builders:
+  - {name: usher, app_id: 5, bot_id: 77, branch_prefix: builders/usher/}
+  - {name: tinker, app_id: 5, bot_id: 77, branch_prefix: builders/tinker/}
+`
+	c, err := ParseChuck([]byte(validChuck + shared))
+	if err != nil {
+		t.Fatalf("one App under two names, apart by prefix: %v", err)
+	}
+	if err := c.CheckLoop(&Loop{Builders: []string{"tinker"}}); err != nil {
+		t.Errorf("a loop naming one of them: %v", err)
+	}
+	for name, bad := range map[string]struct{ yaml, want string }{
+		"same prefix": {`
+builders:
+  - {name: usher, app_id: 5, bot_id: 77, branch_prefix: builders/}
+  - {name: tinker, app_id: 5, bot_id: 77, branch_prefix: builders/tinker/}
+`, `builders[1].branch_prefix: "builders/tinker/" overlaps builders[0]'s "builders/"`},
+		"another bot": {`
+builders:
+  - {name: usher, app_id: 5, bot_id: 77, branch_prefix: builders/usher/}
+  - {name: tinker, app_id: 5, bot_id: 78, branch_prefix: builders/tinker/}
+`, `builders[1].app_id: 5 is listed before with bot_id 77`},
+		"another App": {`
+builders:
+  - {name: usher, app_id: 5, bot_id: 77, branch_prefix: builders/usher/}
+  - {name: tinker, app_id: 6, bot_id: 77, branch_prefix: builders/tinker/}
+`, `builders[1].bot_id: 77 is listed before with app_id 5`},
+		"self_start": {`
+builders:
+  - {name: usher, app_id: 5, bot_id: 77, branch_prefix: builders/usher/}
+  - {name: tinker, app_id: 5, bot_id: 77, branch_prefix: builders/tinker/, self_start: true}
+`, `builders[1].self_start: App 5 carries more than one builder`},
+	} {
+		_, err := ParseChuck([]byte(validChuck + bad.yaml))
+		if err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, bad.want)
+		}
 	}
 }
 
