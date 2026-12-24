@@ -34,7 +34,8 @@ of the model's hands:
 
 - A worker can only *report*. It never changes labels, merges or deploys.
 - The merge gate is a commit status (`chuck/loop`) that only chuck can
-  set, required by the repo's branch ruleset with no bypass actors.
+  set, required by a branch ruleset that no App can bypass. The one bypass
+  allowed is a repository admin's, to merge a pull request.
 - A pull request merges with no person only when a fresh review of its
   exact head is clean and facts code can check agree: it touches no risk
   path (migrations, dependencies, CI, the loop's own config), the review's
@@ -108,7 +109,8 @@ documents are current and which are history.
 separate from chuck's own App, which keeps its narrow permissions. chuck
 uses it only as the person who asks, with their user access token, which is
 held in memory for one apply and revoked when the apply ends. chuck never
-holds a private key for it. The commands that use it are not built yet.
+holds a private key for it. `chuck repo org-setup` (below) is the one command
+that uses it so far.
 
 Create and install it once, as an owner of the organization:
 
@@ -131,10 +133,39 @@ Create and install it once, as an owner of the organization:
    `setup_app` in `config/chuck.yaml` names. The loop does not wait for
    them.
 
+### Set up the org
+
+Once per organization, as an owner, with `CHUCK_SETUP_CLIENT_ID`,
+`CHUCK_SETUP_CLIENT_SECRET` and chuck's App id in the environment:
+
+```sh
+chuck repo org-setup showmethebots                              # the plan; changes nothing
+chuck repo org-setup --apply --code-owner <login> showmethebots  # makes the changes
+```
+
+It signs you in with a device code and revokes that sign-in when it ends.
+In this order, it defines the org property `merge-gate` (`owner` or `chuck`,
+default `owner`, set by org owners only), creates the org ruleset
+`chuck gate` for repos set to `chuck`, and retargets the owner-reviewed
+ruleset from its list of repo names to `merge-gate=owner`. The plan names
+the repos that ruleset does not bind today and will, and apart from them any
+its branch condition may not match. Nothing else in that
+ruleset changes. Before the first write, what the writes replace is saved to
+a JSON file in `--state-dir`, so a ruleset can be put back. Then `doctor`
+reads, through `gh`, each repo whose effective rules changed. A second run
+changes nothing.
+
+`chuck gate` requires code-owner review with 0 approvals, the CI job `ci`
+(`--ci-job`) from GitHub Actions and `chuck/loop` from chuck's App, and
+blocks deletion and force push. Rules and required checks you add to it
+stay on a later run. So give the same `--ci-job` each time: a run with
+another name requires both until you remove the old one. Repository admins, and nobody else, may
+merge a pull request past it; `doctor` accepts that one bypass.
+
 ## Layout
 
 ```text
-cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96)
+cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96), `repo org-setup` (one-time org gates; #114)
 cmd/chuck-worker/   the worker image's entrypoint: spec, token, clone, claude, verdict
 internal/config/    config/chuck.yaml and per-repo .claude/loop.json: strict decoding, validation
 internal/doctor/    `chuck repo doctor`: the read-only readiness checks, one row each, through a Reader (gh today)
@@ -142,7 +173,7 @@ internal/loop/      the pure Transition function, stage prompts and verdict sche
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist
 internal/memory/    SQLite state (WAL, embedded migrations)
-internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest (#114)
+internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)

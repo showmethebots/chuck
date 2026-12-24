@@ -42,6 +42,9 @@ const (
 // source of a check run.
 const githubActionsAppID = 15368
 
+// adminRoleID is GitHub's repository admin role.
+const adminRoleID = 5
+
 // LoopContext is the commit status the chuck-gated merge gate requires.
 const LoopContext = "chuck/loop"
 

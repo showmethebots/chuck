@@ -617,6 +617,19 @@ func TestTagLockGapsAndGateBypass(t *testing.T) {
 	if got := status(Run(context.Background(), f, o), row); got != Review {
 		t.Errorf("owner-reviewed with a bypass actor: %s", got)
 	}
+	// org-setup's one bypass passes the chuck gate, and only that gate.
+	f[gate] = strings.Replace(gateRuleset, `"bypass_actors":[]`, `"bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"pull_request"}]`, 1)
+	if got := status(Run(context.Background(), f, opts(t)), row); got != Pass {
+		t.Errorf("chuck-gated with the admin bypass: %s", got)
+	}
+	for _, r := range Run(context.Background(), f, opts(t)).Rows {
+		if r.Check == row && !strings.Contains(r.Detail, "repository admins may") {
+			t.Errorf("the pass hides the bypass: %q", r.Detail)
+		}
+	}
+	if got := status(Run(context.Background(), f, o), row); got != Review {
+		t.Errorf("owner-reviewed with the admin bypass: %s", got)
+	}
 	f[gate] = strings.Replace(gateRuleset, `,
  "bypass_actors":[]`, "", 1)
 	if got := status(Run(context.Background(), f, opts(t)), row); got != Review {
@@ -675,6 +688,30 @@ func TestChuckGateOwnsTheLiveCodeowners(t *testing.T) {
 			if got := status(Run(context.Background(), f, opts(t)), "CODEOWNERS gate paths"); got != tc.want {
 				t.Errorf("%s %q: %s, want %s", loc, tc.content, got, tc.want)
 			}
+		}
+	}
+}
+
+// The chuck gate `chuck repo org-setup` makes lets admins merge a pull
+// request past it, and nothing else does (#114).
+func TestAdminPullRequestBypass(t *testing.T) {
+	for _, tc := range []struct {
+		actors string
+		want   bool
+	}{
+		{`[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"pull_request"}]`, true},
+		{`[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]`, false},
+		{`[{"actor_id":4,"actor_type":"RepositoryRole","bypass_mode":"pull_request"}]`, false},
+		{`[{"actor_id":5,"actor_type":"Integration","bypass_mode":"pull_request"}]`, false},
+		{`[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"pull_request"},{"actor_id":7,"actor_type":"Integration","bypass_mode":"pull_request"}]`, false},
+		{`[]`, false},
+	} {
+		var rs ruleset
+		if err := json.Unmarshal([]byte(`{"bypass_actors":`+tc.actors+`}`), &rs); err != nil {
+			t.Fatal(err)
+		}
+		if got := adminPullRequestsOnly(rs); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.actors, got, tc.want)
 		}
 	}
 }

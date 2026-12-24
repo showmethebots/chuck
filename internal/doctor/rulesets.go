@@ -29,8 +29,9 @@ type ruleset struct {
 	// for a caller without write access to the ruleset. That is not the
 	// same as an empty list.
 	BypassActors *[]struct {
-		ActorID   int64  `json:"actor_id"`
-		ActorType string `json:"actor_type"`
+		ActorID    int64  `json:"actor_id"`
+		ActorType  string `json:"actor_type"`
+		BypassMode string `json:"bypass_mode"`
 	} `json:"bypass_actors"`
 }
 
@@ -230,11 +231,29 @@ func (r *run) checkMergeGate() {
 	}
 }
 
+// adminPullRequestsOnly says whether rs lets through only repository
+// admins, and only to merge a pull request: the one bypass `chuck repo
+// org-setup` gives the chuck gate (#114). No App has that role by being an
+// App, so chuck and its builders stay bound.
+func adminPullRequestsOnly(rs ruleset) bool {
+	if rs.BypassActors == nil || len(*rs.BypassActors) == 0 {
+		return false
+	}
+	for _, a := range *rs.BypassActors {
+		if a.ActorType != "RepositoryRole" || a.ActorID != adminRoleID || a.BypassMode != "pull_request" {
+			return false
+		}
+	}
+	return true
+}
+
 // checkGateBypass looks for anyone let through the default branch's
-// rulesets. The delivery loop's ruleset lists no bypass actor, so that
-// chuck's App is bound too; under the owner-reviewed gate a person decides.
+// rulesets. A chuck-gated ruleset may let only admins through, on a pull
+// request, so that chuck's App is bound; under the owner-reviewed gate a
+// person decides.
 func (r *run) checkGateBypass(c string) {
 	var listed, hidden []string
+	admins := ""
 	for _, rs := range r.sets {
 		if !r.applies(rs, "branch", r.defaultRef()) {
 			continue
@@ -242,6 +261,8 @@ func (r *run) checkGateBypass(c string) {
 		switch {
 		case rs.BypassActors == nil:
 			hidden = append(hidden, fmt.Sprintf("%q", rs.Name))
+		case r.gate == GateChuck && adminPullRequestsOnly(rs):
+			admins = "no App can bypass; repository admins may, to merge a pull request"
 		case len(*rs.BypassActors) > 0:
 			listed = append(listed, fmt.Sprintf("%q", rs.Name))
 		}
@@ -255,7 +276,7 @@ func (r *run) checkGateBypass(c string) {
 	case len(hidden) > 0:
 		r.add(c, Review, "GitHub hides the bypass list from a caller without write access to the ruleset: "+strings.Join(hidden, ", "), FixAdmin)
 	default:
-		r.pass(c, "")
+		r.pass(c, admins)
 	}
 }
 

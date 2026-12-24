@@ -170,6 +170,11 @@ true, not before.
   app id or a private key (`TestCannotMintInstallationTokens`,
   `TestSetupAppHoldsNoKey`). The token is never stored, and
   `setupapp.App.Apply` revokes it however the apply ends.
+- **Org setup never leaves a repo without a gate.** `orgsetup` saves what
+  it replaces before its first write, then defines `merge-gate` (default
+  `owner`), then makes the `chuck gate` ruleset, and only then retargets the
+  owner-reviewed ruleset, sending its conditions alone
+  (`TestPlanApplyAndRunAgain`, `TestStopsAtTheFirstFailure`).
 - **A dashboard approval is the person's own label.** Approve criteria
   never approves on chuck's App's word: it adds `loop:ready` with the
   pressing person's user token from a fresh sign-in to chuck's App

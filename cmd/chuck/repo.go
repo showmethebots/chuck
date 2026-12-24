@@ -19,11 +19,16 @@ var doctorReader doctor.Reader = doctor.GH{}
 
 // runRepo is `chuck repo <subcommand>`.
 func runRepo(ctx context.Context, args []string, getenv func(string) string, configDir string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "doctor" {
-		_, _ = fmt.Fprintln(stderr, "usage: chuck repo doctor [flags] owner/repo")
-		return 2
+	if len(args) > 0 {
+		switch args[0] {
+		case "doctor":
+			return runDoctor(ctx, args[1:], getenv, configDir, stdout, stderr)
+		case "org-setup":
+			return runOrgSetup(ctx, args[1:], getenv, configDir, stdout, stderr)
+		}
 	}
-	return runDoctor(ctx, args[1:], getenv, configDir, stdout, stderr)
+	_, _ = fmt.Fprintln(stderr, "usage: chuck repo doctor [flags] owner/repo\n       chuck repo org-setup [flags] org")
+	return 2
 }
 
 const doctorUsage = `usage: chuck repo doctor [flags] owner/repo
@@ -44,8 +49,8 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	owner, repo, ok := strings.Cut(fs.Arg(0), "/")
-	if fs.NArg() != 1 || !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+	owner, repo, ok := cutRepo(fs.Arg(0))
+	if fs.NArg() != 1 || !ok {
 		fs.Usage()
 		return 2
 	}
@@ -80,6 +85,12 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 		return 1
 	}
 	return 0
+}
+
+// cutRepo splits "owner/repo".
+func cutRepo(full string) (owner, repo string, ok bool) {
+	owner, repo, ok = strings.Cut(full, "/")
+	return owner, repo, ok && owner != "" && repo != "" && !strings.Contains(repo, "/")
 }
 
 // chuckAppID is the App id config/chuck.yaml lists for owner, resolved
