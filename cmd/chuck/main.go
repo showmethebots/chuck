@@ -230,6 +230,8 @@ func runServer(ctx context.Context, log *slog.Logger, getenv func(string) string
 	srv.Auth, srv.Pages = newDashboard(chuckCfg, getenv, store, eng, log)
 	if srv.Pages != nil {
 		srv.Integrations = append(srv.Integrations, "dashboard")
+		// A shutdown ends a setup apply so its token is revoked.
+		srv.Auth.Stopping = ctx
 	}
 	if workers != nil {
 		srv.Runs = workers.Handler()
@@ -337,6 +339,12 @@ func newDashboard(c *config.Chuck, getenv func(string) string, store *memory.Sto
 	pages := &web.Pages{
 		Store: store, Actions: eng, Issues: eng, Log: log, IssueAuthors: r.IssueAuthors,
 		MonthlyCapUSD: r.Spend.MonthlyUSD, PerRepoCapUSD: r.Spend.PerRepoMonthlyUSD,
+	}
+	// Resolved from c: Resolve's copy leaves setup_app out.
+	if sc, err := c.ResolveSetupApp(getenv); err != nil {
+		log.Info("dashboard setup off", "why", err.Error())
+	} else {
+		auth.Setup = newSetupApp(sc)
 	}
 	log.Info("dashboard on", "oauth_app", r.Apps[0].Owner)
 	return auth, pages

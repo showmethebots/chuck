@@ -102,10 +102,7 @@ func (a *Auth) beginApproval(w http.ResponseWriter, r *http.Request, rp memory.R
 	a.pending[state] = p
 	a.mu.Unlock()
 
-	http.SetCookie(w, &http.Cookie{
-		Name: stepUpCookie, Value: state, Path: "/",
-		MaxAge: int(stateTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	})
+	setStateCookie(w, stepUpCookie, state)
 	q := url.Values{
 		"client_id":             {a.ClientID},
 		"state":                 {state},
@@ -144,15 +141,8 @@ func (a *Auth) finishApproval(w http.ResponseWriter, r *http.Request) {
 		a.failLogin(w, r, http.StatusTooManyRequests, "approval: rate limited")
 		return
 	}
-	// The session that pressed, still live, still a human.
-	c, err := r.Cookie(sessionCookie)
-	if err != nil || c.Value == "" || subtle.ConstantTimeCompare([]byte(memory.HashToken(c.Value)), []byte(p.sessionHash)) != 1 {
-		a.failLogin(w, r, http.StatusForbidden, "approval: not the session that pressed")
-		return
-	}
-	sess, err := a.Sessions.TouchSession(r.Context(), c.Value, a.now(), SessionTTL)
-	if err != nil || sess.UserID != p.userID || a.IsHuman == nil || !a.IsHuman(sess.UserID) {
-		a.failLogin(w, r, http.StatusForbidden, "approval: session gone or not a human")
+	sess, ok := a.pressingSession(w, r, "approval", p.sessionHash, p.userID)
+	if !ok {
 		return
 	}
 	finish := a.stepUp
@@ -179,6 +169,31 @@ func (a *Auth) finishApproval(w http.ResponseWriter, r *http.Request) {
 	labeled, err := a.labelAs(r.Context(), token, p)
 	a.revoke(r.Context(), token)
 	finish(w, r, sess, p, labeled, err)
+}
+
+// setStateCookie keeps the state of one pending step-up in this browser.
+func setStateCookie(w http.ResponseWriter, name, state string) {
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: state, Path: "/",
+		MaxAge: int(stateTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// pressingSession is the session that pressed, if this request holds it and
+// it is still live and still a human's. Otherwise it has answered the
+// request. what names the step-up in the log.
+func (a *Auth) pressingSession(w http.ResponseWriter, r *http.Request, what, sessionHash string, userID int64) (memory.Session, bool) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || c.Value == "" || subtle.ConstantTimeCompare([]byte(memory.HashToken(c.Value)), []byte(sessionHash)) != 1 {
+		a.failLogin(w, r, http.StatusForbidden, what+": not the session that pressed")
+		return memory.Session{}, false
+	}
+	sess, err := a.Sessions.TouchSession(r.Context(), c.Value, a.now(), SessionTTL)
+	if err != nil || sess.UserID != userID || a.IsHuman == nil || !a.IsHuman(sess.UserID) {
+		a.failLogin(w, r, http.StatusForbidden, what+": session gone or not a human")
+		return memory.Session{}, false
+	}
+	return sess, true
 }
 
 // labelAs checks the token is the session's person, then adds

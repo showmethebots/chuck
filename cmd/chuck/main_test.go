@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -296,6 +297,16 @@ func TestDashboardComesOnWithTheLoop(t *testing.T) {
 	}
 	if srv.Auth.ClientID != "Iv1.x" || srv.Auth.ClientSecret != "secret-value" {
 		t.Errorf("OAuth client %q", srv.Auth.ClientID)
+	}
+	// The setup App is apart: without its variables the dashboard is still on.
+	if srv.Auth.Setup != nil {
+		t.Error("setup App configured without its variables")
+	}
+	withSetup := maps.Clone(full)
+	withSetup["CHUCK_SETUP_CLIENT_ID"], withSetup["CHUCK_SETUP_CLIENT_SECRET"] = "Iv1.setup", "setup-secret"
+	if a, _ := newDashboard(c, env(withSetup), store, eng, log); a == nil || a.Setup == nil ||
+		a.Setup.ClientID != "Iv1.setup" || a.Setup.ClientSecret != "setup-secret" {
+		t.Error("setup App not configured from its variables")
 	}
 	if srv.Pages.Actions != eng {
 		t.Error("presses do not go to the engine")

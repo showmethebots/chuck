@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"io"
@@ -26,6 +27,8 @@ type fake struct {
 	revoked      []string
 	calls        []string
 	revokeStatus int
+	// userID is who GET /user names.
+	userID int64
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +67,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_, _ = io.WriteString(w, `{"login":"someone"}`)
+		_, _ = fmt.Fprintf(w, `{"login":"someone","id":%d}`, f.userID)
 	case "POST /moved":
 		http.Redirect(w, r, "/user", http.StatusMovedPermanently)
 	default:
@@ -312,4 +315,58 @@ func TestApplyPanicReportsFailedRevoke(t *testing.T) {
 		}
 	}()
 	_ = a.Apply(context.Background(), "ghu_t", func(context.Context, *Client) error { panic("boom") })
+}
+
+func TestApplyWeb(t *testing.T) {
+	cases := []struct {
+		name    string
+		token   string
+		userID  int64
+		ran     bool
+		want    string
+		revoked bool
+	}{
+		{name: "the person who pressed", token: `{"access_token":"ghu_t","refresh_token":"ghr_x"}`, userID: 7, ran: true, revoked: true},
+		{name: "someone else", token: `{"access_token":"ghu_t"}`, userID: 8, want: "different person", revoked: true},
+		{name: "no person named", token: `{"access_token":"ghu_t"}`, userID: 0, want: "different person", revoked: true},
+		{name: "code refused", token: `{"error":"bad_verification_code"}`, userID: 7, want: "bad_verification_code"},
+		{name: "no token", token: `{}`, userID: 7, want: "no token"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fake{polls: []string{tc.token}, userID: 7}
+			a, _ := newApp(t, f)
+			ran := false
+			err := a.ApplyWeb(context.Background(), "code", "verifier", tc.userID, func(context.Context, *Client) error {
+				ran = true
+				return nil
+			})
+			if ran != tc.ran {
+				t.Errorf("ran %v", ran)
+			}
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("error %v, want %q", err, tc.want)
+			}
+			if tc.revoked {
+				wantRevoked(t, f)
+			} else if len(f.revoked) != 0 {
+				t.Errorf("revoked %q", f.revoked)
+			}
+		})
+	}
+}
+
+// No sign-in starts, and no code is traded, for a token that could not be
+// revoked.
+func TestWebSignInNeedsTheSecret(t *testing.T) {
+	f := &fake{}
+	a, _ := newApp(t, f)
+	a.ClientSecret = ""
+	if _, err := a.AuthorizeURL("s", "c", "someone"); err == nil {
+		t.Error("AuthorizeURL without a secret")
+	}
+	err := a.ApplyWeb(context.Background(), "code", "verifier", 7, func(context.Context, *Client) error { return nil })
+	if err == nil || len(f.calls) != 0 {
+		t.Errorf("error %v, calls %q", err, f.calls)
+	}
 }

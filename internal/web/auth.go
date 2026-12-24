@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/setupapp"
 )
 
 // Cookie names. The __Host- prefix makes a browser refuse either cookie
@@ -73,6 +74,12 @@ type Auth struct {
 	HTTP *http.Client
 	// Now defaults to time.Now.
 	Now func() time.Time
+	// Setup is the chuck-setup App, for applies made from the dashboard
+	// (setupstepup.go). Nil when it is not configured.
+	Setup *setupapp.App
+	// Stopping, if set, is done when chuck is shutting down; an apply then
+	// ends early and revokes its token.
+	Stopping context.Context
 
 	mu          sync.Mutex
 	windowStart time.Time
@@ -82,6 +89,8 @@ type Auth struct {
 	// (stepup.go). stepUp finishes one; Pages.Mount sets it.
 	pending map[string]pendingApproval
 	stepUp  stepUpFinisher
+	// pendingSetups holds setup presses waiting for theirs, by state.
+	pendingSetups map[string]pendingSetup
 }
 
 type ctxKey struct{}
@@ -224,6 +233,10 @@ func clearCookie(w http.ResponseWriter, name string) {
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	if isStepUp(r) {
 		a.finishApproval(w, r)
+		return
+	}
+	if isSetupStepUp(r) {
+		a.finishSetup(w, r)
 		return
 	}
 	c, err := r.Cookie(stateCookie)

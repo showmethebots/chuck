@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,6 +19,7 @@ func TestManifest(t *testing.T) {
 	}
 	var m struct {
 		Public             bool              `json:"public"`
+		CallbackURLs       []string          `json:"callback_urls"`
 		DefaultPermissions map[string]string `json:"default_permissions"`
 		DefaultEvents      []string          `json:"default_events"`
 		HookAttributes     any               `json:"hook_attributes"`
@@ -41,6 +44,18 @@ func TestManifest(t *testing.T) {
 	if m.Public || len(m.DefaultEvents) != 0 || m.HookAttributes != nil {
 		t.Errorf("want a private App with no events and no webhook, got public %v, events %v, hook %v",
 			m.Public, m.DefaultEvents, m.HookAttributes)
+	}
+	// A dashboard sign-in comes back to the deployed chuck's callback.
+	fly, err := os.ReadFile("../../deploy/fly.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := regexp.MustCompile(`CHUCK_PUBLIC_URL = "([^"]+)"`).FindSubmatch(fly)
+	if public == nil {
+		t.Fatal("deploy/fly.toml names no CHUCK_PUBLIC_URL")
+	}
+	if want := []string{string(public[1]) + "/oauth/callback"}; !slices.Equal(m.CallbackURLs, want) {
+		t.Errorf("callback_urls %q, want %q", m.CallbackURLs, want)
 	}
 	page, err := os.ReadFile("create-app.html")
 	if err != nil {

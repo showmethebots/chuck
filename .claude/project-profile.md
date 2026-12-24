@@ -201,7 +201,11 @@ person (#104): it sends the browser back through the same OAuth client,
 bound to the pressing session by the `__Host-chuck_stepup` cookie, adds
 `loop:ready` with the person's user token only when `GET /user` names
 the same id, and revokes that token before applying the approval. The
-token stays in that request; it is never stored or logged. `cmd/chuck` mounts none of it unless the engine was built, so
+token stays in that request; it is never stored or logged. A setup apply
+(#114) steps up the same way through the `chuck-setup` OAuth client,
+bound by the `__Host-chuck_setup` cookie, and `internal/setupapp` runs it
+only when `GET /user` names the pressing person; no page starts one yet.
+`cmd/chuck` mounts none of it unless the engine was built, so
 every `${VAR}` outside `setup_app`, the OAuth client pair included, resolved.
 
 The repo is public, so its contents, issues, PRs and Actions logs are
