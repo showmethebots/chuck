@@ -368,7 +368,7 @@ func (p *Pages) answered(w http.ResponseWriter, r *http.Request, sess memory.Ses
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-// cancel is Cancel on a run page or in the home page's running list. The
+// cancel is Cancel on a run page or in the running list on /repos. The
 // run is named in the path; Transition refuses it if it is no longer the
 // item's open run.
 func (p *Pages) cancel(w http.ResponseWriter, r *http.Request) {
