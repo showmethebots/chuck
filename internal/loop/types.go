@@ -201,13 +201,13 @@ const (
 	// after a person answered chuck on it from the dashboard (#134): the
 	// answer is already on the issue, in that person's own edit, so intake
 	// reads it and rewrites the criteria. It approves nothing.
-	ActionReintake DashboardAction = "reintake"
-	ActionRunStage      DashboardAction = "run_stage"
-	ActionApproveMerge  DashboardAction = "approve_merge"
-	ActionPromote       DashboardAction = "promote"
-	ActionRequeue       DashboardAction = "requeue"
-	ActionCloseOut      DashboardAction = "close_out"
-	ActionCancelRun     DashboardAction = "cancel_run"
+	ActionReintake     DashboardAction = "reintake"
+	ActionRunStage     DashboardAction = "run_stage"
+	ActionApproveMerge DashboardAction = "approve_merge"
+	ActionPromote      DashboardAction = "promote"
+	ActionRequeue      DashboardAction = "requeue"
+	ActionCloseOut     DashboardAction = "close_out"
+	ActionCancelRun    DashboardAction = "cancel_run"
 )
 
 // DashboardInput is a button press by a logged-in human, or by chuck itself
