@@ -42,7 +42,12 @@ func (a *App) ApplyWeb(ctx context.Context, code, verifier string, userID int64,
 	if err := a.configured(); err != nil {
 		return err
 	}
-	token, err := a.webToken(ctx, code, verifier)
+	// The exchange is not cancelled with ctx: a token GitHub made and chuck
+	// never read could not be revoked. A cancelled ctx then fails the first
+	// call, and the token is revoked.
+	xctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
+	token, err := a.webToken(xctx, code, verifier)
 	if err != nil {
 		return fmt.Errorf("sign-in: %w", err)
 	}

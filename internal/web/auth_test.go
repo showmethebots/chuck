@@ -35,6 +35,8 @@ type fakeGitHub struct {
 	labelStatus int
 	// revoked records each token revoked with the client's credentials.
 	revoked []string
+	// holdRevoke, if set, makes a revoke wait until it is closed.
+	holdRevoke chan struct{}
 }
 
 type fakeCode struct {
@@ -52,6 +54,9 @@ func (f *fakeGitHub) issue(code, challenge string, userID int64) {
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodDelete && f.holdRevoke != nil {
+		<-f.holdRevoke
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch r.URL.Path {

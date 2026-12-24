@@ -230,8 +230,6 @@ func runServer(ctx context.Context, log *slog.Logger, getenv func(string) string
 	srv.Auth, srv.Pages = newDashboard(chuckCfg, getenv, store, eng, log)
 	if srv.Pages != nil {
 		srv.Integrations = append(srv.Integrations, "dashboard")
-		// A shutdown ends a setup apply so its token is revoked.
-		srv.Auth.Stopping = ctx
 	}
 	if workers != nil {
 		srv.Runs = workers.Handler()

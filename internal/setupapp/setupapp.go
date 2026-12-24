@@ -82,8 +82,8 @@ func (e *APIError) HTTPStatus() int { return e.Status }
 
 // Apply runs fn as the person token belongs to, then revokes token, whether
 // fn returns, fails or panics. It takes ownership of the token: the caller
-// must not keep or reuse it. The dashboard passes the token its web sign-in
-// got; the CLI uses ApplyDevice.
+// must not keep or reuse it. ApplyWeb (the dashboard) and ApplyDevice (the
+// CLI) call it with the token their sign-in got.
 func (a *App) Apply(ctx context.Context, token string, fn func(context.Context, *Client) error) (err error) {
 	if token == "" {
 		return errors.New("no user token")

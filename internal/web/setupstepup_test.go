@@ -3,11 +3,13 @@ package web
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -237,13 +239,25 @@ func TestSetupPendingIsBounded(t *testing.T) {
 	f.pressed("code-s", humanID)
 }
 
-// A closed tab does not stop an apply, and chuck stopping does; either way
-// the token is revoked.
+// A closed tab does not stop an apply. chuck stopping does, and Run does not
+// return until the token is revoked.
 func TestSetupApplyOutlivesTheRequestNotChuck(t *testing.T) {
 	f := newSetupFixture(t)
-	stopping, stop := context.WithCancel(context.Background())
+	f.gh.holdRevoke = make(chan struct{})
+	var release sync.Once
+	releaseRevoke := func() { release.Do(func() { close(f.gh.holdRevoke) }) }
+	defer releaseRevoke()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chuck, stop := context.WithCancel(context.Background())
 	defer stop()
-	f.auth.Stopping = stopping
+	stopped := make(chan error, 1)
+	srv := &Server{Log: f.auth.Log, Auth: f.auth, Interval: time.Hour}
+	go func() { stopped <- srv.Run(chuck, ln) }()
+
 	reqCtx, closeTab := context.WithCancel(context.Background())
 	defer closeTab()
 	f.apply = func(ctx context.Context, _ *setupapp.Client) error {
@@ -260,10 +274,38 @@ func TestSetupApplyOutlivesTheRequestNotChuck(t *testing.T) {
 		}
 	}
 	sc, state := f.pressed("code-s", humanID)
+	later, laterState := f.pressed("code-later", humanID)
 	q := url.Values{"state": {state}, "code": {"code-s"}}
-	f.do(httptest.NewRequest(http.MethodGet, "/oauth/callback?"+q.Encode(), nil).WithContext(reqCtx), sc, f.session)
+	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?"+q.Encode(), nil).WithContext(reqCtx)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		f.do(req, sc, f.session)
+	}()
+
+	select {
+	case <-stopped:
+		t.Fatal("Run returned with the token not yet revoked")
+	case <-time.After(500 * time.Millisecond):
+	}
+	releaseRevoke()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return once the token was revoked")
+	}
+	<-finished
 	if len(f.done) != 1 || !errors.Is(f.done[0], context.Canceled) {
 		t.Fatalf("done %v\n%s", f.done, f.log)
+	}
+
+	// A sign-in that comes back now is not traded for a token.
+	f.callback(laterState, "code-later", later, f.session)
+	if len(f.done) != 2 || !errors.Is(f.done[1], errSetupStopping) {
+		t.Fatalf("done %v", f.done)
 	}
 	if _, revoked := f.github(); !slices.Equal(revoked, []string{"user-code-s"}) {
 		t.Errorf("revoked %q", revoked)

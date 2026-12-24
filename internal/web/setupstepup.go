@@ -29,8 +29,12 @@ const (
 	setupTimeout = 5 * time.Minute
 )
 
-// errSetupSignIn is a sign-in for an apply that GitHub did not finish.
-var errSetupSignIn = errors.New("GitHub did not sign you in, so nothing was applied")
+var (
+	// errSetupSignIn is a sign-in for an apply that GitHub did not finish.
+	errSetupSignIn = errors.New("GitHub did not sign you in, so nothing was applied")
+	// errSetupStopping is a sign-in that came back while chuck was stopping.
+	errSetupStopping = errors.New("chuck is restarting, so nothing was applied; try again")
+)
 
 // SetupApply is the work of one press, run as the person who pressed. It
 // holds what the page showed them, so what runs is what they approved.
@@ -142,6 +146,8 @@ func (a *Auth) finishSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	err := a.applySetup(r.Context(), code, p)
 	switch {
+	case errors.Is(err, errSetupStopping):
+		a.Log.Warn("setup: refused while stopping", "login", sess.Login)
 	case errors.Is(err, setupapp.ErrNotRevoked):
 		a.Log.Error("setup: the sign-in token was not revoked", "login", sess.Login, "err", err.Error())
 	case err != nil:
@@ -153,14 +159,43 @@ func (a *Auth) finishSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 // applySetup runs the apply apart from the request: a closed tab must not
-// stop it half way. It ends at setupTimeout, or when chuck is stopping, so
-// that the token is revoked before the process exits.
+// stop it half way. It ends at setupTimeout, or early when chuck is
+// stopping, and drainSetups waits for it, so that the token is revoked
+// before the process exits.
 func (a *Auth) applySetup(ctx context.Context, code string, p pendingSetup) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), setupTimeout)
 	defer cancel()
-	if a.Stopping != nil {
-		stop := context.AfterFunc(a.Stopping, cancel)
-		defer stop()
+	a.mu.Lock()
+	if a.draining {
+		a.mu.Unlock()
+		return errSetupStopping
 	}
+	stopping := a.stoppingLocked()
+	a.applies.Add(1)
+	a.mu.Unlock()
+	defer a.applies.Done()
+	stop := context.AfterFunc(stopping, cancel)
+	defer stop()
 	return a.Setup.ApplyWeb(ctx, code, p.verifier, p.userID, p.apply)
+}
+
+// stoppingLocked is the context drainSetups ends. a.mu must be held.
+func (a *Auth) stoppingLocked() context.Context {
+	if a.stopping == nil {
+		a.stopping, a.stop = context.WithCancel(context.Background())
+	}
+	return a.stopping
+}
+
+// drainSetups is one of Server.Run's background jobs, which Run waits for.
+// When ctx ends it refuses new applies, ends the ones running and returns
+// once each has revoked its token.
+func (a *Auth) drainSetups(ctx context.Context) {
+	<-ctx.Done()
+	a.mu.Lock()
+	a.draining = true
+	a.stoppingLocked()
+	a.stop()
+	a.mu.Unlock()
+	a.applies.Wait()
 }

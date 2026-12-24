@@ -77,9 +77,6 @@ type Auth struct {
 	// Setup is the chuck-setup App, for applies made from the dashboard
 	// (setupstepup.go). Nil when it is not configured.
 	Setup *setupapp.App
-	// Stopping, if set, is done when chuck is shutting down; an apply then
-	// ends early and revokes its token.
-	Stopping context.Context
 
 	mu          sync.Mutex
 	windowStart time.Time
@@ -91,6 +88,12 @@ type Auth struct {
 	stepUp  stepUpFinisher
 	// pendingSetups holds setup presses waiting for theirs, by state.
 	pendingSetups map[string]pendingSetup
+	// applies counts the setup applies running. drainSetups sets draining,
+	// ends stopping and waits for them.
+	applies  sync.WaitGroup
+	draining bool
+	stopping context.Context
+	stop     context.CancelFunc
 }
 
 type ctxKey struct{}
