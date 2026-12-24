@@ -45,7 +45,7 @@ func (a *App) ApplyWeb(ctx context.Context, code, verifier string, userID int64,
 	// The exchange is not cancelled with ctx: a token GitHub made and chuck
 	// never read could not be revoked. A cancelled ctx then fails the first
 	// call, and the token is revoked.
-	xctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	xctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
 	defer cancel()
 	token, err := a.webToken(xctx, code, verifier)
 	if err != nil {

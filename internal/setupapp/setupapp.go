@@ -23,8 +23,12 @@ import (
 
 const (
 	// revokeTimeout bounds the revoke, which runs even when the apply was
-	// cancelled.
-	revokeTimeout = 15 * time.Second
+	// cancelled. With exchangeTimeout it is the longest a stopping chuck
+	// waits here, and must leave room in deploy/fly.toml's kill_timeout.
+	revokeTimeout = 10 * time.Second
+	// exchangeTimeout bounds a web sign-in's code exchange, which also runs
+	// when cancelled.
+	exchangeTimeout = 8 * time.Second
 	// maxBody caps a response read into memory.
 	maxBody = 4 << 20
 	// deviceGrant is the device flow's grant_type (RFC 8628).

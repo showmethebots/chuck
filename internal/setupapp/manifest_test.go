@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The manifest asks for exactly the permissions #114 lists, and the page
@@ -67,5 +68,25 @@ func TestManifest(t *testing.T) {
 	}
 	if !strings.Contains(string(page), ">\n"+string(raw)+"</textarea>") {
 		t.Error("create-app.html does not carry manifest.json as it is")
+	}
+}
+
+// A SIGTERM waits for an exchange and a revoke at most, and Litestream still
+// needs time to flush before Fly kills the Machine.
+func TestSignInFitsKillTimeout(t *testing.T) {
+	fly, err := os.ReadFile("../../deploy/fly.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`kill_timeout = "([^"]+)"`).FindSubmatch(fly)
+	if m == nil {
+		t.Fatal("deploy/fly.toml names no kill_timeout")
+	}
+	kill, err := time.ParseDuration(string(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worst := exchangeTimeout + revokeTimeout; worst > kill-10*time.Second {
+		t.Errorf("a sign-in can hold shutdown %v of kill_timeout %v", worst, kill)
 	}
 }
