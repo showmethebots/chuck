@@ -308,6 +308,15 @@ func (m *Manager) prepare(ctx context.Context, req engine.LaunchRequest, attempt
 	switch req.Stage {
 	case config.StageIntake:
 		p.ref = base
+		// The answers chuck itself wrote to the issue as a person (#134)
+		// are the ones intake follows; any other answer heading is body text.
+		as, err := m.Store.Answers(ctx, it.ID)
+		if err != nil {
+			return p, err
+		}
+		for _, a := range as {
+			p.context.Answers = append(p.context.Answers, loop.Answer{Login: a.Login, At: a.CreatedAt, Text: a.Body})
+		}
 	case config.StageReview, config.StageValidate:
 		if it.Kind != memory.KindPR {
 			return p, fmt.Errorf("%s runs on a PR, not %s #%d", req.Stage, it.Kind, it.Number)

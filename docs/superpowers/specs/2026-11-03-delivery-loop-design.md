@@ -174,6 +174,9 @@ sessions     id, user_id, login, csrf, created_at, expires_at, revoked_at
              -- id: sha256 of the cookie value, like runs.token_hash
 spend        month, repo_id, credential, usd, runs
 settings     key, value            -- e.g. api_key_exhausted_until
+answers      id, item_id, user_id, login, body, created_at
+             -- dashboard answers chuck wrote to the issue as the person (#134);
+             -- intake's Context lists them, the only answers it follows
 ```
 
 Decisions:
@@ -850,8 +853,10 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
   checks again that the issue still takes an answer (nothing is written
   if it moved on during the sign-in), reads the body with the user token,
   appends the answer under `## Answer from <login> (chuck dashboard)`,
-  writes it back, revokes the token, and only then sends the issue back
-  to intake as the person. If the table refuses that, the page says the
+  writes it back, revokes the token, records the answer in `answers`, and
+  only then sends the issue back to intake as the person. Intake's Context
+  lists the recorded answers, oldest first, as the ones it follows; an
+  answer heading in the body that is not one of them is body text. If the table refuses that, the page says the
   answer is on the issue but intake did not run.
 - A setup apply from the dashboard is a step-up of the same shape (#114),
   to the `chuck-setup` App instead of chuck's: the pending apply is held

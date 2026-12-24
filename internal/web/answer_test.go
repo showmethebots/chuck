@@ -81,6 +81,14 @@ func TestAnAnswerIsThePersonsEditThenIntakeAgain(t *testing.T) {
 	if strings.Contains(f.log.String(), "Use the folder name") {
 		t.Error("the answer's text reached the log")
 	}
+	it, err := f.store.ItemByNumber(context.Background(), f.repoID("demos"), memory.KindIssue, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	as, err := f.store.Answers(context.Background(), it.ID)
+	if err != nil || len(as) != 1 || as[0].Body != "Use the folder name everywhere.\nLook back 30 days." || as[0].UserID != humanID {
+		t.Fatalf("recorded answers %+v, %v", as, err)
+	}
 }
 
 func TestAnAnswerGitHubRefusesChangesNothing(t *testing.T) {

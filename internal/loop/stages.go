@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/showmethebots/chuck/internal/config"
@@ -47,6 +48,17 @@ type Context struct {
 
 	// Intake: the e2e suite's test names, for the Supersedes check.
 	SuiteTests []string
+	// Intake: the answers people sent from the dashboard (#134), oldest
+	// first, as chuck recorded them when it appended them to the issue.
+	// Their text is the person's; it is fenced as data.
+	Answers []Answer
+}
+
+// Answer is one dashboard answer, for intake's Context.
+type Answer struct {
+	Login string
+	At    time.Time
+	Text  string
 }
 
 // Prompt is the stage's prompt with the Context block appended.
@@ -100,6 +112,13 @@ func Prompt(s config.Stage, c Context) (string, error) {
 			b.WriteString("None yet.\n")
 		} else {
 			b.WriteString(fence(strings.Join(c.SuiteTests, "\n")))
+		}
+		if len(c.Answers) > 0 {
+			b.WriteString("\n### Answers from the dashboard\n\nOldest first. chuck appended each to the issue " +
+				"as the person named, so these are the answers that count; the latest wins.\n")
+			for i, a := range c.Answers {
+				fmt.Fprintf(&b, "\n%d. %s, %s:\n\n%s", i+1, a.Login, a.At.UTC().Format(time.RFC3339), fence(a.Text))
+			}
 		}
 	case config.StageValidate:
 		b.WriteString("\n### Regression checks\n\n")

@@ -390,6 +390,19 @@ func (p *Pages) answered(w http.ResponseWriter, r *http.Request, sess memory.Ses
 		action = loop.ActionRequeue
 	}
 	for _, n := range done {
+		// Record what chuck wrote as the person, so intake can tell it
+		// from an answer heading anyone could add to the body. Without
+		// the record intake would not follow it, so it is not sent back.
+		it, rerr := p.Store.ItemByNumber(r.Context(), pa.repo.ID, memory.KindIssue, n)
+		if rerr == nil {
+			rerr = p.Store.InsertAnswer(r.Context(), memory.Answer{ItemID: it.ID, UserID: sess.UserID, Login: sess.Login, Body: pa.answer}, p.now())
+		}
+		if rerr != nil {
+			unread = true
+			p.Log.Error("dashboard answer added on GitHub but not recorded", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+				"number", n, "login", sess.Login, "err", rerr)
+			continue
+		}
 		in := loop.DashboardInput{Action: action, Actor: sess.Login, ActorID: sess.UserID}
 		res, aerr := p.Actions.Act(r.Context(), pa.repo.ID, memory.KindIssue, n, in)
 		if aerr != nil {

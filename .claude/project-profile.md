@@ -202,8 +202,9 @@ same OAuth client, bound to the pressing session by the
 `__Host-chuck_stepup` cookie, and only when `GET /user` names the same id
 adds `loop:ready` (Approve) or appends the answer to the issue body under
 a heading naming them (Send my answer, after checking again that the issue
-still takes one), then revokes that token before applying the approval or
-sending the issue back to intake. The token stays in that request; it is
+still takes one, and recording it in `answers`, the only answers intake's
+Context gives it to follow), then revokes that token before applying the
+approval or sending the issue back to intake. The token stays in that request; it is
 never stored or logged. A setup apply
 (#114) steps up the same way through the `chuck-setup` OAuth client,
 bound by the `__Host-chuck_setup` cookie, and `internal/setupapp` runs it
