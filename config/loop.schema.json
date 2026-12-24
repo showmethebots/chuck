@@ -68,6 +68,12 @@
       "uniqueItems": true,
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" }
     },
+    "labels": {
+      "type": "object",
+      "description": "Label names a builder counts, pinned to their numeric ids. chuck also refuses two names with one id.",
+      "propertyNames": { "pattern": "^(builder:[a-z][a-z0-9-]{0,39}|priority:p[0-3])$" },
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
     "deploy": {
       "type": "object",
       "additionalProperties": false,

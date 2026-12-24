@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,6 +63,10 @@ type Loop struct {
 	// Builders names the builder Apps in config/chuck.yaml that build in
 	// this repo (#73). A repo with none holds approved work unstaffed.
 	Builders []string `json:"builders"`
+	// Labels pins the labels a builder counts, "builder:<name>" and
+	// "priority:p0" to "priority:p3", to their numeric GitHub ids (#115).
+	// Optional: minions reads it, chuck only checks its shape.
+	Labels map[string]int64 `json:"labels"`
 
 	risk []*regexp.Regexp
 	// mergeOnly is set by ParseLoop when the file has neither "deploy" nor
@@ -107,6 +112,8 @@ var (
 	branchRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	// egressRe is the shape of an egress entry, the same as the schema's
 	// pattern; egress.ParseAllowlist then checks the port's range.
+	// labelRe is the label names "labels" may pin; the schema's agrees.
+	labelRe  = regexp.MustCompile(`^(builder:[a-z][a-z0-9-]{0,39}|priority:p[0-3])$`)
 	egressRe = regexp.MustCompile(`^(\*\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+|[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*)\.?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$`)
 )
 
@@ -241,6 +248,22 @@ func (l *Loop) validate(hasDeploy, hasValidate bool) error {
 			p.add("builders[%d]: %q is listed twice", i, b)
 		}
 		seenBuilder[b] = true
+	}
+	names := keys(l.Labels)
+	slices.Sort(names)
+	pinned := map[int64]string{}
+	for _, name := range names {
+		id := l.Labels[name]
+		if !labelRe.MatchString(name) {
+			p.add("labels: want \"builder:<name>\" or \"priority:p0\" to \"priority:p3\", got %q", name)
+		}
+		if id < 1 {
+			p.add("labels.%s: want the label's numeric id", name)
+		} else if other, ok := pinned[id]; ok {
+			p.add("labels.%s: same id as %s", name, other)
+		} else {
+			pinned[id] = name
+		}
 	}
 	return p.err()
 }

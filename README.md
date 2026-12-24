@@ -182,6 +182,7 @@ internal/web/       HTTP server: /healthz, the webhook mount, the worker run API
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)
 internal/e2e/       the end-to-end loop test, behind the `e2e` build tag (`make e2e`)
+internal/preset/    stack presets (node, go, static): the CI workflow, loop.json and CODEOWNERS for a repo; no command writes them yet (#115)
 config/             chuck.yaml (chuck-wide, changed by PR) and loop.schema.json (for consumers)
 deploy/             fly.toml, Litestream config, entrypoint, worker image, restore check
 docs/               human steps, specs and plans

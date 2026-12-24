@@ -73,6 +73,11 @@ as such. chuck serves the run's whole list to the worker in its
 spec (#62). Because `loop.json` is a risk path, a repo cannot widen its
 own list without a human approving the change.
 
+`labels` in `loop.json` is optional. It pins the labels a builder counts,
+`builder:<name>` and `priority:p0` to `priority:p3`, to their numeric GitHub
+ids, one id per name (#115). chuck only checks the shape; minions is to read
+it.
+
 `deploy` and `validate` go together: leave both out and the repo is
 merge-only (#89). A merged PR goes straight from `merging` to `done`, with no dev
 deploy, validation, promotion or ratchet, so `auto_promote` and `ratchet`
