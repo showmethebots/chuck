@@ -197,6 +197,11 @@ const (
 	// ActionCloseApproach closes a parent that is only an approach (#113):
 	// it never approves anything for building.
 	ActionCloseApproach DashboardAction = "close_approach"
+	// ActionReintake sends an issue waiting for approval back to intake
+	// after a person answered chuck on it from the dashboard (#134): the
+	// answer is already on the issue, in that person's own edit, so intake
+	// reads it and rewrites the criteria. It approves nothing.
+	ActionReintake DashboardAction = "reintake"
 	ActionRunStage      DashboardAction = "run_stage"
 	ActionApproveMerge  DashboardAction = "approve_merge"
 	ActionPromote       DashboardAction = "promote"

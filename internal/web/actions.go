@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/loop"
@@ -241,6 +242,10 @@ func (p *Pages) approveAll(w http.ResponseWriter, r *http.Request, rp memory.Rep
 // GitHub refused the sign-in or a label, nothing past it is approved and
 // the page says so.
 func (p *Pages) approved(w http.ResponseWriter, r *http.Request, sess memory.Session, pa pendingApproval, labeled []int, err error) {
+	if pa.answer != "" {
+		p.answered(w, r, sess, pa, labeled, err)
+		return
+	}
 	for _, n := range labeled {
 		in := loop.DashboardInput{Action: loop.ActionApprove, Actor: sess.Login, ActorID: sess.UserID}
 		res, aerr := p.Actions.Act(r.Context(), pa.repo.ID, memory.KindIssue, n, in)
@@ -268,6 +273,97 @@ func (p *Pages) approved(w http.ResponseWriter, r *http.Request, sess memory.Ses
 		p.Log.Warn("dashboard approval not made", "repo", pa.repo.Owner+"/"+pa.repo.Name,
 			"numbers", pa.numbers, "labeled", labeled, "login", sess.Login, "err", err.Error())
 		back += "?approval=failed"
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// maxAnswer bounds an answer to chuck, in characters.
+const maxAnswer = 2000
+
+// answer is Send my answer on a card (#134): the person's words go onto
+// the issue as their own edit, through a fresh sign-in like Approve, and
+// intake then reads the issue again. Only an issue waiting for approval
+// that is not a plan, or one intake escalated with questions, takes one;
+// anything else is refused before anything is sent to GitHub.
+func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
+	rp, err := p.repoFrom(r)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	it, err := p.itemByNumber(r, rp, n)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	back := itemPath(rp, it.Number)
+	if r.PostFormValue("back") == "home" {
+		back = "/"
+	}
+	text := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("answer"), "\r\n", "\n"))
+	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxAnswer {
+		http.Error(w, fmt.Sprintf("an answer is 1 to %d characters", maxAnswer), http.StatusBadRequest)
+		return
+	}
+	ok, requeue := false, false
+	if rp.Enabled && p.auth != nil && it.Kind == memory.KindIssue {
+		switch loop.State(it.State) {
+		case loop.StateAwaitingApproval:
+			items, err := p.Store.Items(r.Context(), rp.ID)
+			if err != nil {
+				p.fail(w, r, err)
+				return
+			}
+			b, err := p.briefer(r.Context(), rp.ID, items)
+			if err != nil {
+				p.fail(w, r, err)
+				return
+			}
+			// A plan's parent is answered on its parts, not as one.
+			ok = len(b.children(it)) == 0
+		case loop.StateNeedsHuman:
+			ok, requeue = it.EscalatedFrom == string(loop.StateIntake), true
+		}
+	}
+	if !ok {
+		sess, _ := SessionFrom(r.Context())
+		p.Log.Info("dashboard action refused", "action", "answer", "repo", rp.Owner+"/"+rp.Name,
+			"number", it.Number, "login", sess.Login, "state", it.State)
+		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		return
+	}
+	p.auth.beginAnswer(w, r, rp, it.Number, text, requeue, back)
+}
+
+// answered applies an answer whose sign-in came back: the answer is on
+// the issue as the person, so intake reads it again, as them. If GitHub
+// refused the sign-in or the edit, nothing is applied and the page says so.
+func (p *Pages) answered(w http.ResponseWriter, r *http.Request, sess memory.Session, pa pendingApproval, done []int, err error) {
+	action := loop.ActionReintake
+	if pa.requeue {
+		action = loop.ActionRequeue
+	}
+	for _, n := range done {
+		in := loop.DashboardInput{Action: action, Actor: sess.Login, ActorID: sess.UserID}
+		res, aerr := p.Actions.Act(r.Context(), pa.repo.ID, memory.KindIssue, n, in)
+		if aerr != nil {
+			p.Log.Error("dashboard answer applied on GitHub but intake not restarted", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+				"number", n, "login", sess.Login, "err", aerr)
+			continue
+		}
+		p.Log.Info("dashboard action", "action", in.Action, "repo", pa.repo.Owner+"/"+pa.repo.Name, "number", n,
+			"login", sess.Login, "as_person", true, "answered", true, "reason", res.Reason)
+	}
+	back := pa.back
+	if err != nil {
+		p.Log.Warn("dashboard answer not made", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+			"numbers", pa.numbers, "login", sess.Login, "err", err.Error())
+		back += "?answer=failed"
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

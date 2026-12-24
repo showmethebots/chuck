@@ -56,6 +56,10 @@ type card struct {
 	Detail []string
 	Link   string // the item on GitHub
 	Acts   []cardButton
+	// Answer offers a text box to answer chuck with something other than
+	// its pick (#134), and AnswerEffect says what sending it does.
+	Answer       bool
+	AnswerEffect string
 }
 
 // cardButton is a button with the one line that says what pressing it
@@ -187,7 +191,8 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 		month += s.USD
 	}
 	p.render(w, r, "home", "chuck", map[string]any{"Box": box, "Tab": tab, "Spend": month,
-		"Refused": r.URL.Query().Has("refused"), "NotApproved": r.URL.Query().Get("approval") == "failed"})
+		"Refused": r.URL.Query().Has("refused"), "NotApproved": r.URL.Query().Get("approval") == "failed",
+		"NotAnswered": r.URL.Query().Get("answer") == "failed"})
 }
 
 // fill adds one repo's cards and rows to the inbox.
@@ -462,6 +467,10 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		if summary != "" {
 			c.Detail = append([]string{"chuck's summary: " + clip(detailClip, summary)}, c.Detail...)
 		}
+		if canAct && len(b.children(it)) == 0 {
+			c.Answer = true
+			c.AnswerEffect = fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you. chuck rewrites the criteria from it and asks you again.", it.Number)
+		}
 	case loop.StateNeedsHuman:
 		c.Kind = kindStuck
 		c.Why = "chuck stopped and needs you."
@@ -470,6 +479,10 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		}
 		if it.EscalatedFrom != "" {
 			c.Facts = append(c.Facts, "Was "+it.EscalatedFrom)
+		}
+		if canAct && it.Kind == memory.KindIssue && it.EscalatedFrom == string(loop.StateIntake) {
+			c.Answer = true
+			c.AnswerEffect = fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you and chuck reads the issue again.", it.Number)
 		}
 		if hasIntake && v.Outcome == "needs_clarification" {
 			for _, q := range v.Questions[:min(len(v.Questions), listClip)] {

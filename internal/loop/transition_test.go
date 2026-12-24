@@ -244,6 +244,8 @@ func TestTransitionTable(t *testing.T) {
 		{name: "close an approach not waiting", item: issue(12, StateReady),
 			in:     withFacts(dash(ActionCloseApproach, nil), Facts{SubIssues: []int{20}, ApprovalBody: ptr("x")}),
 			reason: "not awaiting-approval"},
+		{name: "an answer sends the issue back to intake", item: issue(12, StateAwaitingApproval), in: dash(ActionReintake, nil),
+			moves: []string{"issue#12:intake"}, effects: []string{"launch:intake"}, reason: "answered by cwinters8"},
 		{name: "ready label removed by a human", item: issue(12, StateReady),
 			in:    webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelReady; w.Number = 12 }),
 			moves: []string{"issue#12:awaiting-approval"}, reason: "loop:ready removed"},
@@ -551,6 +553,9 @@ func TestLabelsNeedAHumanAndTheRightState(t *testing.T) {
 		{name: "withdraw once building", item: issue(12, StateBuilding), in: dash(ActionUnapprove, nil), reason: "only a ready or unstaffed item"},
 		{name: "withdraw a PR", item: pr(13, 12, StateReview), in: dash(ActionUnapprove, nil), reason: "not a loop issue"},
 		{name: "close an approach by a non-human", item: issue(12, StateAwaitingApproval), in: withFacts(dash(ActionCloseApproach, func(d *DashboardInput) { d.ActorID = 77 }), Facts{SubIssues: []int{20}, ApprovalBody: ptr("")}), reason: "non-human"},
+		{name: "reintake once approved", item: issue(12, StateReady), in: dash(ActionReintake, nil), reason: "not awaiting-approval"},
+		{name: "reintake a PR", item: pr(13, 12, StateAwaitingMerge), in: dash(ActionReintake, nil), reason: "not a loop issue"},
+		{name: "reintake by a non-human", item: issue(12, StateAwaitingApproval), in: dash(ActionReintake, func(d *DashboardInput) { d.ActorID = 77 }), reason: "non-human"},
 		{name: "withdraw by a non-human", item: issue(12, StateReady), in: dash(ActionUnapprove, func(d *DashboardInput) { d.ActorID = 77 }), reason: "non-human"},
 		{name: "another label removed", item: issue(12, StateReady), in: webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelIntake }), reason: "no rule"},
 	})

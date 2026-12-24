@@ -30,6 +30,16 @@ AC-1 in each issue.
 If you cannot write criteria without guessing at intent, do not guess. Return
 `needs_clarification` with the specific questions.
 
+## Reading an issue again
+
+A person can answer you from chuck's dashboard: their answer is added to the
+end of the body under `## Answer from <login> (chuck dashboard)`, and you run
+again. When the body already has an `## Acceptance criteria` section, rewrite
+that section in place so it follows the answers, rather than adding a second
+one. Keep a criterion's id when its behavior does not change. Where an answer
+and something earlier in the body disagree, the later answer wins. Leave the
+answer sections as they are.
+
 ## Conflicts with the existing suite
 
 Context lists the repo's end-to-end tests. Each is named `#N AC-n: ...`, after

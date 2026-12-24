@@ -187,6 +187,12 @@ true, not before.
   request's memory, never stored or logged, and revoked before the
   approval is applied (#104). A minion builder counts only a person's
   `loop:ready`, since chuck's workers act on GitHub as chuck's App too.
+  An answer to chuck from the dashboard (#134) is the person's own edit
+  the same way: Send my answer appends it to the issue body under a
+  heading naming them, with that same kind of fresh, revoked token, and
+  only then sends the issue back to intake (`loop.ActionReintake` from
+  `awaiting-approval`, Re-queue from intake's `needs-human`) as them. It
+  adds no label and approves nothing.
   Only a person in `humans` removing `loop:ready`, or Withdraw approval,
   sends a `ready` or `unstaffed` issue back to `awaiting-approval`. A
   parent intake split into sub-issues, with no criteria of its own, is an

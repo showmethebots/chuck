@@ -1,0 +1,188 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/showmethebots/chuck/internal/loop"
+	"github.com/showmethebots/chuck/internal/memory"
+)
+
+// pressAnswer sends an answer on #n from the inbox and returns the
+// step-up cookie and the state and challenge GitHub was sent, or the
+// response when it did not go to GitHub.
+func (f *pagesFixture) pressAnswer(n int, text string) (*http.Cookie, string, string, string) {
+	f.t.Helper()
+	rec := f.postForm("/r/showmethebots/demos/i/"+itoa(int64(n))+"/answer", f.form("answer", text, "back", "home"))
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || err != nil || loc.Path != "/login/oauth/authorize" {
+		return nil, "", "", rec.Header().Get("Location")
+	}
+	return cookieNamed(rec, stepUpCookie), loc.Query().Get("state"), loc.Query().Get("code_challenge"), ""
+}
+
+func (f *pagesFixture) edits() []string {
+	f.gh.mu.Lock()
+	defer f.gh.mu.Unlock()
+	return append([]string(nil), f.gh.edits...)
+}
+
+func TestAnAnswerIsThePersonsEditThenIntakeAgain(t *testing.T) {
+	f, act := newActionsFixture(t)
+	f.seed()
+	f.waiting()
+	f.gh.mu.Lock()
+	f.gh.bodies = map[string]string{"/repos/showmethebots/demos/issues/9": "The ask.\n\n## Acceptance criteria\n- [ ] AC-1: x"}
+	f.gh.mu.Unlock()
+
+	body := f.needsYou()
+	for _, want := range []string{"Answer something else", `action="/r/showmethebots/demos/i/9/answer"`, `name="answer"`, "Send my answer",
+		"chuck rewrites the criteria from it and asks you again."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("inbox: missing %q", want)
+		}
+	}
+	sc, state, challenge, _ := f.pressAnswer(9, "  Use the folder name everywhere.\r\nLook back 30 days.  ")
+	if sc == nil {
+		t.Fatal("the answer did not go to GitHub's sign-in")
+	}
+	if len(act.calls()) != 0 || len(f.edits()) != 0 {
+		t.Fatal("the press acted before the sign-in came back")
+	}
+	f.gh.issue("code-ans", challenge, humanID)
+	rec := f.callback(state, "code-ans", sc, f.cookie)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("callback: %d %q\n%s", rec.Code, rec.Header().Get("Location"), f.log)
+	}
+	if got := f.edits(); !slices.Equal(got, []string{"user-code-ans /repos/showmethebots/demos/issues/9"}) {
+		t.Fatalf("edits %v", got)
+	}
+	f.gh.mu.Lock()
+	got := f.gh.bodies["/repos/showmethebots/demos/issues/9"]
+	f.gh.mu.Unlock()
+	want := "The ask.\n\n## Acceptance criteria\n- [ ] AC-1: x\n\n## Answer from ucode-1 (chuck dashboard)\n\nUse the folder name everywhere.\nLook back 30 days.\n"
+	if got != want {
+		t.Fatalf("body %q\nwant %q", got, want)
+	}
+	if len(f.labels()) != 0 {
+		t.Fatal("an answer added a label")
+	}
+	if got := f.revoked(); !slices.Equal(got, []string{"user-code-ans"}) {
+		t.Fatalf("revoked %v", got)
+	}
+	calls := act.calls()
+	if len(calls) != 1 || calls[0].number != 9 || calls[0].in.Action != loop.ActionReintake || calls[0].in.ActorID != humanID {
+		t.Fatalf("calls %+v", calls)
+	}
+	if strings.Contains(f.log.String(), "Use the folder name") {
+		t.Error("the answer's text reached the log")
+	}
+}
+
+func TestAnAnswerGitHubRefusesChangesNothing(t *testing.T) {
+	f, act := newActionsFixture(t)
+	f.seed()
+	f.waiting()
+	f.gh.mu.Lock()
+	f.gh.editStatus = http.StatusForbidden
+	f.gh.mu.Unlock()
+	sc, state, challenge, _ := f.pressAnswer(9, "something else")
+	f.gh.issue("code-no", challenge, humanID)
+	rec := f.callback(state, "code-no", sc, f.cookie)
+	if loc := rec.Header().Get("Location"); loc != "/?answer=failed" {
+		t.Fatalf("callback location %q", loc)
+	}
+	if len(act.calls()) != 0 {
+		t.Fatal("intake restarted though GitHub refused the answer")
+	}
+	if got := f.revoked(); !slices.Equal(got, []string{"user-code-no"}) {
+		t.Fatalf("revoked %v", got)
+	}
+	if !strings.Contains(f.get("/?answer=failed").Body.String(), "GitHub did not take your answer") {
+		t.Error("no notice after a refused answer")
+	}
+}
+
+func TestAnAnswerFromAnotherPersonsSignInIsRefused(t *testing.T) {
+	f, act := newActionsFixture(t)
+	f.seed()
+	f.waiting()
+	sc, state, challenge, _ := f.pressAnswer(9, "something else")
+	f.gh.issue("code-other", challenge, humanID+1)
+	f.callback(state, "code-other", sc, f.cookie)
+	if len(f.edits()) != 0 || len(act.calls()) != 0 {
+		t.Fatal("an answer was made with someone else's sign-in")
+	}
+}
+
+func TestAnswerRefusals(t *testing.T) {
+	f, _ := newActionsFixture(t)
+	f.seed()
+	f.approach(false)
+	f.live(nil)
+	ctx := context.Background()
+	if _, err := f.store.Commit(ctx, f.clock(),
+		memory.Change{New: &memory.Item{RepoID: f.repoID("demos"), Kind: memory.KindIssue, Number: 40, Title: "Unclear"},
+			To: "needs-human", EscalatedFrom: "intake", InputKind: "verdict", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: f.repoID("other"), Kind: memory.KindIssue, Number: 41, Title: "Watched"},
+			To: "awaiting-approval", InputKind: "verdict", Actor: "chuck"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		path string
+		text string
+		code int
+		loc  string
+	}{
+		{"queued work", "/r/showmethebots/demos/i/8/answer", "x", http.StatusSeeOther, "/?refused=1"},
+		{"a plan's parent", "/r/showmethebots/demos/i/30/answer", "x", http.StatusSeeOther, "/?refused=1"},
+		{"stuck outside intake", "/r/showmethebots/demos/i/7/answer", "x", http.StatusSeeOther, "/?refused=1"},
+		{"a PR", "/r/showmethebots/demos/i/6/answer", "x", http.StatusSeeOther, "/?refused=1"},
+		{"a read-only repo", "/r/showmethebots/other/i/41/answer", "x", http.StatusSeeOther, "/?refused=1"},
+		{"an empty answer", "/r/showmethebots/demos/i/31/answer", "   ", http.StatusBadRequest, ""},
+		{"a long answer", "/r/showmethebots/demos/i/31/answer", strings.Repeat("é", maxAnswer+1), http.StatusBadRequest, ""},
+	} {
+		rec := f.postForm(c.path, f.form("answer", c.text, "back", "home"))
+		if rec.Code != c.code || rec.Header().Get("Location") != c.loc {
+			t.Errorf("%s: %d %q", c.name, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	// A part of a plan and an issue intake asked about both take one; the
+	// latter goes back through Re-queue.
+	if sc, _, _, loc := f.pressAnswer(31, "x"); sc == nil {
+		t.Errorf("a plan's part: %q", loc)
+	}
+	if sc, _, _, loc := f.pressAnswer(40, "x"); sc == nil {
+		t.Errorf("intake's question: %q", loc)
+	}
+	body := f.needsYou()
+	if strings.Contains(body, `/i/30/answer`) || strings.Contains(body, `/i/7/answer`) {
+		t.Error("the inbox offers an answer where one is refused")
+	}
+	if !strings.Contains(body, `/i/40/answer`) {
+		t.Error("intake's question has no answer box")
+	}
+}
+
+func TestAnAnswerToIntakesQuestionsRequeues(t *testing.T) {
+	f, act := newActionsFixture(t)
+	f.seed()
+	if _, err := f.store.Commit(context.Background(), f.clock(),
+		memory.Change{New: &memory.Item{RepoID: f.repoID("demos"), Kind: memory.KindIssue, Number: 40, Title: "Unclear"},
+			To: "needs-human", EscalatedFrom: "intake", InputKind: "verdict", Actor: "chuck"}); err != nil {
+		t.Fatal(err)
+	}
+	sc, state, challenge, _ := f.pressAnswer(40, "Make it blue.")
+	f.gh.issue("code-q", challenge, humanID)
+	f.callback(state, "code-q", sc, f.cookie)
+	calls := act.calls()
+	if len(calls) != 1 || calls[0].number != 40 || calls[0].in.Action != loop.ActionRequeue {
+		t.Fatalf("calls %+v", calls)
+	}
+}
