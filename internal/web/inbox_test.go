@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
@@ -166,5 +167,23 @@ func TestEveryPageCarriesTheThemeSwitch(t *testing.T) {
 		if !strings.Contains(css, want) {
 			t.Errorf("chuck.css: missing %s", want)
 		}
+	}
+}
+
+func TestAHeldPartOfAPlanGetsACardOfItsOwn(t *testing.T) {
+	f, _ := newActionsFixture(t)
+	f.seed()
+	f.approach(false)
+	// #31 was opened by someone outside humans and issue_authors.
+	f.live(func(m map[int]*github.Issue) { m[31].User = github.User{ID: 999, Type: "User"} })
+	body := f.needsYou()
+	for _, want := range []string{"Approve all 1", `name="numbers" value="33"`, "#31 left out, on cards of their own",
+		"Left out of #30&#39;s one yes: opened by someone outside humans and issue_authors", `action="/r/showmethebots/demos/i/31/act"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("inbox: missing %q", want)
+		}
+	}
+	if n := cards(body); n != 3 {
+		t.Errorf("%d cards; want #7, the plan and #31", n)
 	}
 }

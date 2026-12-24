@@ -212,6 +212,7 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 		live = p.openIssues(r, rp, items).live
 	}
 	covered := map[int]bool{}
+	held := map[int]string{}
 	byNumber := map[int]memory.Item{}
 	for _, it := range items {
 		if it.Kind == memory.KindIssue {
@@ -227,6 +228,11 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 		if !ok {
 			continue
 		}
+		// A held part is left out of the one yes, so it gets a card of
+		// its own that says why.
+		for _, x := range a.Held {
+			held[x.Number] = fmt.Sprintf("Left out of #%d's one yes: %s.", it.Number, x.Why)
+		}
 		c, tidy, show := p.planCard(rp, a, b)
 		if tidy != nil {
 			box.Tidy = append(box.Tidy, *tidy)
@@ -237,9 +243,6 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 		box.Cards = append(box.Cards, c)
 		covered[it.Number] = true
 		for _, x := range a.Waiting {
-			covered[x.Number] = true
-		}
-		for _, x := range a.Held {
 			covered[x.Number] = true
 		}
 	}
@@ -259,7 +262,7 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 			if st == loop.StateAwaitingApproval && canAct && b.parentOnly(it) {
 				continue // a plan: its card or tidy row is above
 			}
-			c, err := p.itemCard(ctx, rp, it, b, byNumber, openByItem[it.ID], canAct)
+			c, err := p.itemCard(ctx, rp, it, b, byNumber, openByItem[it.ID], canAct, held[it.Number])
 			if err != nil {
 				return err
 			}
@@ -339,35 +342,37 @@ func (p *Pages) planCard(rp memory.Repo, a approach, b *briefer) (c card, tidy *
 	if title == "" {
 		title = fmt.Sprintf("#%d", parent.Number)
 	}
-	if len(a.Waiting) == 0 && len(a.Held) == 0 {
-		if a.closable() {
+	if len(a.Waiting) == 0 {
+		// Held parts have cards of their own; with nothing held either,
+		// all that is left is closing the parent.
+		if len(a.Held) == 0 && a.closable() {
 			return card{}, &tidyRow{Repo: rp, Item: parent, Title: title, Button: closeApproach(parent.Number)}, false
 		}
 		return card{}, nil, false
 	}
 	// Only the parent is left, with criteria of its own: that is a
 	// criteria decision about the parent, not a plan.
-	if len(a.Waiting) == 1 && len(a.Held) == 0 && a.Waiting[0].Number == parent.Number {
+	if len(a.Waiting) == 1 && a.Waiting[0].Number == parent.Number {
 		return card{}, nil, false
 	}
 	parts := len(b.children(parent))
 	c = card{Kind: kindPlan, Repo: rp, Item: parent, Since: parent.StateSince, Title: title,
 		Ref: fmt.Sprintf("#%d, %d parts", parent.Number, parts), Link: ghLink(rp, parent)}
-	if len(a.Waiting) > 0 {
-		c.Why = fmt.Sprintf("One yes approves %s, in this order. Nothing in the plan is built until you do.", numberList(a.Numbers()))
-		for _, x := range a.Waiting {
-			if x.CriteriaCount > 0 {
-				c.Facts = append(c.Facts, fmt.Sprintf("#%d: %d criteria", x.Number, x.CriteriaCount))
-			} else {
-				c.Facts = append(c.Facts, fmt.Sprintf("#%d", x.Number))
-			}
-			c.Detail = append(c.Detail, fmt.Sprintf("#%d %s", x.Number, clip(titleClip, x.Title)))
+	c.Why = fmt.Sprintf("One yes approves %s, in this order. Nothing in the plan is built until you do.", numberList(a.Numbers()))
+	for _, x := range a.Waiting {
+		if x.CriteriaCount > 0 {
+			c.Facts = append(c.Facts, fmt.Sprintf("#%d: %d criteria", x.Number, x.CriteriaCount))
+		} else {
+			c.Facts = append(c.Facts, fmt.Sprintf("#%d", x.Number))
 		}
-	} else {
-		c.Why = "Its parts are held back from one yes. Approve each on its own page."
+		c.Detail = append(c.Detail, fmt.Sprintf("#%d %s", x.Number, clip(titleClip, x.Title)))
 	}
-	for _, h := range a.Held {
-		c.Detail = append(c.Detail, fmt.Sprintf("#%d is held: %s", h.Number, h.Why))
+	if len(a.Held) > 0 {
+		ns := make([]int, len(a.Held))
+		for i, h := range a.Held {
+			ns[i] = h.Number
+		}
+		c.Facts = append(c.Facts, fmt.Sprintf("%s left out, on cards of their own", numberList(ns)))
 	}
 	if a.More > 0 {
 		c.Detail = append(c.Detail, fmt.Sprintf("%d more wait past these; press again once these are in.", a.More))
@@ -388,11 +393,12 @@ func (p *Pages) planCard(rp memory.Repo, a approach, b *briefer) (c card, tidy *
 		}
 		c.Acts = append(c.Acts, cb)
 	}
-	return c, nil, len(c.Acts) > 0 || len(a.Held) > 0
+	return c, nil, len(c.Acts) > 0
 }
 
 // itemCard is the card of one item that waits on the person.
-func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b *briefer, issues map[int]memory.Item, open *memory.Run, canAct bool) (card, error) {
+// held, when set, is why a plan's one yes leaves it out.
+func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b *briefer, issues map[int]memory.Item, open *memory.Run, canAct bool, held string) (card, error) {
 	c := card{Repo: rp, Item: it, Since: it.StateSince, Title: titleOf(it, issues), Link: ghLink(rp, it),
 		Ref: fmt.Sprintf("#%d", it.Number)}
 	reviewed := ""
@@ -441,6 +447,9 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			c.Why = fmt.Sprintf("Nothing is built until you pass these %d criteria.", it.CriteriaCount)
 		default:
 			c.Why = "It has no AC lines; approving sends it to the builder as written."
+		}
+		if held != "" {
+			c.Why = held + " " + c.Why
 		}
 		if it.CriteriaCount > 0 {
 			c.Facts = append(c.Facts, fmt.Sprintf("%d criteria", it.CriteriaCount))
