@@ -1,7 +1,7 @@
 {{define "main"}}
 {{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the inbox as it stands now.</p>{{end}}
 {{if .NotApproved}}<p class="notice">GitHub did not add <span class="mono">loop:ready</span> as you, so nothing was approved. Press Approve again; if it keeps failing, add the label on GitHub.</p>{{end}}
-{{if .NotAnswered}}<p class="notice">GitHub did not take your answer, so the issue is as it was. Send it again; if it keeps failing, add it to the issue on GitHub.</p>{{end}}
+{{with .Answer}}<p class="notice">{{.}}</p>{{end}}
 {{with .Box}}
 <nav class="tabs" aria-label="Inbox">
   <a href="/"{{if eq $.Tab "needs"}} aria-current="page"{{end}}>Needs you <span class="count">{{len .Cards}}</span></a>

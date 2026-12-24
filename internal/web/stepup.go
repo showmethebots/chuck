@@ -50,6 +50,10 @@ const (
 // errNotApproved is a press whose sign-in or label GitHub did not take.
 var errNotApproved = errors.New("GitHub did not add loop:ready as the person")
 
+// errMovedOn is an answer whose issue no longer takes one by the time its
+// sign-in came back, so nothing was written.
+var errMovedOn = errors.New("the item moved on during the sign-in")
+
 // pendingApproval is an Approve press waiting for its sign-in. Every
 // field comes from the session or chuck's store, never from the request
 // that finishes it.
@@ -64,8 +68,11 @@ type pendingApproval struct {
 	// is appended to the one issue in numbers as the person, and no label
 	// is added. requeue says the issue waits in needs-human on intake's
 	// questions, so Re-queue, not Reintake, sends it back to intake.
-	answer   string
-	requeue  bool
+	answer  string
+	requeue bool
+	// still, for an answer, checks again after the sign-in and before
+	// any edit that the issue still takes one; errMovedOn if not.
+	still    func(context.Context) error
 	back     string
 	verifier string
 	expires  time.Time
@@ -83,8 +90,9 @@ func (a *Auth) beginApproval(w http.ResponseWriter, r *http.Request, rp memory.R
 
 // beginAnswer starts the sign-in for an answer to chuck on issue n
 // (#134): the answer goes onto the issue as the person, like a label.
-func (a *Auth) beginAnswer(w http.ResponseWriter, r *http.Request, rp memory.Repo, n int, answer string, requeue bool, back string) {
-	a.beginStepUp(w, r, pendingApproval{repo: rp, numbers: []int{n}, answer: answer, requeue: requeue, back: back})
+func (a *Auth) beginAnswer(w http.ResponseWriter, r *http.Request, rp memory.Repo, n int, answer string, requeue bool,
+	still func(context.Context) error, back string) {
+	a.beginStepUp(w, r, pendingApproval{repo: rp, numbers: []int{n}, answer: answer, requeue: requeue, still: still, back: back})
 }
 
 // beginStepUp keeps p, bound to the session that pressed, and sends the
@@ -260,6 +268,14 @@ func (a *Auth) answerAs(ctx context.Context, token string, p pendingApproval) ([
 	}
 	if len(p.numbers) != 1 {
 		return nil, fmt.Errorf("%w: an answer is for one issue", errNotApproved)
+	}
+	if p.still != nil {
+		if err := p.still(ctx); err != nil {
+			if errors.Is(err, errMovedOn) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: checking the item again: %v", errNotApproved, err)
+		}
 	}
 	n := p.numbers[0]
 	path := "/repos/" + url.PathEscape(p.repo.Owner) + "/" + url.PathEscape(p.repo.Name) + "/issues/" + strconv.Itoa(n)

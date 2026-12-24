@@ -186,3 +186,56 @@ func TestAnAnswerToIntakesQuestionsRequeues(t *testing.T) {
 		t.Fatalf("calls %+v", calls)
 	}
 }
+
+func TestAnAnswerWhoseIssueMovedOnInTheSignInIsNotMade(t *testing.T) {
+	f, act := newActionsFixture(t)
+	f.seed()
+	f.waiting()
+	sc, state, challenge, _ := f.pressAnswer(9, "something else")
+	if sc == nil {
+		t.Fatal("the answer did not go to GitHub's sign-in")
+	}
+	// Approved from another tab while the person was on GitHub's page.
+	ctx := context.Background()
+	it, err := f.store.ItemByNumber(ctx, f.repoID("demos"), memory.KindIssue, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Commit(ctx, f.clock(), memory.Change{ItemID: it.ID, From: "awaiting-approval", To: "ready",
+		InputKind: "dashboard", Actor: "someone"}); err != nil {
+		t.Fatal(err)
+	}
+	f.gh.issue("code-late", challenge, humanID)
+	rec := f.callback(state, "code-late", sc, f.cookie)
+	if loc := rec.Header().Get("Location"); loc != "/?answer=moved" {
+		t.Fatalf("callback location %q\n%s", loc, f.log)
+	}
+	if len(f.edits()) != 0 || len(act.calls()) != 0 {
+		t.Fatal("an answer was written to an issue that had moved on")
+	}
+	if got := f.revoked(); !slices.Equal(got, []string{"user-code-late"}) {
+		t.Fatalf("revoked %v", got)
+	}
+	if !strings.Contains(f.get("/?answer=moved").Body.String(), "moved on while you signed in") {
+		t.Error("no notice after an answer that was not made")
+	}
+}
+
+func TestAnAnswerTheTableRefusesSaysSo(t *testing.T) {
+	f, act := newActionsFixture(t)
+	act.refuse = true
+	f.seed()
+	f.waiting()
+	sc, state, challenge, _ := f.pressAnswer(9, "something else")
+	f.gh.issue("code-ref", challenge, humanID)
+	rec := f.callback(state, "code-ref", sc, f.cookie)
+	if loc := rec.Header().Get("Location"); loc != "/?answer=unread" {
+		t.Fatalf("callback location %q", loc)
+	}
+	if len(f.edits()) != 1 || len(act.calls()) != 1 {
+		t.Fatalf("edits %v, calls %v", f.edits(), act.calls())
+	}
+	if !strings.Contains(f.get("/r/showmethebots/demos/i/9?answer=unread").Body.String(), "chuck did not send it back to intake") {
+		t.Error("no notice after a refused reintake")
+	}
+}

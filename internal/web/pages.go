@@ -496,7 +496,7 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
 		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
 		"Open": open, "Buttons": buttons, "Brief": lines, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
-		"NotApproved": r.URL.Query().Get("approval") == "failed", "NotAnswered": r.URL.Query().Get("answer") == "failed"})
+		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
 // runFrom loads the run in the path, refusing one that is not the repo's.

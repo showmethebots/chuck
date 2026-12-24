@@ -116,7 +116,7 @@ The consumer `loop.yml` from the Notion spec does not exist.
 | chuck's GitHub App (`showmethebots`, formerly `orionsbelt-dev`) | Webhooks, labels, comments, the `chuck/loop` commit status, merge, workflow dispatch, minting worker tokens, dashboard OAuth | Permissions: contents, issues, pull requests, statuses, actions (write); checks (read). `contents` write is for chuck's own merge. Needs a private key as a Fly secret; today's Apps have none. chuck never approves a PR, and neither does a worker: no stage's prompt or verdict asks for one, and only an approval from a user in `humans` counts in the transition table. Every loop PR is a builder's, so GitHub does not refuse chuck's App an approval as the author; a consumer's ruleset therefore requires no approving reviews beyond code-owner review (see "Builders"). |
 | Per-run installation token | One worker run | Scoped to the one repo and the stage's permission set, never `statuses`, and never `contents` write: no worker pushes code. Intake: issues write. Review: pull requests write, to post its findings, and issues read, to check the diff against the issue it closes (in a private repo a plain issue is not readable with pull requests alone). Validate: read only. GitHub caps the TTL at 1 h, which a stage's wall clock can pass, so the worker fetches tokens from `GET /api/runs/{id}/token` with its run token and chuck mints one only while the run is `running`. |
 | `cwinters8` App, dev App | Webhooks only until a repo under them joins the loop | Same secret. chuck shows their repos as "read-only installation". Adding one is a `config/chuck.yaml` entry plus a key. |
-| Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. Dashboard Approve criteria adds `loop:ready` as the person, with a user access token from chuck's App's OAuth client that lives only in that request and is revoked before the approval applies (#104), so the label's actor on GitHub is the person, never the App. |
+| Humans | Dashboard login, labels that start or approve stages, feedback the review reads | GitHub user ids in `config/chuck.yaml`. One entry to start. Dashboard Approve criteria adds `loop:ready` as the person, with a user access token from chuck's App's OAuth client that lives only in that request and is revoked before the approval applies (#104), so the label's actor on GitHub is the person, never the App. Send my answer (#134) edits the issue body as the person with the same kind of token, revoked the same way. |
 | Builder Apps (`tinker-minion` first) | Writing code and opening PRs on their own branch prefix, in repos whose `loop.json` names them | Not chuck's: chuck holds no key for them. Listed in `config/chuck.yaml` by name, App id, bot user id and branch prefix. The assigned builder can hand off a PR (a `self_start` builder can also start its own, see "Self-started work"), and its pushes can invalidate a review or resolve an unknown sender. It never counts as a human. |
 | Claude | Workers | `ANTHROPIC_API_KEY` from the Console org first (credits included with Max); `CLAUDE_CODE_OAUTH_TOKEN` as fallback when the key is unset, out of credit or at a spend limit. Both are Fly secrets on `chuck` and never leave it: workers reach Claude through chuck's proxy (see "The Claude proxy"), authenticated by the run token. |
 
@@ -845,6 +845,14 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
   approval applied as the session's user. It is never stored or logged.
   `PageCSP`'s `form-action` names `https://github.com`, since browsers
   apply it to the redirect a form's `POST` follows.
+- Send my answer (#134) is the same step-up: the pending answer is held
+  under the same cookie, and once `GET /user` names the same id chuck
+  checks again that the issue still takes an answer (nothing is written
+  if it moved on during the sign-in), reads the body with the user token,
+  appends the answer under `## Answer from <login> (chuck dashboard)`,
+  writes it back, revokes the token, and only then sends the issue back
+  to intake as the person. If the table refuses that, the page says the
+  answer is on the issue but intake did not run.
 - A setup apply from the dashboard is a step-up of the same shape (#114),
   to the `chuck-setup` App instead of chuck's: the pending apply is held
   in memory under its own cookie, `__Host-chuck_setup`, `/oauth/callback`

@@ -192,7 +192,7 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, "home", "chuck", map[string]any{"Box": box, "Tab": tab, "Spend": month,
 		"Refused": r.URL.Query().Has("refused"), "NotApproved": r.URL.Query().Get("approval") == "failed",
-		"NotAnswered": r.URL.Query().Get("answer") == "failed"})
+		"Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
 // fill adds one repo's cards and rows to the inbox.

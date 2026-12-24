@@ -310,26 +310,12 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("an answer is 1 to %d characters", maxAnswer), http.StatusBadRequest)
 		return
 	}
-	ok, requeue := false, false
-	if rp.Enabled && p.auth != nil && it.Kind == memory.KindIssue {
-		switch loop.State(it.State) {
-		case loop.StateAwaitingApproval:
-			items, err := p.Store.Items(r.Context(), rp.ID)
-			if err != nil {
-				p.fail(w, r, err)
-				return
-			}
-			b, err := p.briefer(r.Context(), rp.ID, items)
-			if err != nil {
-				p.fail(w, r, err)
-				return
-			}
-			// A plan's parent is answered on its parts, not as one.
-			ok = len(b.children(it)) == 0
-		case loop.StateNeedsHuman:
-			ok, requeue = it.EscalatedFrom == string(loop.StateIntake), true
-		}
+	ok, requeue, err := p.answerable(r.Context(), rp, it)
+	if err != nil {
+		p.fail(w, r, err)
+		return
 	}
+	ok = ok && p.auth != nil
 	if !ok {
 		sess, _ := SessionFrom(r.Context())
 		p.Log.Info("dashboard action refused", "action", "answer", "repo", rp.Owner+"/"+rp.Name,
@@ -337,14 +323,69 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
 		return
 	}
-	p.auth.beginAnswer(w, r, rp, it.Number, text, requeue, back)
+	// The sign-in can take a while, and the item can move on in it (an
+	// Approve from another tab): still asks again, before the edit.
+	still := func(ctx context.Context) error {
+		now, err := p.Store.ItemByNumber(ctx, rp.ID, memory.KindIssue, it.Number)
+		if err != nil {
+			return err
+		}
+		ok2, requeue2, err := p.answerable(ctx, rp, now)
+		if err != nil {
+			return err
+		}
+		if !ok2 || requeue2 != requeue {
+			return errMovedOn
+		}
+		return nil
+	}
+	p.auth.beginAnswer(w, r, rp, it.Number, text, requeue, still, back)
+}
+
+// answerNotice is the fixed notice for how an answer ended, from the
+// answer query value the redirect set; anything else is no notice.
+func answerNotice(v string) string {
+	switch v {
+	case "failed":
+		return "GitHub did not take your answer, so the issue is as it was. Send it again; if it keeps failing, add it to the issue on GitHub."
+	case "moved":
+		return "The issue moved on while you signed in, so your answer was not added. Nothing changed."
+	case "unread":
+		return "Your answer is on the issue, but chuck did not send it back to intake. Open the issue in chuck to see where it is."
+	}
+	return ""
+}
+
+// answerable says whether issue it takes an answer now, and whether it
+// goes back to intake by Re-queue (intake's questions) rather than
+// Reintake (criteria waiting for approval). A plan's parent is answered
+// on its parts, not as one.
+func (p *Pages) answerable(ctx context.Context, rp memory.Repo, it memory.Item) (ok, requeue bool, err error) {
+	if !rp.Enabled || it.Kind != memory.KindIssue {
+		return false, false, nil
+	}
+	switch loop.State(it.State) {
+	case loop.StateAwaitingApproval:
+		items, err := p.Store.Items(ctx, rp.ID)
+		if err != nil {
+			return false, false, err
+		}
+		b, err := p.briefer(ctx, rp.ID, items)
+		if err != nil {
+			return false, false, err
+		}
+		return len(b.children(it)) == 0, false, nil
+	case loop.StateNeedsHuman:
+		return it.EscalatedFrom == string(loop.StateIntake), true, nil
+	}
+	return false, false, nil
 }
 
 // answered applies an answer whose sign-in came back: the answer is on
 // the issue as the person, so intake reads it again, as them. If GitHub
 // refused the sign-in or the edit, nothing is applied and the page says so.
 func (p *Pages) answered(w http.ResponseWriter, r *http.Request, sess memory.Session, pa pendingApproval, done []int, err error) {
-	action := loop.ActionReintake
+	action, unread := loop.ActionReintake, false
 	if pa.requeue {
 		action = loop.ActionRequeue
 	}
@@ -352,15 +393,31 @@ func (p *Pages) answered(w http.ResponseWriter, r *http.Request, sess memory.Ses
 		in := loop.DashboardInput{Action: action, Actor: sess.Login, ActorID: sess.UserID}
 		res, aerr := p.Actions.Act(r.Context(), pa.repo.ID, memory.KindIssue, n, in)
 		if aerr != nil {
+			unread = true
 			p.Log.Error("dashboard answer applied on GitHub but intake not restarted", "repo", pa.repo.Owner+"/"+pa.repo.Name,
 				"number", n, "login", sess.Login, "err", aerr)
+			continue
+		}
+		if len(res.Changes) == 0 {
+			// The answer is on the issue, but the table would not send
+			// it back to intake: say so rather than look done.
+			p.Log.Warn("dashboard answer added but intake not restarted", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+				"number", n, "login", sess.Login, "reason", res.Reason)
+			unread = true
 			continue
 		}
 		p.Log.Info("dashboard action", "action", in.Action, "repo", pa.repo.Owner+"/"+pa.repo.Name, "number", n,
 			"login", sess.Login, "as_person", true, "answered", true, "reason", res.Reason)
 	}
 	back := pa.back
-	if err != nil {
+	switch {
+	case errors.Is(err, errMovedOn):
+		p.Log.Info("dashboard answer not made: the item moved on", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+			"numbers", pa.numbers, "login", sess.Login)
+		back += "?answer=moved"
+	case unread:
+		back += "?answer=unread"
+	case err != nil:
 		p.Log.Warn("dashboard answer not made", "repo", pa.repo.Owner+"/"+pa.repo.Name,
 			"numbers", pa.numbers, "login", sess.Login, "err", err.Error())
 		back += "?answer=failed"
