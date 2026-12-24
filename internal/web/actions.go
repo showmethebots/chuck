@@ -114,9 +114,10 @@ func reviewedSHAOf(runs []memory.Run) string {
 	return v.Review.ReviewedSHA
 }
 
-// act is an item's form posts, from its page or its row on the repo
-// page. The item is found by path; only the action, its stage, sha or
-// run, and back=repo (an allowlist, not a URL) come from the form.
+// act is an item's form posts, from its page, its row on the repo page or
+// its card on the inbox. The item is found by path; only the action, its
+// stage, sha or run, and back=repo or back=home (an allowlist, not a URL)
+// come from the form.
 func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	rp, err := p.repoFrom(r)
 	if err != nil {
@@ -160,8 +161,11 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	back := itemPath(rp, it.Number)
-	if r.PostFormValue("back") == "repo" {
+	switch r.PostFormValue("back") {
+	case "repo":
 		back = repoPath(rp)
+	case "home":
+		back = "/"
 	}
 	switch in.Action {
 	case loop.ActionApprove:
@@ -268,7 +272,7 @@ func (p *Pages) approved(w http.ResponseWriter, r *http.Request, sess memory.Ses
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-// cancel is Cancel on a run page or in the home page's running list. The
+// cancel is Cancel on a run page or in the running list on /repos. The
 // run is named in the path; Transition refuses it if it is no longer the
 // item's open run.
 func (p *Pages) cancel(w http.ResponseWriter, r *http.Request) {
@@ -278,8 +282,11 @@ func (p *Pages) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := fmt.Sprintf("/r/%s/%s/runs/%d", url.PathEscape(rp.Owner), url.PathEscape(rp.Name), run.ID)
-	if r.PostFormValue("back") == "home" {
+	switch r.PostFormValue("back") {
+	case "home":
 		back = "/"
+	case "repos":
+		back = "/repos"
 	}
 	p.press(w, r, rp, it.Kind, it.Number, loop.DashboardInput{Action: loop.ActionCancelRun, RunID: run.ID}, back)
 }

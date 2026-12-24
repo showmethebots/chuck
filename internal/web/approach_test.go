@@ -115,8 +115,9 @@ func TestAnApproachIsApprovedInOnePress(t *testing.T) {
 	if n := strings.Count(body, "/i/30/act"); n != 1 {
 		t.Errorf("repo page has %d forms for #30; want only Approve all", n)
 	}
-	if !strings.Contains(body, "/i/31/act") || !strings.Contains(body, "/i/33/act") {
-		t.Error("repo page: sub-issues lost their own Approve criteria")
+	// Its issues are shown in the approach, not again as rows to approve.
+	if strings.Contains(body, "/i/31/act") || strings.Contains(body, "/i/33/act") {
+		t.Error("repo page: sub-issues Approve all takes are also rows with buttons")
 	}
 	item := f.get("/r/showmethebots/demos/i/30").Body.String()
 	if !strings.Contains(item, "Close approach") || strings.Contains(item, "Approve criteria") {

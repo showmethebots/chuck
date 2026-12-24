@@ -121,7 +121,7 @@ func checkPageHeaders(t *testing.T, path string, rec *httptest.ResponseRecorder)
 	}
 }
 
-var pagePaths = []string{"/", "/r/showmethebots/demos", "/webhooks", "/spend"}
+var pagePaths = []string{"/", "/repos", "/r/showmethebots/demos", "/webhooks", "/spend"}
 
 func TestEveryPageWithAnEmptyStore(t *testing.T) {
 	f := newPagesFixture(t)
@@ -136,7 +136,7 @@ func TestEveryPageWithAnEmptyStore(t *testing.T) {
 			continue
 		}
 		checkPageHeaders(t, path, rec)
-		if want == http.StatusOK && !strings.Contains(rec.Body.String(), `class="empty"`) {
+		if want == http.StatusOK && !strings.Contains(rec.Body.String(), `class="empty"`) && !strings.Contains(rec.Body.String(), "Nothing needs you") {
 			t.Errorf("%s: no empty-state text", path)
 		}
 	}
@@ -146,7 +146,9 @@ func TestEveryPageWithAFullStore(t *testing.T) {
 	f := newPagesFixture(t)
 	s := f.seed()
 	cases := map[string][]string{
-		"/":                          {"showmethebots/demos", "read-only", "0123456", "$1.25", "/runs/" + itoa(s.otherRun)},
+		"/":                          {"Needs you", "review rounds used up", "$1.25", "/r/showmethebots/demos/i/7"},
+		"/?tab=moving":               {"Next", "Elsewhere", "/runs/" + itoa(s.otherRun)},
+		"/repos":                     {"showmethebots/demos", "read-only", "0123456", "$1.25", "/runs/" + itoa(s.otherRun)},
 		"/r/showmethebots/demos":     {"needs-human", "in-pr", "review", "#5", "#6", "PR for #5", "wip_limit", "&lt;script&gt;"},
 		"/r/showmethebots/demos/i/5": {"in-pr", "#6", "cwinters8", "https://github.com/showmethebots/demos/issues/5"},
 		"/r/showmethebots/demos/i/6": {"review", "Serves", "/runs/" + itoa(s.run), "d-1", "$1.25"},
@@ -395,10 +397,10 @@ func TestRepoPageBoundsTheGitHubRead(t *testing.T) {
 	}
 }
 
-func TestHomeNamesReposThatNeedABuilder(t *testing.T) {
+func TestReposPageNamesReposThatNeedABuilder(t *testing.T) {
 	f := newPagesFixture(t)
 	f.seed()
-	if body := f.get("/").Body.String(); strings.Contains(body, "Needs a builder") {
+	if body := f.get("/repos").Body.String(); strings.Contains(body, "Needs a builder") {
 		t.Error("home names a repo as needing a builder with nothing unstaffed")
 	}
 	ctx := context.Background()
@@ -413,8 +415,8 @@ func TestHomeNamesReposThatNeedABuilder(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	rec := f.get("/")
-	checkPageHeaders(t, "/", rec)
+	rec := f.get("/repos")
+	checkPageHeaders(t, "/repos", rec)
 	body := rec.Body.String()
 	section, _, ok := strings.Cut(body, "</section>")
 	if !ok || !strings.Contains(section, "Needs a builder") {

@@ -279,7 +279,7 @@ func TestStartIntakeAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPath := "/r/showmethebots/demos/runs/" + itoa(run.ID)
-	for _, path := range []string{runPath, "/", "/r/showmethebots/demos/i/6"} {
+	for _, path := range []string{runPath, "/repos", "/r/showmethebots/demos/i/6"} {
 		if b := f.get(path).Body.String(); !strings.Contains(b, `action="`+runPath+`/cancel"`) {
 			t.Errorf("%s has no Cancel for the open run", path)
 		}
@@ -366,9 +366,10 @@ func TestRepoPageRowsCarryTheirButtons(t *testing.T) {
 	if strings.Count(body, `value="requeue"`) != 1 {
 		t.Error("re-queue drawn for an item with an open run")
 	}
-	// A ready item offers Withdraw approval.
-	if !strings.Contains(body, form(8)) || !strings.Contains(body, `value="unapprove"`) {
-		t.Error("ready item #8 lacks Withdraw approval on the repo page")
+	// A ready item is queued work, not an ask: Withdraw approval is on its
+	// own page only.
+	if strings.Contains(body, form(8)) || strings.Contains(body, `value="unapprove"`) {
+		t.Error("ready item #8 has Withdraw approval on the repo page")
 	}
 	if rec := f.postForm("/r/showmethebots/demos/i/7/act", f.form("action", "close_out", "back", "repo")); rec.Code != http.StatusSeeOther ||
 		rec.Header().Get("Location") != "/r/showmethebots/demos" {
