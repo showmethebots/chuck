@@ -110,7 +110,6 @@ func (p *Pages) parse() error {
 		"short":   shortSHA,
 		"clip":    func(s string) string { return clip(titleClip, s) },
 		"spans":   spans,
-		"fold":    fold,
 		"pretty":  prettyJSON,
 		"ms":      func(n int64) string { return (time.Duration(n) * time.Millisecond).String() },
 		"ghIssue": func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/issues/%d", o, r, n) },
@@ -300,7 +299,7 @@ type approachRow struct {
 type repoItem struct {
 	memory.Item
 	Buttons []button
-	Brief   []briefLine
+	Brief   []string
 }
 
 func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
@@ -389,7 +388,7 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
 		"Repo": rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
 		"CanAct": canAct, "Refused": r.URL.Query().Has("refused"), "Outside": outside,
-		"NotApproved": r.URL.Query().Get("approval") == "failed"})
+		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
 // outsideIssues is the repo page's "open issues not in the loop".

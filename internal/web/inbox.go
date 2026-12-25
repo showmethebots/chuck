@@ -24,16 +24,6 @@ import (
 // hold's reason, which is where a question to the person sits.
 const detailClip = 1200
 
-// holdsOf is a held merge's holds, one apiece, or nil when reason is not
-// a hold.
-func holdsOf(reason string) []string {
-	held, ok := strings.CutPrefix(reason, holdPrefix)
-	if !ok || held == "" {
-		return nil
-	}
-	return strings.Split(held, "; ")
-}
-
 // holdPrefix and clarifyPrefix open the reasons loop.Transition writes for
 // a held merge and for intake's questions; the inbox lays out what follows.
 const (
@@ -466,9 +456,9 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			c.Ref = fmt.Sprintf("PR %d", it.Number)
 		}
 		c.Why = "chuck will not merge this on its own review."
-		if hs := holdsOf(reason); hs != nil {
+		if held, ok := strings.CutPrefix(reason, holdPrefix); ok {
 			c.Why = "chuck held it for you:"
-			c.Holds = hs
+			c.Holds = strings.Split(held, "; ")
 		} else if reason != "" {
 			c.Why = "chuck held it: " + reason
 		}
@@ -584,7 +574,7 @@ func effectOf(bt button, it memory.Item) string {
 	case loop.ActionApprove:
 		return fmt.Sprintf("One GitHub sign-in, then loop:ready goes on #%d as you and the builder can take it.", it.Number)
 	case loop.ActionApproveMerge:
-		return "Sets chuck/loop to success on exactly " + shortSHA(bt.SHA) + " and merges it. A later push needs you again."
+		return "One GitHub sign-in, then your approval of exactly " + shortSHA(bt.SHA) + " goes on the PR as you, chuck/loop turns success and it merges. A later push needs you again."
 	case loop.ActionCloseApproach:
 		return fmt.Sprintf("Closes #%d out of the loop. Nothing in it is built.", it.Number)
 	case loop.ActionRequeue:

@@ -74,6 +74,11 @@ type pendingApproval struct {
 	// posted on the one PR in numbers as the person's own comment, and
 	// the PR then goes back to its builder.
 	sendBack bool
+	// mergeSHA makes this Approve merge (#161): an approving review of
+	// exactly this commit, the reviewed head the card showed, goes on the
+	// one PR in numbers as the person, so a code owner's review GitHub
+	// requires is theirs, and only then is the merge approved in chuck.
+	mergeSHA string
 	// still, for an answer, checks again after the sign-in and before
 	// any edit that the issue still takes one; errMovedOn if not.
 	still    func(context.Context) error
@@ -104,6 +109,13 @@ func (a *Auth) beginAnswer(w http.ResponseWriter, r *http.Request, rp memory.Rep
 func (a *Auth) beginSendBack(w http.ResponseWriter, r *http.Request, rp memory.Repo, n int, feedback string,
 	still func(context.Context) error, back string) {
 	a.beginStepUp(w, r, pendingApproval{repo: rp, numbers: []int{n}, answer: feedback, sendBack: true, still: still, back: back})
+}
+
+// beginApproveMerge starts the sign-in for Approve merge on held PR n
+// (#161): the person's GitHub approval of sha goes onto the PR first.
+func (a *Auth) beginApproveMerge(w http.ResponseWriter, r *http.Request, rp memory.Repo, n int, sha string,
+	still func(context.Context) error, back string) {
+	a.beginStepUp(w, r, pendingApproval{repo: rp, numbers: []int{n}, mergeSHA: sha, still: still, back: back})
 }
 
 // beginStepUp keeps p, bound to the session that pressed, and sends the
@@ -203,6 +215,8 @@ func (a *Auth) finishApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	var labeled []int
 	switch {
+	case p.mergeSHA != "":
+		labeled, err = a.reviewAs(r.Context(), token, p)
 	case p.sendBack:
 		labeled, err = a.feedbackAs(r.Context(), token, p)
 	case p.answer != "":
@@ -290,6 +304,32 @@ func (a *Auth) feedbackAs(ctx context.Context, token string, p pendingApproval) 
 	n := p.numbers[0]
 	path := "/repos/" + url.PathEscape(p.repo.Owner) + "/" + url.PathEscape(p.repo.Name) + "/issues/" + strconv.Itoa(n) + "/comments"
 	if err := a.callAs(ctx, token, http.MethodPost, path, map[string]string{"body": feedbackBlock(p.login, p.answer)}, nil); err != nil {
+		return nil, fmt.Errorf("%w: #%d: %v", errNotApproved, n, err)
+	}
+	return []int{n}, nil
+}
+
+// approveReviewBody is the body of the review Approve merge submits.
+const approveReviewBody = "Approved in the chuck dashboard."
+
+// reviewAs checks the token is the session's person and that the PR is
+// still held on the same reviewed head, then approves that exact commit
+// as them. GitHub records the review against commit_id, so it can never
+// approve a head the card did not show.
+func (a *Auth) reviewAs(ctx context.Context, token string, p pendingApproval) ([]int, error) {
+	if err := a.samePerson(ctx, token, p); err != nil {
+		return nil, err
+	}
+	if len(p.numbers) != 1 {
+		return nil, fmt.Errorf("%w: a merge approval is for one PR", errNotApproved)
+	}
+	if err := checkStill(ctx, p); err != nil {
+		return nil, err
+	}
+	n := p.numbers[0]
+	path := "/repos/" + url.PathEscape(p.repo.Owner) + "/" + url.PathEscape(p.repo.Name) + "/pulls/" + strconv.Itoa(n) + "/reviews"
+	in := map[string]string{"commit_id": p.mergeSHA, "event": "APPROVE", "body": approveReviewBody}
+	if err := a.callAs(ctx, token, http.MethodPost, path, in, nil); err != nil {
 		return nil, fmt.Errorf("%w: #%d: %v", errNotApproved, n, err)
 	}
 	return []int{n}, nil

@@ -148,7 +148,7 @@ func TestAMergeCardCarriesItsApproval(t *testing.T) {
 	body := f.needsYou()
 	for _, want := range []string{"Merge", "PR 47 for #20", "REST API &lt;script&gt;", "chuck held it: risk paths changed: AGENTS.md",
 		"Review: 0 findings", "Approve merge of abababa", `name="sha" value="` + sha + `"`,
-		"Sets chuck/loop to success on exactly abababa and merges it.", "https://github.com/showmethebots/demos/pull/47"} {
+		"your approval of exactly abababa goes on the PR as you, chuck/loop turns success and it merges.", "https://github.com/showmethebots/demos/pull/47"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("inbox: missing %q", want)
 		}

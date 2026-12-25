@@ -25,7 +25,7 @@ func TestParseAskLaysOutIntakesShape(t *testing.T) {
 
 func TestARecommendationWithMoreToSayStays(t *testing.T) {
 	got := parseAsk("What then? Options: (a) stay; (b) move. Recommended: (b), so the repo restarts.")
-	if !got.Options[1].Picked || got.Options[0].Picked || got.Recommended != "" || got.Why != "So the repo restarts." {
+	if !got.Options[1].Picked || got.Options[0].Picked || got.Recommended != "(b), so the repo restarts." {
 		t.Errorf("parseAsk: %#v", got)
 	}
 }

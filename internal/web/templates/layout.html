@@ -20,17 +20,3 @@
 </main>
 </body>
 </html>
-
-{{/* Shared by every page (#153, #159): text with its backticked code, intake's questions laid out, and an item's brief lines. */}}
-{{define "text"}}{{range spans .}}{{if .Code}}<code>{{.Text}}</code>{{else}}{{.Text}}{{end}}{{end}}{{end}}
-{{define "asks"}}<ol>{{range .}}<li class="q">
-    <p class="q-text">{{template "text" .Question}}</p>
-    {{if .Context}}<p class="q-ctx">{{template "text" .Context}}</p>{{end}}
-    {{if .Options}}<ul class="opts">{{range .Options}}<li{{if .Picked}} class="picked"{{end}}><span class="opt-key">{{.Key}}</span> <span>{{template "text" .Text}}{{if .Picked}} <span class="rec-label">Recommended</span>{{end}}</span></li>{{end}}</ul>{{end}}
-    {{if .Why}}<p class="rec-why">{{template "text" .Why}}</p>{{end}}
-    {{if .Recommended}}<p class="rec"><span class="rec-label">Recommended</span> {{template "text" .Recommended}}</p>{{end}}
-  </li>{{end}}</ol>{{end}}
-{{define "brief"}}{{range .}}{{if .Asks}}<div class="asks"><p class="kicker">{{.Text}}</p>{{template "asks" .Asks}}</div>
-{{else}}<p class="brief">{{template "text" .Text}}</p>{{if .Holds}}<ul class="holds brief">{{range .Holds}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
-{{end}}{{end}}{{end}}
-{{define "long"}}{{with fold .}}{{if .Head}}<details class="long"><summary><span class="head">{{template "text" .Head}}</span><span class="all">Show all</span><span class="less">Show less</span></summary><p>{{template "text" .Full}}</p></details>{{else}}{{template "text" .Full}}{{end}}{{end}}{{end}}
