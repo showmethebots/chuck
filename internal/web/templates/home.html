@@ -41,14 +41,14 @@
     {{if $b.Effect}}<p class="effect">{{$b.Effect}}</p>{{end}}
   </form>
   {{end}}
-  {{if .Answer}}
+  {{with .Answer}}
   <details class="answer">
-    <summary>Answer something else</summary>
-    <form method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}/answer">
+    <summary>{{.Summary}}</summary>
+    <form method="post" action="/r/{{$c.Repo.Owner}}/{{$c.Repo.Name}}/i/{{$c.Item.Number}}/{{.Path}}">
       <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="home">
-      <label>Your answer<textarea name="answer" rows="4" maxlength="2000" required></textarea></label>
-      <button type="submit">Send my answer</button>
-      <p class="effect">{{.AnswerEffect}}</p>
+      <label>{{.Label}}<textarea name="{{.Field}}" rows="4" maxlength="2000" required></textarea></label>
+      <button type="submit">{{.Button}}</button>
+      <p class="effect">{{.Effect}}</p>
     </form>
   </details>
   {{end}}

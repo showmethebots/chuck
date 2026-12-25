@@ -152,6 +152,7 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		action("POST /r/{owner}/{repo}/intake", p.intake)
 		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
 		action("POST /r/{owner}/{repo}/i/{n}/answer", p.answer)
+		action("POST /r/{owner}/{repo}/i/{n}/sendback", p.sendBack)
 		action("POST /r/{owner}/{repo}/runs/{id}/cancel", p.cancel)
 	}
 	static, _ := fs.Sub(staticFS, "static")

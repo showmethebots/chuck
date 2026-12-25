@@ -242,6 +242,10 @@ func (p *Pages) approveAll(w http.ResponseWriter, r *http.Request, rp memory.Rep
 // GitHub refused the sign-in or a label, nothing past it is approved and
 // the page says so.
 func (p *Pages) approved(w http.ResponseWriter, r *http.Request, sess memory.Session, pa pendingApproval, labeled []int, err error) {
+	if pa.sendBack {
+		p.sentBack(w, r, sess, pa, labeled, err)
+		return
+	}
 	if pa.answer != "" {
 		p.answered(w, r, sess, pa, labeled, err)
 		return
@@ -342,10 +346,114 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 	p.auth.beginAnswer(w, r, rp, it.Number, text, requeue, still, back)
 }
 
-// answerNotice is the fixed notice for how an answer ended, from the
-// answer query value the redirect set; anything else is no notice.
+// sendBack is Send back with feedback on a merge card (#154): the
+// person's words go onto the held PR as their own comment, through a fresh
+// sign-in like Approve, and the PR then goes back to its builder. Only a
+// PR held for a person with a builder takes it; anything else is refused
+// before anything is sent to GitHub.
+func (p *Pages) sendBack(w http.ResponseWriter, r *http.Request) {
+	rp, err := p.repoFrom(r)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	it, err := p.itemByNumber(r, rp, n)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	back := itemPath(rp, it.Number)
+	if r.PostFormValue("back") == "home" {
+		back = "/"
+	}
+	text := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("feedback"), "\r\n", "\n"))
+	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxAnswer {
+		http.Error(w, fmt.Sprintf("feedback is 1 to %d characters", maxAnswer), http.StatusBadRequest)
+		return
+	}
+	if !sendBackable(rp, it) || p.auth == nil {
+		sess, _ := SessionFrom(r.Context())
+		p.Log.Info("dashboard action refused", "action", "send_back", "repo", rp.Owner+"/"+rp.Name,
+			"number", it.Number, "login", sess.Login, "state", it.State)
+		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		return
+	}
+	// The sign-in can take a while, and the PR can move on in it (a push,
+	// an approval from another tab): still asks again, before the comment.
+	still := func(ctx context.Context) error {
+		now, err := p.Store.ItemByNumber(ctx, rp.ID, memory.KindPR, it.Number)
+		if err != nil {
+			return err
+		}
+		if !sendBackable(rp, now) || !now.StateSince.Equal(it.StateSince) {
+			return errMovedOn
+		}
+		return nil
+	}
+	p.auth.beginSendBack(w, r, rp, it.Number, text, still, back)
+}
+
+// sendBackable says whether PR it takes feedback now: held for a person
+// in an enabled repo, with a builder to send it back to.
+func sendBackable(rp memory.Repo, it memory.Item) bool {
+	return rp.Enabled && it.Kind == memory.KindPR && loop.State(it.State) == loop.StateAwaitingMerge && it.Builder != ""
+}
+
+// sentBack applies feedback whose sign-in came back: the feedback is on
+// the PR as the person, so the PR goes back to its builder, as them. If
+// GitHub refused the sign-in or the comment, nothing is applied and the
+// page says so.
+func (p *Pages) sentBack(w http.ResponseWriter, r *http.Request, sess memory.Session, pa pendingApproval, done []int, err error) {
+	unread := false
+	for _, n := range done {
+		in := loop.DashboardInput{Action: loop.ActionSendBack, Actor: sess.Login, ActorID: sess.UserID}
+		res, aerr := p.Actions.Act(r.Context(), pa.repo.ID, memory.KindPR, n, in)
+		switch {
+		case aerr != nil:
+			unread = true
+			p.Log.Error("dashboard feedback posted but the PR not sent back", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+				"number", n, "login", sess.Login, "err", aerr)
+		case len(res.Changes) == 0:
+			unread = true
+			p.Log.Warn("dashboard feedback posted but the PR not sent back", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+				"number", n, "login", sess.Login, "reason", res.Reason)
+		default:
+			p.Log.Info("dashboard action", "action", in.Action, "repo", pa.repo.Owner+"/"+pa.repo.Name, "number", n,
+				"login", sess.Login, "as_person", true, "reason", res.Reason)
+		}
+	}
+	back := pa.back
+	switch {
+	case errors.Is(err, errMovedOn):
+		p.Log.Info("dashboard feedback not posted: the PR moved on", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+			"numbers", pa.numbers, "login", sess.Login)
+		back += "?answer=feedback-moved"
+	case unread:
+		back += "?answer=feedback-unread"
+	case err != nil:
+		p.Log.Warn("dashboard feedback not posted", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+			"numbers", pa.numbers, "login", sess.Login, "err", err.Error())
+		back += "?answer=feedback-failed"
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// answerNotice is the fixed notice for how an answer or feedback ended,
+// from the answer query value the redirect set; anything else is no
+// notice.
 func answerNotice(v string) string {
 	switch v {
+	case "feedback-failed":
+		return "GitHub did not take your feedback, so the PR is as it was. Send it again; if it keeps failing, comment on the PR on GitHub."
+	case "feedback-moved":
+		return "The PR moved on while you signed in, so your feedback was not posted. Nothing changed."
+	case "feedback-unread":
+		return "Your feedback is on the PR, but chuck did not send it back to the builder. Open the PR in chuck to see where it is."
 	case "failed":
 		return "GitHub did not take your answer, so the issue is as it was. Send it again; if it keeps failing, add it to the issue on GitHub."
 	case "moved":
