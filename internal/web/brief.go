@@ -173,7 +173,7 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]br
 		}
 		if t.Reason != "" {
 			reason, reasonAt = t.Reason, len(out)
-			if hs := holdsOf(t.Reason); hs != nil {
+			if hs := holdsOf(clip(detailClip, t.Reason)); hs != nil {
 				out = append(out, briefLine{Text: "chuck held it for you:", Holds: hs})
 			} else {
 				add("Why it is here: %s", clip(summaryClip, t.Reason))

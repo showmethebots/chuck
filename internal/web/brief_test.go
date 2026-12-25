@@ -155,6 +155,8 @@ func TestPagesLayOutLongText(t *testing.T) {
 			Reason: clarifyPrefix + long, InputKind: "verdict", Actor: "chuck"},
 		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 47, Title: "Held " + hostile}, To: "awaiting-merge",
 			Reason: holdPrefix + "risk paths `AGENTS.md`; auto_merge off", InputKind: "tick", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 48, Title: "Skills sync"}, To: "awaiting-merge",
+			Reason: holdPrefix + "risk paths " + strings.Repeat("`.claude/skills/x/SKILL.md`, ", 400) + "`end-of-list`", InputKind: "tick", Actor: "chuck"},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +196,14 @@ func TestPagesLayOutLongText(t *testing.T) {
 	}
 	if strings.Contains(body, "Why it is here: "+holdPrefix) {
 		t.Error("held PR: holds shown as one line")
+	}
+	// A hold listing every risk path is clipped like the inbox's, on both
+	// pages (the history below still keeps it whole, folded).
+	for _, path := range []string{"/r/showmethebots/demos/i/48", "/r/showmethebots/demos"} {
+		body := f.get(path).Body.String()
+		if strings.Contains(body, "end-of-list</code></li>") || !strings.Contains(body, "…</li>") {
+			t.Errorf("%s: a long hold is not clipped", path)
+		}
 	}
 	// The history keeps the whole reason, folded after its start.
 	body = f.get("/r/showmethebots/demos/i/96").Body.String()
