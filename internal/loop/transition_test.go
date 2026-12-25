@@ -99,7 +99,8 @@ func withFacts(in Input, f Facts) Input {
 }
 
 func reviewClean() *Verdict {
-	return &Verdict{Stage: config.StageReview, Outcome: "posted", Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head}}
+	return &Verdict{Stage: config.StageReview, Outcome: "posted", Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head,
+		CommentURL: "https://github.com/showmethebots/demos/pull/13#issuecomment-77"}}
 }
 
 func validatePass() *Verdict {
@@ -284,10 +285,10 @@ func TestTransitionTable(t *testing.T) {
 			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: func() *PRFacts { p := openPR(); p.Open = false; return p }()}),
 			moves: []string{"pr#13:needs-human"}, reason: "not open"},
 		{name: "review findings with no builder", item: pr(13, 12, StateReview),
-			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head, FindingsCount: 2}}), Facts{ActiveCount: 1, PR: openPR()}),
+			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head, CommentURL: "https://github.com/showmethebots/demos/pull/13#issuecomment-77", FindingsCount: 2}}), Facts{ActiveCount: 1, PR: openPR()}),
 			moves: []string{"pr#13:needs-human"}, reason: "no builder is assigned"},
 		{name: "review findings with a builder", item: func() *Item { i := pr(13, 12, StateReview); i.Builder = "tinker"; return i }(),
-			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head, FindingsCount: 2}}), Facts{ActiveCount: 1, PR: openPR()}),
+			in:    withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head, CommentURL: "https://github.com/showmethebots/demos/pull/13#issuecomment-77", FindingsCount: 2}}), Facts{ActiveCount: 1, PR: openPR()}),
 			moves: []string{"pr#13:changes-requested"}, effects: []string{"convert_to_draft"}, reason: "tinker fixes them"},
 		{name: "human push in awaiting-merge", item: pr(13, 12, StateAwaitingMerge),
 			in:    withFacts(webhook("pull_request", "synchronize", func(w *WebhookInput) { w.SHA = newHead }), Facts{}),
@@ -699,6 +700,29 @@ func TestNoHumanMerge(t *testing.T) {
 		{name: "a comment that does not say clean holds", item: built(), cfg: auto,
 			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "does not say no issues were found"},
+		{name: "no comment posted holds", item: built(), cfg: auto,
+			in: withFacts(verdict(config.StageReview, func() *Verdict { v := reviewClean(); v.Review.CommentURL = ""; return v }()),
+				Facts{ActiveCount: 1, PR: openPR()}),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "the review posted no comment of its own"},
+		// Docket PR 47: the comment said "No issues found at" the head, but
+		// the verdict counted a finding pr-review's bar left out. The
+		// builder had nothing to fix, so the PR waits for a human, not for
+		// a builder round that only re-reviews the same head.
+		{name: "findings a clean comment leaves out hold, not a builder round", item: built(), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, func() *Verdict { v := reviewClean(); v.Review.FindingsCount = 1; return v }()), withPR(nil)),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"},
+			reason: "waiting for human approval: the review counted 1 finding its comment does not list"},
+		{name: "findings a clean comment leaves out, no builder", item: pr(13, 12, StateReview), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, func() *Verdict { v := reviewClean(); v.Review.FindingsCount = 2; return v }()), withPR(nil)),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"},
+			reason: "the review counted 2 findings its comment does not list"},
+		// pr-review at a stop condition with nothing High posts nothing but
+		// counts what it withheld: no comment, so nothing for a builder.
+		{name: "findings with no comment hold, not a builder round", item: built(), cfg: auto,
+			in: withFacts(verdict(config.StageReview, func() *Verdict { v := reviewClean(); v.Review.CommentURL = ""; v.Review.FindingsCount = 2; return v }()),
+				Facts{ActiveCount: 1, PR: openPR()}),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"},
+			reason: "waiting for human approval: the review posted no comment of its own"},
 		{name: "a failed check holds", item: built(), cfg: auto,
 			in:    withFacts(verdict(config.StageReview, reviewClean()), withPR(func(p *PRFacts) { p.ChecksFailed = true })),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "a check on the head failed"},

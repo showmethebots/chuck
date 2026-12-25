@@ -956,6 +956,19 @@ func (t *txn) reviewVerdict(v *ReviewVerdict) {
 		t.reviewAgain(reason)
 		return
 	}
+	if v.FindingsCount > 0 && (t.f.ReviewSaysClean || v.CommentURL == "") {
+		// The comment says the head is clean, or the review posted none
+		// (pr-review at a stop condition with nothing High posts nothing
+		// but still counts what it withheld), so a builder has nothing to
+		// fix: the findings are ones the review counted but did not post.
+		// The prompt counts only findings that cleared pr-review's
+		// confidence bar, so a clean comment should come with 0; when the
+		// two disagree, a round back to the builder would only re-review
+		// the same head, so the PR waits for a human instead (holds names
+		// why).
+		t.readyToMerge(it, t.f.PR, v)
+		return
+	}
 	if v.FindingsCount > 0 {
 		if it.Builder == "" {
 			// Only a builder writes code; chuck never pushes to a PR.
@@ -1014,7 +1027,8 @@ func (t *txn) approveHead(it Item, pr *PRFacts, reason string) {
 // can check, never a model's confidence: the repo has turned auto_merge
 // on, the PR changes no risk path (and GitHub listed all its files), the
 // review's own comment says the head is clean (so a review that withheld
-// findings, or posted none, holds), the review ran every skill it was
+// findings, or posted none, holds) and the review counted no finding that
+// comment leaves out, the review ran every skill it was
 // asked to, and no check on the head had failed when the review ended.
 // GitHub's auto-merge then waits only for the checks the repo's ruleset
 // requires.
@@ -1025,8 +1039,17 @@ func (t *txn) holds(pr *PRFacts, v *ReviewVerdict) []string {
 	if risk := t.riskPaths(); len(risk) > 0 {
 		why = append(why, "risk paths "+strings.Join(risk, ", "))
 	}
-	if !t.f.ReviewSaysClean {
+	switch {
+	case !t.f.ReviewSaysClean && v != nil && v.CommentURL == "":
+		why = append(why, "the review posted no comment of its own")
+	case !t.f.ReviewSaysClean:
 		why = append(why, "the review's comment does not say no issues were found at the head")
+	case v != nil && v.FindingsCount > 0:
+		noun := "findings"
+		if v.FindingsCount == 1 {
+			noun = "finding"
+		}
+		why = append(why, fmt.Sprintf("the review counted %d %s its comment does not list", v.FindingsCount, noun))
 	}
 	if v != nil && len(v.SkillsNotRun) > 0 {
 		// The skill names are the worker's words, so only the count shows.

@@ -267,7 +267,9 @@ them. Every row below applies to every repo.
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
 | clean review verdict or human approval | PR is a draft | → `changes-requested` for a fresh ready handoff, or `needs-human` without a builder; only a non-draft can proceed to merge |
-| verdict review `posted`, `findings_count` > 0 | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
+| verdict review `posted`, `findings_count` > 0, a comment that is not clean | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
+| verdict review `posted`, `findings_count` > 0, no comment (empty `comment_url`, as `pr-review` at a stop condition with nothing High) | `review`, `reviewed_sha` = head | as `findings_count` = 0, held: the builder has nothing to fix ("the review posted no comment of its own") |
+| verdict review `posted`, `findings_count` > 0, comment says "No issues found at" the head | `review`, `reviewed_sha` = head | as `findings_count` = 0, held: the builder has nothing to fix, so the count is a hold ("the review counted N findings its comment does not list"). The prompt counts only findings that cleared `pr-review`'s confidence bar (any withheld at a stop condition included), so a clean comment normally comes with 0 |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, nothing holds it (see "Who can merge") | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, something holds it | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval: " and each hold) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base is not the default branch or not `runs.base_ref` | → `changes-requested`, convert PR to draft (`needs-human` with no builder); no `chuck/loop` status |
@@ -370,7 +372,8 @@ that:
   GitHub lists), the review's comment is not chuck's App's, unedited
   (sha256 = `comment_sha256`), saying "No issues found at" the reviewed
   head (so a review that withheld findings at a stop condition, or posted
-  none, holds), the review did not run one of its skills, or a check on
+  none, holds), the review counted findings that clean comment does not
+  list, the review did not run one of its skills, or a check on
   the head had already failed when the verdict arrived. After that,
   GitHub's auto-merge waits only for the checks the ruleset requires, so
   the ruleset must require every check that should block a merge. The
@@ -458,12 +461,17 @@ flipped to chuck's.
 4. A review verdict with findings → `changes-requested`. The review run
    has already posted its findings comment; chuck converts the PR to a
    draft, so the builder's next "ready for review" is a fresh signal.
+   When that comment instead says "No issues found at" the head, or the
+   review posted no comment, the builder has nothing to fix: the PR is
+   held for a human as in step 6 ("the review counted N findings its
+   comment does not list", or "the review posted no comment of its own").
 5. The builder pushes fixes and marks the PR ready again → `review`,
    launch review on the new head.
 6. A review with no findings, when nothing holds the PR (see "Who can
    merge"), → step 8. When something holds it (a risk path, `auto_merge`
-   off, a review comment that does not say "No issues found", a review
-   skill not run, a check already failed) → `awaiting-merge`,
+   off, a review comment that does not say "No issues found", a finding
+   counted that the clean comment does not list, a review skill not run,
+   a check already failed) → `awaiting-merge`,
    `chuck/loop` pending ("waiting for human approval", naming each hold).
 7. Only for a held PR: a human approves that exact head.
 8. chuck sets `chuck/loop` success on that head and merges (`merging`,

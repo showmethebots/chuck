@@ -304,9 +304,11 @@ type Facts struct {
 	// The PR's base branch when that review launched (runs.base_ref),
 	// empty for a review recorded before chuck wrote it.
 	ReviewedBase string
-	// For a review verdict with no findings: its comment is chuck's App's,
-	// unedited since the worker posted it, and says "No issues found at"
-	// the reviewed sha. Without it a clean verdict is held for a human.
+	// For a review verdict: its comment is chuck's App's, unedited since
+	// the worker posted it, and says "No issues found at" the reviewed sha.
+	// Without it a clean verdict is held for a human. With it, a verdict
+	// that still counts findings is held too, not sent to the builder,
+	// since the comment gives the builder nothing to fix.
 	ReviewSaysClean bool
 	// The run still open on this item, if any. For a verdict input it is
 	// the run the verdict is for: the caller ends that run in the same

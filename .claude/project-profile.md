@@ -256,7 +256,10 @@ it then, its head is in this repository (not a fork) under that builder's
 `Closes #n` line only names which issue it claims; chuck's assignment
 record is what makes it count. The one exception is a builder with `self_start` (#89): its PR may close one open issue with no loop item, and chuck then creates that issue in `in-pr` with no `building` assignment and no `awaiting-approval` gate. The flag is trusted only for an App whose key nobody else can reach (see the spec's "Self-started work"). A review of a builder's PR that reports
 findings, or that reviewed a head that has since moved, sends the PR to
-`changes-requested` with no `chuck/loop` status, and chuck converts the
+`changes-requested` with no `chuck/loop` status (findings whose comment
+says "No issues found at" the head, or that came with no comment, are
+held for a human instead, since the builder has nothing to fix), and
+chuck converts the
 PR to a draft (GraphQL `convertPullRequestToDraft`). The same builder
 marking it ready again is the only way to start the next round: the PR
 item must be in `changes-requested`, its `items.builder` must be the
@@ -272,7 +275,7 @@ build and sweep gone (#73) chuck passes no feedback to a worker, and no
 worker token writes `contents`. A worker can still read any comment
 itself with its token or the public API, so the controls behind it are the fresh review of the head, the
 holds that send a clean review to a human (a risk path, a review comment that does not say "No issues
-found" at the head, a skill not run, a check already failed, `auto_merge` off) and, once its proxy enforces, the limit on where a worker can connect (report-only today; see
+found" at the head, a finding counted that the comment does not list, a skill not run, a check already failed, `auto_merge` off) and, once its proxy enforces, the limit on where a worker can connect (report-only today; see
 `## Known gaps`). With `auto_merge` on, a prompt-injected review that reports no findings can
 merge a change outside the risk paths: that is the trade a repo makes when it turns it on.
 
@@ -416,7 +419,8 @@ which `make deploy` sends to Fly's remote builder.
   fresh review merges a pull request that changes no risk path with no
   person (Clark, 2026-12-14). A prompt-injected review that reports no
   findings can therefore merge such a change; risk paths, a comment that
-  does not say "No issues found" at the head, a skill not run and a check
+  does not say "No issues found" at the head, a finding counted that the
+  comment does not list, a skill not run and a check
   already failed still hold it for a human. A non-required check that
   fails after the review does not: consumer repos must require every
   check that should block a merge. `auto_merge` is off
