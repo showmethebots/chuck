@@ -5,8 +5,7 @@
 <h1>{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</h1>
 <section class="card{{if eq .Item.State "needs-human"}} pop{{end}}">
 <p class="title">{{clip .Item.Title}}</p>
-{{range .Brief}}<p class="brief">{{.}}</p>
-{{end}}
+{{template "brief" .Brief}}
 <dl>
   <dt>State</dt><dd class="mono">{{.Item.State}}</dd>
   <dt>Since</dt><dd>{{stamp .Item.StateSince}} ({{ago .Item.StateSince}})</dd>
@@ -39,7 +38,7 @@
 {{range .Runs}}
 <tr>
   <td><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/runs/{{.ID}}">{{.ID}}</a></td>
-  <td class="mono">{{.Stage}}</td><td>{{.Attempt}}</td><td class="mono">{{.Status}}</td><td>{{.Reason}}</td>
+  <td class="mono">{{.Stage}}</td><td>{{.Attempt}}</td><td class="mono">{{.Status}}</td><td>{{template "long" .Reason}}</td>
   <td class="mono">{{.Model}}</td><td>{{usd .CostUSD}}</td><td>{{stamp .CreatedAt}}</td>
 </tr>
 {{end}}
@@ -58,7 +57,7 @@
 <tr>
   <td>{{stamp .CreatedAt}}</td><td class="mono">{{.From}}</td><td class="mono">{{.To}}</td>
   <td>{{.InputKind}}{{if .InputRef}} <span class="mono">{{.InputRef}}</span>{{end}}</td>
-  <td>{{.Reason}}</td><td class="mono">{{.Actor}}</td>
+  <td>{{template "long" .Reason}}</td><td class="mono">{{.Actor}}</td>
   <td>{{if .Effects}}<details><summary>effects</summary><pre>{{pretty .Effects}}</pre></details>{{end}}</td>
 </tr>
 {{end}}

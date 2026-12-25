@@ -32,6 +32,29 @@ func clip(n int, s string) string {
 	return s
 }
 
+// foldAt is how much of a long reason a table row shows before the rest
+// folds away (#159).
+const foldAt = 160
+
+// folded is a long text cut for a table: Head, its start ending on a word,
+// and Full, all of it. Head is empty when the text fits.
+type folded struct {
+	Head, Full string
+}
+
+func fold(s string) folded {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= foldAt {
+		return folded{Full: s}
+	}
+	head := string(r[:foldAt])
+	if i := strings.LastIndex(head, " "); i > foldAt/2 {
+		head = head[:i]
+	}
+	return folded{Head: strings.TrimRight(head, " ,;:") + "…", Full: s}
+}
+
 // briefer says, from what chuck has stored, what a person needs to know to
 // decide on an item. It never calls GitHub.
 type briefer struct {
@@ -100,14 +123,25 @@ func waits(state string) bool {
 	return false
 }
 
+// briefLine is one piece of the context under an item's title (#159): a
+// line of text, or intake's questions laid out like the inbox's, or a
+// held merge's holds as a list under its line.
+type briefLine struct {
+	Text  string
+	Asks  []ask
+	Holds []string
+}
+
 // lines is the context shown under an item's title. buttons is whether
 // the page offers an action on it.
-func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]string, error) {
+func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]briefLine, error) {
 	if !buttons && !waits(it.State) {
 		return nil, nil
 	}
-	var out []string
-	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
+	var out []briefLine
+	add := func(format string, a ...any) { out = append(out, briefLine{Text: fmt.Sprintf(format, a...)}) }
+	reasonAt := -1 // where the reason line is, to lay it out once the questions are known
+	var reason string
 	issue, num := it, it.Number
 	if it.Kind == memory.KindPR {
 		issue, num = b.issues[it.IssueNumber], it.IssueNumber
@@ -138,7 +172,12 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 			return nil, err
 		}
 		if t.Reason != "" {
-			add("Why it is here: %s", clip(summaryClip, t.Reason))
+			reason, reasonAt = t.Reason, len(out)
+			if hs := holdsOf(clip(detailClip, t.Reason)); hs != nil {
+				out = append(out, briefLine{Text: "chuck held it for you:", Holds: hs})
+			} else {
+				add("Why it is here: %s", clip(summaryClip, t.Reason))
+			}
 		}
 		if r, ok := b.review[it.ID]; ok && it.Kind == memory.KindPR {
 			add("Review findings: %d", r.FindingsCount)
@@ -177,8 +216,16 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]st
 	}
 	fromBody()
 	if loop.State(it.State) == loop.StateNeedsHuman && v.Outcome == "needs_clarification" {
+		asks := make([]ask, 0, listClip)
 		for _, q := range v.Questions[:min(len(v.Questions), listClip)] {
-			add("chuck's intake asks: %s", clip(summaryClip, q))
+			asks = append(asks, parseAsk(clip(detailClip, q)))
+		}
+		if len(asks) > 0 {
+			out = append(out, briefLine{Text: "chuck asks", Asks: asks})
+			// The reason repeats the questions; they are laid out here.
+			if reasonAt >= 0 && strings.HasPrefix(reason, clarifyPrefix) {
+				out[reasonAt] = briefLine{Text: "Why it is here: intake needs your answers before it can write the criteria."}
+			}
 		}
 		if n := len(v.Questions) - listClip; n > 0 {
 			add("and %d more questions on the issue", n)
