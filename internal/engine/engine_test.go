@@ -247,23 +247,30 @@ func postedClean(fx *fixture, n int, body string) *loop.Verdict {
 // A clean verdict merges with no human only when its comment says so:
 // chuck's App posted it, unedited, in pr-review's clean shape for the head.
 func TestCleanVerdictNeedsACleanComment(t *testing.T) {
+	const notClean = "does not say no issues were found"
 	cases := []struct {
 		name string
 		edit func(fx *fixture, v *loop.Verdict)
+		want string
 	}{
 		{"withheld at a stop condition", func(fx *fixture, v *loop.Verdict) {
 			*v = *postedClean(fx, 13, "### PR review\n\nwithheld: below High at a stop condition\n")
-		}},
-		{"no comment posted", func(fx *fixture, v *loop.Verdict) { v.Review.CommentURL, v.Review.CommentSHA256 = "", "" }},
+		}, notClean},
+		{"no comment posted", func(fx *fixture, v *loop.Verdict) { v.Review.CommentURL, v.Review.CommentSHA256 = "", "" },
+			"the review posted no comment of its own"},
+		// Docket PR 47: a clean comment, but the verdict counted a finding
+		// the comment leaves out. It is held, not sent to the builder.
+		{"findings the clean comment leaves out", func(fx *fixture, v *loop.Verdict) { v.Review.FindingsCount = 1 },
+			"the review counted 1 finding its comment does not list"},
 		{"clean for another head", func(fx *fixture, v *loop.Verdict) {
 			*v = *postedClean(fx, 13, "### PR review\n\nNo issues found at "+newHead+".\n")
-		}},
-		{"hash does not match", func(fx *fixture, v *loop.Verdict) { v.Review.CommentSHA256 = strings.Repeat("0", 64) }},
+		}, notClean},
+		{"hash does not match", func(fx *fixture, v *loop.Verdict) { v.Review.CommentSHA256 = strings.Repeat("0", 64) }, notClean},
 		{"posted by someone else", func(fx *fixture, v *loop.Verdict) {
 			fx.gh.mu.Lock()
 			fx.gh.issue(13).comments[0].User.ID = human
 			fx.gh.mu.Unlock()
-		}},
+		}, notClean},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -283,7 +290,7 @@ func TestCleanVerdictNeedsACleanComment(t *testing.T) {
 			if got := fx.state("pr", 13); got != "awaiting-merge" {
 				t.Fatalf("state %q (%s); want awaiting-merge", got, res.Reason)
 			}
-			if !strings.Contains(res.Reason, "does not say no issues were found") {
+			if !strings.Contains(res.Reason, c.want) {
 				t.Errorf("reason %q", res.Reason)
 			}
 			if n := fx.gh.count("AutoMerge"); n != 0 {

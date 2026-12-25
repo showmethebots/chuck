@@ -194,7 +194,7 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 			}
 		}
 	}
-	if v := in.Verdict; v != nil && v.Verdict != nil && v.Verdict.Review != nil && v.Verdict.Review.FindingsCount == 0 {
+	if v := in.Verdict; v != nil && v.Verdict != nil && v.Verdict.Review != nil && v.Verdict.Review.Outcome == "posted" {
 		if f.ReviewSaysClean, err = e.reviewSaysClean(ctx, rc, item.Number, v.Verdict.Review); err != nil {
 			return f, err
 		}

@@ -99,7 +99,8 @@ func withFacts(in Input, f Facts) Input {
 }
 
 func reviewClean() *Verdict {
-	return &Verdict{Stage: config.StageReview, Outcome: "posted", Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head}}
+	return &Verdict{Stage: config.StageReview, Outcome: "posted", Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: head,
+		CommentURL: "https://github.com/showmethebots/demos/pull/13#issuecomment-77"}}
 }
 
 func validatePass() *Verdict {
@@ -690,6 +691,22 @@ func TestNoHumanMerge(t *testing.T) {
 		{name: "a comment that does not say clean holds", item: built(), cfg: auto,
 			in:    withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: openPR()}),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "does not say no issues were found"},
+		{name: "no comment posted holds", item: built(), cfg: auto,
+			in: withFacts(verdict(config.StageReview, func() *Verdict { v := reviewClean(); v.Review.CommentURL = ""; return v }()),
+				Facts{ActiveCount: 1, PR: openPR()}),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "the review posted no comment of its own"},
+		// Docket PR 47: the comment said "No issues found at" the head, but
+		// the verdict counted a finding pr-review's bar left out. The
+		// builder had nothing to fix, so the PR waits for a human, not for
+		// a builder round that only re-reviews the same head.
+		{name: "findings a clean comment leaves out hold, not a builder round", item: built(), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, func() *Verdict { v := reviewClean(); v.Review.FindingsCount = 1; return v }()), withPR(nil)),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"},
+			reason: "waiting for human approval: the review counted 1 finding its comment does not list"},
+		{name: "findings a clean comment leaves out, no builder", item: pr(13, 12, StateReview), cfg: auto,
+			in:    withFacts(verdict(config.StageReview, func() *Verdict { v := reviewClean(); v.Review.FindingsCount = 2; return v }()), withPR(nil)),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"},
+			reason: "the review counted 2 findings its comment does not list"},
 		{name: "a failed check holds", item: built(), cfg: auto,
 			in:    withFacts(verdict(config.StageReview, reviewClean()), withPR(func(p *PRFacts) { p.ChecksFailed = true })),
 			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "a check on the head failed"},
