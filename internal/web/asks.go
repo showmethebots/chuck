@@ -15,6 +15,9 @@ type ask struct {
 	Context     string
 	Options     []askOption
 	Recommended string
+	// Why is what a recommendation that names an option says after it
+	// ("(a), so ..."), shown under the marked option (#159).
+	Why string
 }
 
 // askOption is one lettered option; Picked marks the one Recommended names.
@@ -56,15 +59,30 @@ func parseAsk(q string) ask {
 			a.Options[i].Picked = a.Options[i].Key == m[1]
 			picked = picked || a.Options[i].Picked
 		}
-		// "Recommended: (a)." says nothing the marked option does not.
-		if picked && strings.Trim(a.Recommended[len(m[0]):], " .") == "" {
-			a.Recommended = ""
+		// "Recommended: (a)." says nothing the marked option does not, and
+		// "(a), so ..." keeps only its reason: the option is marked.
+		if picked {
+			a.Why, a.Recommended = recReason(a.Recommended[len(m[0]):]), ""
 		}
 	}
 	if a.Question == "" {
 		return ask{Question: q}
 	}
 	return a
+}
+
+// recReason is what a recommendation says after naming its option, its
+// first letter raised: ", so fixing it is enough." reads "So fixing it is
+// enough." Nothing is left when it only named the option.
+func recReason(rest string) string {
+	rest = strings.TrimLeft(rest, " ,;:.")
+	if strings.Trim(rest, " .") == "" {
+		return ""
+	}
+	if c := rest[0]; c >= 'a' && c <= 'z' {
+		rest = string(c-'a'+'A') + rest[1:]
+	}
+	return rest
 }
 
 // questionEnd is the index of the "?" that ends the question: the first

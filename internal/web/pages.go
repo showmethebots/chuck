@@ -110,6 +110,7 @@ func (p *Pages) parse() error {
 		"short":   shortSHA,
 		"clip":    func(s string) string { return clip(titleClip, s) },
 		"spans":   spans,
+		"fold":    fold,
 		"pretty":  prettyJSON,
 		"ms":      func(n int64) string { return (time.Duration(n) * time.Millisecond).String() },
 		"ghIssue": func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/issues/%d", o, r, n) },
@@ -299,7 +300,7 @@ type approachRow struct {
 type repoItem struct {
 	memory.Item
 	Buttons []button
-	Brief   []string
+	Brief   []briefLine
 }
 
 func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {

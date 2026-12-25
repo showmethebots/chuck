@@ -17,20 +17,15 @@
 <article class="ask">
   <p class="ask-meta"><span class="chip">{{.Kind}}</span> <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Ref}}</a> <span class="where">{{.Repo.Name}}</span> <span class="age">{{ago .Since}}</span></p>
   <h2 class="ask-title">{{.Title}}</h2>
-  {{if .Why}}<p class="why">{{.Why}}</p>{{end}}
+  {{if .Why}}<p class="why">{{template "text" .Why}}</p>{{end}}
   {{if .Holds}}<ul class="holds">{{range .Holds}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
-  {{if .Facts}}<ul class="facts">{{range .Facts}}<li>{{.}}</li>{{end}}</ul>{{end}}
+  {{if .Facts}}<ul class="facts">{{range .Facts}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
   {{if .Asks}}<div class="asks"><p class="kicker">chuck asks</p>
-  <ol>{{range .Asks}}<li class="q">
-    <p class="q-text">{{template "text" .Question}}</p>
-    {{if .Context}}<p class="q-ctx">{{template "text" .Context}}</p>{{end}}
-    {{if .Options}}<ul class="opts">{{range .Options}}<li{{if .Picked}} class="picked"{{end}}><span class="opt-key">{{.Key}}</span> <span>{{template "text" .Text}}{{if .Picked}} <span class="rec-label">Recommended</span>{{end}}</span></li>{{end}}</ul>{{end}}
-    {{if .Recommended}}<p class="rec"><span class="rec-label">Recommended</span> {{template "text" .Recommended}}</p>{{end}}
-  </li>{{end}}</ol>
+  {{template "asks" .Asks}}
   </div>{{end}}
   <details class="more">
     <summary>Details</summary>
-    {{range .Detail}}<p>{{.}}</p>{{end}}
+    {{range .Detail}}<p>{{template "text" .}}</p>{{end}}
     <p><a href="{{.Link}}">Open on GitHub</a> · <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">chuck's page</a></p>
   </details>
   {{$c := .}}{{range $i, $b := .Acts}}
@@ -96,4 +91,3 @@
 {{end}}
 {{end}}
 
-{{define "text"}}{{range spans .}}{{if .Code}}<code>{{.Text}}</code>{{else}}{{.Text}}{{end}}{{end}}{{end}}
