@@ -35,9 +35,9 @@ type fakeGitHub struct {
 	labelStatus int
 	// revoked records each token revoked with the client's credentials.
 	revoked []string
-	// bodies are issue bodies by path, read and edited with a user token;
-	// edits records each edit as "token path"; editStatus, if set,
-	// refuses them instead.
+	// bodies are issue bodies by path, read and edited with a user token
+	// (a review's is "commit_id event body"); edits records each edit or
+	// review as "token path"; editStatus, if set, refuses them instead.
 	bodies     map[string]string
 	edits      []string
 	editStatus int
@@ -122,6 +122,25 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			f.labels = append(f.labels, tok+" "+r.URL.Path+" "+strings.Join(body.Labels, ","))
 			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/") && strings.HasSuffix(r.URL.Path, "/reviews") {
+			if f.editStatus != 0 {
+				w.WriteHeader(f.editStatus)
+				return
+			}
+			var body struct {
+				CommitID string `json:"commit_id"`
+				Event    string `json:"event"`
+				Body     string `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if f.bodies == nil {
+				f.bodies = map[string]string{}
+			}
+			f.bodies[r.URL.Path] = body.CommitID + " " + body.Event + " " + body.Body
+			f.edits = append(f.edits, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")+" "+r.URL.Path)
+			_, _ = w.Write([]byte("{}"))
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/repos/") && strings.Contains(r.URL.Path, "/issues/") && !strings.HasSuffix(r.URL.Path, "/labels") {

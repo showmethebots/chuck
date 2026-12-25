@@ -147,7 +147,7 @@ func TestButtonsFollowTheState(t *testing.T) {
 		t.Errorf("re-queue button: %+v", requeue[0])
 	}
 	bs := itemButtons(rp, memory.Item{Kind: memory.KindPR, State: "awaiting-merge"}, nil, "abc123")
-	if bs[0].SHA != "abc123" || !strings.Contains(bs[0].Confirm, "merges the PR") {
+	if bs[0].SHA != "abc123" || !strings.Contains(bs[0].Confirm, "your approval goes on the PR as you") {
 		t.Errorf("approve merge button: %+v", bs[0])
 	}
 }
@@ -188,13 +188,9 @@ func TestAPressActsAsTheSessionUser(t *testing.T) {
 		t.Fatalf("call %+v", c)
 	}
 
-	f.postForm("/r/showmethebots/demos/i/6/act", f.form("action", "approve_merge", "sha", "abc"))
 	f.postForm("/r/showmethebots/demos/i/6/act", f.form("action", "run_stage", "stage", "sweep"))
 	calls = act.calls()
-	if c := calls[1]; c.kind != memory.KindPR || c.in.SHA != "abc" {
-		t.Fatalf("approve merge %+v", c)
-	}
-	if c := calls[2]; c.in.Stage != "sweep" {
+	if c := calls[1]; c.kind != memory.KindPR || c.in.Stage != "sweep" {
 		t.Fatalf("run stage %+v", c)
 	}
 }
