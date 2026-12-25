@@ -204,15 +204,18 @@ stored; every failed login is logged). The session is the
 7 days sliding), stored only as its hash, and `/logout` revokes it. Every
 page sits behind that session, and every action is a POST that also
 checks the session's CSRF token and goes through `engine.Engine` as that
-user. Approve criteria and Send my answer are the presses that write to
-GitHub as the person (#104, #134): each sends the browser back through the
+user. Approve criteria, Send my answer and Send back with feedback are the
+presses that write to GitHub as the person (#104, #134, #154): each sends the browser back through the
 same OAuth client, bound to the pressing session by the
 `__Host-chuck_stepup` cookie, and only when `GET /user` names the same id
 adds `loop:ready` (Approve) or appends the answer to the issue body under
 a heading naming them (Send my answer, after checking again that the issue
 still takes one, and recording it in `answers`, the only answers intake's
-Context gives it to follow), then revokes that token before applying the
-approval or sending the issue back to intake. The token stays in that request; it is
+Context gives it to follow) or posts the feedback on a held PR as their
+comment (Send back, after checking again that the PR is still held, in
+the same hold, with a builder), then revokes that token before applying the
+approval, sending the issue back to intake or sending the PR back to its
+builder. The token stays in that request; it is
 never stored or logged. A setup apply
 (#114) steps up the same way through the `chuck-setup` OAuth client,
 bound by the `__Host-chuck_setup` cookie, and `internal/setupapp` runs it
@@ -347,9 +350,9 @@ two private GitHub Apps in production — `chuck-showme-bot`, owned by
 `cwinters8`, sharing one webhook secret — plus a dev App for local
 testing (`docs/phase-0-human-steps.md` section 1). The loop acts as
 `chuck-showme-bot` only (a dashboard approval adds its label, and a
-dashboard answer edits its issue body, as the person who pressed, through
-a user token of that App's OAuth client that chuck revokes in the same
-request, #104, #134): its private key and OAuth client are Fly secrets,
+dashboard answer edits its issue body and dashboard feedback comments on
+its PR, as the person who pressed, through a user token of that App's
+OAuth client that chuck revokes in the same request, #104, #134, #154): its private key and OAuth client are Fly secrets,
 and its permissions are `github.ChuckPermissions` (section 3 of that
 document), from which chuck mints narrower per-repository tokens. The other
 Apps keep read-only permissions and no key. `chuck-setup` (README, "The

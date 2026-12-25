@@ -204,7 +204,12 @@ delete it rather than rewrite it.
   `awaiting-approval`, Re-queue from intake's `needs-human`) as them. It
   adds no label and approves nothing. Intake follows only the recorded
   answers, which its Context lists: an answer heading anyone else writes
-  in the body counts for nothing.
+  in the body counts for nothing. Send back with feedback (#154) on a PR
+  held in `awaiting-merge` with a builder is the same kind of edit: it
+  posts the feedback on the PR as the person, checking first that the PR
+  is still in the same hold, and only then sends it back to its builder
+  (`loop.ActionSendBack`, which the generic action route refuses), as
+  them. It approves and merges nothing.
   Only a person in `humans` removing `loop:ready`, or Withdraw approval,
   sends a `ready` or `unstaffed` issue back to `awaiting-approval`. A
   parent intake split into sub-issues, with no criteria of its own, is an

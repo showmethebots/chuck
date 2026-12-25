@@ -130,6 +130,26 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case http.MethodGet:
 				_ = json.NewEncoder(w).Encode(map[string]string{"body": f.bodies[r.URL.Path]})
 				return
+			case http.MethodPost:
+				if !strings.HasSuffix(r.URL.Path, "/comments") {
+					break
+				}
+				if f.editStatus != 0 {
+					w.WriteHeader(f.editStatus)
+					return
+				}
+				var body struct {
+					Body string `json:"body"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if f.bodies == nil {
+					f.bodies = map[string]string{}
+				}
+				f.bodies[r.URL.Path] = body.Body
+				f.edits = append(f.edits, tok+" "+r.URL.Path)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte("{}"))
+				return
 			case http.MethodPatch:
 				if f.editStatus != 0 {
 					w.WriteHeader(f.editStatus)
