@@ -15,7 +15,7 @@
   <button type="button" class="theme" data-theme-toggle hidden aria-label="Switch light or dark">◐</button>
   {{if .Login}}<form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><span class="mono">{{.Login}}</span> <button type="submit">Log out</button></form>{{end}}
 </header>
-<main>
+<main{{if eq .Page "home"}} class="wide"{{end}}>
 {{template "main" .D}}
 </main>
 </body>
