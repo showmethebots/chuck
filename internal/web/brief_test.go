@@ -198,7 +198,6 @@ func TestPagesLayOutLongText(t *testing.T) {
 	// The history keeps the whole reason, folded after its start.
 	body = f.get("/r/showmethebots/demos/i/96").Body.String()
 
-
 	if !strings.Contains(body, `<details class="long"><summary><span class="head">`+clarifyPrefix+"Should the server run <code>doctor</code>") ||
 		!strings.Contains(body, "(a), so fixing the repo restarts work.</p></details>") {
 		t.Error("item 96: the long transition reason is not folded whole")
