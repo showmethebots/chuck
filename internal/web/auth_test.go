@@ -41,6 +41,9 @@ type fakeGitHub struct {
 	bodies     map[string]string
 	edits      []string
 	editStatus int
+	// heads are PRs' head shas by path, as GitHub answers a PR read with a
+	// user token; a PR not listed is not found.
+	heads map[string]string
 	// holdRevoke, if set, makes a revoke wait until it is closed.
 	holdRevoke chan struct{}
 }
@@ -122,6 +125,10 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			f.labels = append(f.labels, tok+" "+r.URL.Path+" "+strings.Join(body.Labels, ","))
 			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		if sha, ok := f.heads[r.URL.Path]; ok && r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": "open", "head": map[string]string{"sha": sha}})
 			return
 		}
 		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/repos/") && strings.HasSuffix(r.URL.Path, "/reviews") {
