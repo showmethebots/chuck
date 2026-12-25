@@ -459,6 +459,9 @@ flipped to chuck's.
 4. A review verdict with findings → `changes-requested`. The review run
    has already posted its findings comment; chuck converts the PR to a
    draft, so the builder's next "ready for review" is a fresh signal.
+   When that comment instead says "No issues found at" the head, the
+   builder has nothing to fix: the PR is held for a human as in step 6
+   ("the review counted N findings its comment does not list").
 5. The builder pushes fixes and marks the PR ready again → `review`,
    launch review on the new head.
 6. A review with no findings, when nothing holds the PR (see "Who can
