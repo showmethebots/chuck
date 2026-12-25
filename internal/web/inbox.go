@@ -20,8 +20,9 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
-// detailClip bounds a card's longer text: chuck's intake summary and a
-// hold's reason, which is where a question to the person sits.
+// detailClip bounds a held merge's reason as its holds are read from it,
+// and each of intake's questions. Summaries and other reasons are laid
+// out and bounded by proseMax (#165).
 const detailClip = 1200
 
 // holdsOf is a held merge's holds, one apiece, or nil when reason is not

@@ -29,6 +29,18 @@ func TestProseKeepsParagraphsAndLists(t *testing.T) {
 			t.Errorf("block %d: %+v, want %+v", i, p.Head[i], want[i])
 		}
 	}
+	// A numbered list split by blank lines or a paragraph keeps its numbers.
+	for _, s := range []string{"Plan:\n\n1. First\n\n2. Second\n\n3. Third", "1. a\n2. b\nThen:\n3. c\n4. d"} {
+		var starts []int
+		for _, b := range proseOf(s).Head {
+			if b.Ordered {
+				starts = append(starts, b.Start)
+			}
+		}
+		if len(starts) < 2 || starts[1] < 2 {
+			t.Errorf("%q: list starts %v", s, starts)
+		}
+	}
 	// A long text shows whole blocks up to about proseShown, the rest
 	// behind Show all, and is cut at a word past proseMax.
 	long := proseOf(strings.Repeat("A sentence of words.\n\n", 400))
@@ -57,7 +69,9 @@ func TestSummariesAndReasonsAreLaidOut(t *testing.T) {
 	c, err := f.store.Commit(ctx, at,
 		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 70, Title: "Criteria"}, To: "awaiting-approval", InputKind: "verdict", Actor: "chuck"},
 		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 71, Title: "Stuck"}, To: "needs-human",
-			Reason: "worker gave up:\n- no tests\n- no `go.mod`", InputKind: "verdict", Actor: "chuck"})
+			Reason: "worker gave up:\n- no tests\n- no `go.mod`", InputKind: "verdict", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 72, Title: "Numbered"}, To: "needs-human",
+			Reason: "1. a\n\nThen:\n\n2. b", InputKind: "verdict", Actor: "chuck"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +89,7 @@ func TestSummariesAndReasonsAreLaidOut(t *testing.T) {
 		"/":                           {laidOut, `<div class="why"><div class="prose"><p>chuck stopped: worker gave up:</p><ul><li>no tests</li><li>no <code>go.mod</code></li></ul>`},
 		"/r/showmethebots/demos/i/70": {laidOut},
 		"/r/showmethebots/demos/i/71": {`<p>Why it is here:</p><p>worker gave up:</p><ul><li>no tests</li>`},
+		"/r/showmethebots/demos/i/72": {`<ol><li>a</li></ol><p>Then:</p><ol start="2"><li>b</li></ol>`},
 		"/r/showmethebots/demos/runs/" + itoa(run.ID): {`<h3 class="part">Summary</h3>`, laidOut, `<summary>Raw verdict</summary>`},
 	} {
 		body := f.get(path).Body.String()

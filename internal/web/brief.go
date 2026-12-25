@@ -14,8 +14,10 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
-// The longest title and summary text a page shows. All of it comes from
-// GitHub or a worker's verdict, so it is clipped and rendered as text.
+// titleClip is the longest title a page shows and summaryClip the longest
+// list of a split's sub-issues. Both come from GitHub or a worker's
+// verdict, so they are clipped and rendered as text; summaries and reasons
+// are laid out instead (#165, proseOf).
 const (
 	titleClip   = 120
 	summaryClip = 300

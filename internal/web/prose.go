@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -18,6 +19,7 @@ type proseBlock struct {
 	Text    string
 	Items   []string
 	Ordered bool
+	Start   int // an ordered list's first number, so a list picked up again keeps its numbers
 }
 
 // prose is text cut into blocks: Head shows, Rest folds behind Show all.
@@ -71,7 +73,11 @@ func layOut(s string) prose {
 			flush()
 			ordered := m[2] != ""
 			if !inList || blocks[len(blocks)-1].Ordered != ordered {
-				blocks = append(blocks, proseBlock{Ordered: ordered})
+				b := proseBlock{Ordered: ordered}
+				if ordered {
+					b.Start, _ = strconv.Atoi(m[2])
+				}
+				blocks = append(blocks, b)
 			}
 			last := &blocks[len(blocks)-1]
 			last.Items = append(last.Items, m[3])
