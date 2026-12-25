@@ -117,7 +117,25 @@ form.act { display: inline-block; margin: 0 .5rem .5rem 0; }
 .facts { list-style: none; display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; margin: 0 0 .6rem; }
 .facts li { background: var(--line); border-radius: 999px; padding: .1rem .6rem; font-size: .8rem; }
 .asks { background: var(--paper-2); border-radius: 12px; padding: .7rem .8rem; margin: 0 0 .6rem; }
-.asks p { margin: .2rem 0; font-weight: 700; overflow-wrap: anywhere; }
+.asks p { margin: .2rem 0; overflow-wrap: anywhere; }
+/* chuck's questions, one block each (#153): the question in bold, what
+ * it says around it in plain text, the options as a list with the
+ * recommended one marked, and code as code. */
+.asks ol { margin: 0; padding-left: 1.4rem; }
+.asks .q { margin: .5rem 0 1rem; }
+.asks .q:last-child { margin-bottom: .2rem; }
+.asks .q::marker { font-weight: 800; color: var(--hot-text); }
+.q-text { font-weight: 700; }
+.q-ctx { color: var(--muted); }
+.opts { list-style: none; padding: 0; margin: .45rem 0; display: flex; flex-direction: column; gap: .35rem; }
+.opts li { display: flex; gap: .55rem; align-items: baseline; padding: .45rem .6rem; background: var(--card); border: 1.5px solid var(--card-line); border-radius: 10px; overflow-wrap: anywhere; }
+.opts li.picked { border-color: var(--hot); }
+.opt-key { font-family: var(--font-mono); font-weight: 700; text-transform: uppercase; color: var(--muted); }
+.picked .opt-key { color: var(--hot-text); }
+.rec-label { display: inline-block; vertical-align: .1em; background: var(--volt); color: #0d0d12; border-radius: 6px; padding: 0 .45rem; font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; margin-right: .3rem; }
+.asks code, .holds code { background: var(--line); border-radius: 4px; padding: 0 .3rem; font-size: .85em; overflow-wrap: anywhere; }
+.holds { margin: -.3rem 0 .6rem; padding-left: 1.3rem; }
+.holds li { overflow-wrap: anywhere; }
 .more { margin: 0 0 .6rem; }
 .more summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--muted); }
 .more p { margin: .3rem 0; overflow-wrap: anywhere; }

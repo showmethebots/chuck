@@ -49,6 +49,17 @@ settles what it addresses: do not ask about that again unless the answer is
 itself unclear. Anything it leaves open follows the rule above: do not guess,
 return `needs_clarification` with the specific questions.
 
+## Writing a question
+
+A person reads your questions on a phone, laid out by their shape. Put one
+question in each entry of `questions`, and write each one this way: open with
+the question itself, ending in `?`; then, in a sentence or two, what they need
+to know to answer it; then, when there are choices, `Options: (a) ...; (b)
+...` with the letters in order; then `Recommended: ` and your pick, naming its
+letter first when it is an option (`Recommended: (a), because ...`). Put code,
+labels, paths and states in backticks. Ask only what you need to write the
+criteria, most important first.
+
 ## Conflicts with the existing suite
 
 Context lists the repo's end-to-end tests. Each is named `#N AC-n: ...`, after
