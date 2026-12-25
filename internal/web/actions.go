@@ -266,6 +266,11 @@ func (p *Pages) mergeApproved(w http.ResponseWriter, r *http.Request, sess memor
 			unread = true
 			p.Log.Error("dashboard review posted but the merge not approved", "repo", pa.repo.Owner+"/"+pa.repo.Name,
 				"number", n, "login", sess.Login, "err", aerr)
+		case len(res.Changes) == 0 && len(res.Effects) == 0 && p.pastMerge(r, pa.repo, n):
+			// The review is itself a human's approval, so its webhook
+			// delivery can approve the merge before this does.
+			p.Log.Info("dashboard action", "action", in.Action, "repo", pa.repo.Owner+"/"+pa.repo.Name, "number", n,
+				"login", sess.Login, "as_person", true, "reason", "already approved by the review's delivery")
 		case len(res.Changes) == 0 && len(res.Effects) == 0:
 			unread = true
 			p.Log.Warn("dashboard review posted but the merge not approved", "repo", pa.repo.Owner+"/"+pa.repo.Name,
@@ -289,6 +294,20 @@ func (p *Pages) mergeApproved(w http.ResponseWriter, r *http.Request, sess memor
 		back += "?answer=merge-failed"
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// pastMerge says whether PR n has already left awaiting-merge for the
+// merge or what follows it, as an approval of its head moves it.
+func (p *Pages) pastMerge(r *http.Request, rp memory.Repo, n int) bool {
+	it, err := p.Store.ItemByNumber(r.Context(), rp.ID, memory.KindPR, n)
+	if err != nil {
+		return false
+	}
+	switch loop.State(it.State) {
+	case loop.StateMerging, loop.StateMerged, loop.StateValidating, loop.StateAwaitingProdApproval, loop.StatePromoting, loop.StateDone:
+		return true
+	}
+	return false
 }
 
 // approveAll is Approve all on an approach (#113): one sign-in labels

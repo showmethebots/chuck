@@ -353,10 +353,11 @@ two private GitHub Apps in production — `chuck-showme-bot`, owned by
 `showmethebots` (formerly `orionsbelt-dev`), and `chuck-winters`, owned by
 `cwinters8`, sharing one webhook secret — plus a dev App for local
 testing (`docs/phase-0-human-steps.md` section 1). The loop acts as
-`chuck-showme-bot` only (a dashboard approval adds its label, and a
-dashboard answer edits its issue body and dashboard feedback comments on
-its PR, as the person who pressed, through a user token of that App's
-OAuth client that chuck revokes in the same request, #104, #134, #154): its private key and OAuth client are Fly secrets,
+`chuck-showme-bot` only (a dashboard approval adds its label, a
+dashboard answer edits its issue body, dashboard feedback comments on
+its PR and a dashboard Approve merge submits their approving review of the
+reviewed head, as the person who pressed, through a user token of that App's
+OAuth client that chuck revokes in the same request, #104, #134, #154, #161): its private key and OAuth client are Fly secrets,
 and its permissions are `github.ChuckPermissions` (section 3 of that
 document), from which chuck mints narrower per-repository tokens. The other
 Apps keep read-only permissions and no key. `chuck-setup` (README, "The

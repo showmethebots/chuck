@@ -20,6 +20,9 @@ type fakeActor struct {
 	mu     sync.Mutex
 	refuse bool
 	got    []actCall
+	// before, if set, runs at the start of each Act, as another delivery
+	// landing first would.
+	before func()
 }
 
 type actCall struct {
@@ -30,6 +33,9 @@ type actCall struct {
 }
 
 func (a *fakeActor) Act(_ context.Context, repoID int64, kind string, number int, in loop.DashboardInput) (loop.Result, error) {
+	if a.before != nil {
+		a.before()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.got = append(a.got, actCall{repoID, kind, number, in})

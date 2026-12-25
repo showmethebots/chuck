@@ -19,6 +19,17 @@ func (f *pagesFixture) heldReviewed(sha string) {
 	f.t.Helper()
 	f.heldPR("tinker")
 	f.reviewed(47, sha)
+	f.githubHead(47, sha)
+}
+
+// githubHead is PR n's head as GitHub answers a read of it.
+func (f *pagesFixture) githubHead(n int, sha string) {
+	f.gh.mu.Lock()
+	defer f.gh.mu.Unlock()
+	if f.gh.heads == nil {
+		f.gh.heads = map[string]string{}
+	}
+	f.gh.heads["/repos/showmethebots/demos/pulls/"+itoa(int64(n))] = sha
 }
 
 // reviewed records a finished review of PR n that saw sha.
@@ -107,6 +118,8 @@ func TestApproveMergeOnAPRThatMovedOnApprovesNothing(t *testing.T) {
 			}
 		}},
 		{"a newer review", func(f *pagesFixture, _ string) { f.reviewed(47, strings.Repeat("cd", 20)) }},
+		// A push chuck has not read yet: its store still says the old head.
+		{"a push only GitHub has", func(f *pagesFixture, _ string) { f.githubHead(47, strings.Repeat("ef", 20)) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, act := newActionsFixture(t)
@@ -129,6 +142,37 @@ func TestApproveMergeOnAPRThatMovedOnApprovesNothing(t *testing.T) {
 				t.Error("no notice after approving a PR that moved on")
 			}
 		})
+	}
+}
+
+// The review is a human's approval, so its delivery can move the PR to
+// merging before the press applies it: that is the press done, not a
+// failure.
+func TestApproveMergeAlreadyApprovedByTheReviewsDelivery(t *testing.T) {
+	f, act := newActionsFixture(t)
+	f.seed()
+	sha := strings.Repeat("ab", 20)
+	f.heldReviewed(sha)
+	sc, state, challenge, _ := f.pressApproveMerge(47, sha)
+	f.gh.issue("code-wh", challenge, humanID)
+	act.mu.Lock()
+	act.refuse = true
+	act.mu.Unlock()
+	it, err := f.store.ItemByNumber(context.Background(), f.repoID("demos"), memory.KindPR, 47)
+	if err != nil {
+		t.Fatal(err)
+	}
+	act.before = func() {
+		if _, err := f.store.Commit(context.Background(), f.clock(), memory.Change{ItemID: it.ID, From: "awaiting-merge", To: "merging",
+			InputKind: "webhook", Actor: "cwinters8"}); err != nil {
+			t.Error(err)
+		}
+	}
+	if loc := f.callback(state, "code-wh", sc, f.cookie).Header().Get("Location"); loc != "/" {
+		t.Fatalf("callback location %q", loc)
+	}
+	if len(f.edits()) != 1 {
+		t.Fatalf("edits %v", f.edits())
 	}
 }
 

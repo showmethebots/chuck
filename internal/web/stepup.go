@@ -327,7 +327,22 @@ func (a *Auth) reviewAs(ctx context.Context, token string, p pendingApproval) ([
 		return nil, err
 	}
 	n := p.numbers[0]
-	path := "/repos/" + url.PathEscape(p.repo.Owner) + "/" + url.PathEscape(p.repo.Name) + "/pulls/" + strconv.Itoa(n) + "/reviews"
+	pr := "/repos/" + url.PathEscape(p.repo.Owner) + "/" + url.PathEscape(p.repo.Name) + "/pulls/" + strconv.Itoa(n)
+	// chuck's store can lag GitHub (a push whose delivery is not in yet),
+	// so the head is read from GitHub too, just before the review.
+	var live struct {
+		State string `json:"state"`
+		Head  struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	if err := a.callAs(ctx, token, http.MethodGet, pr, nil, &live); err != nil {
+		return nil, fmt.Errorf("%w: reading #%d: %v", errNotApproved, n, err)
+	}
+	if live.State != "open" || live.Head.SHA != p.mergeSHA {
+		return nil, errMovedOn
+	}
+	path := pr + "/reviews"
 	in := map[string]string{"commit_id": p.mergeSHA, "event": "APPROVE", "body": approveReviewBody}
 	if err := a.callAs(ctx, token, http.MethodPost, path, in, nil); err != nil {
 		return nil, fmt.Errorf("%w: #%d: %v", errNotApproved, n, err)
