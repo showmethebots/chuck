@@ -175,7 +175,7 @@ func (p *Pages) render(w http.ResponseWriter, r *http.Request, name, title strin
 		m["CSRF"] = sess.CSRF
 	}
 	var buf bytes.Buffer
-	err := p.tmpl[name].Execute(&buf, map[string]any{"Title": title, "Login": sess.Login, "CSRF": sess.CSRF, "Refresh": refresh[name], "D": data})
+	err := p.tmpl[name].Execute(&buf, map[string]any{"Title": title, "Login": sess.Login, "CSRF": sess.CSRF, "Refresh": refresh[name], "Page": name, "D": data})
 	if err != nil {
 		p.fail(w, r, err)
 		return

@@ -12,6 +12,7 @@
 {{if eq $.Tab "needs"}}
 <p class="kicker">{{if .Cards}}{{len .Cards}} {{if eq (len .Cards) 1}}thing needs{{else}}things need{{end}} you{{else}}All clear{{end}}</p>
 {{if not .Cards}}<p class="clear">Nothing needs you. {{if .MovingCount}}{{.MovingCount}} {{if eq .MovingCount 1}}item is{{else}}items are{{end}} moving without you.{{end}}</p>{{end}}
+{{if .Cards}}<div class="cards">{{end}}
 {{range .Cards}}
 <article class="ask">
   <p class="ask-meta"><span class="chip">{{.Kind}}</span> <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Ref}}</a> <span class="where">{{.Repo.Name}}</span> <span class="age">{{ago .Since}}</span></p>
@@ -45,6 +46,7 @@
   {{end}}
 </article>
 {{end}}
+{{if .Cards}}</div>{{end}}
 {{if .Tidy}}
 <section class="tidy">
   <p class="kicker">Not asks: plans with every part approved</p>
@@ -59,6 +61,7 @@
 {{end}}
 
 {{else if eq $.Tab "moving"}}
+{{if .Moving}}<div class="flows">{{end}}
 {{range .Moving}}
 <section class="flow">
   <h2>{{.Name}} <span class="note">{{.Note}}</span></h2>
@@ -69,6 +72,7 @@
 {{else}}
 <p class="empty">Nothing is moving.</p>
 {{end}}
+{{if .Moving}}</div>{{end}}
 
 {{else}}
 {{if .Done}}

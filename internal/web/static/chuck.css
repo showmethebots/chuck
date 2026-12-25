@@ -145,3 +145,18 @@ form.do.also button { background: transparent; color: var(--ink); border: 1.5px 
 .answer label { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; color: var(--muted); }
 .answer textarea { font: inherit; font-size: 1rem; color: var(--ink); background: var(--paper); border: 1.5px solid var(--card-line); border-radius: 10px; padding: .6rem; resize: vertical; }
 .answer button { width: 100%; min-height: 46px; margin-top: .5rem; border: 0; border-radius: 12px; background: var(--hot); color: #0d0d12; font-weight: 700; font-size: 1rem; }
+
+/* The inbox on a wide window (#151). A phone gets the one column above;
+ * past two phone cards' width the cards flow into as many columns as
+ * fit, read left to right in the inbox's order, each no narrower than a
+ * phone card. Moving's stage groups and Done's cards do the same. */
+@media (min-width: 64rem) {
+  main.wide { max-width: 120rem; padding: 1.5rem 2rem; }
+  .cards, .flows { display: grid; grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr)); gap: 1rem; align-items: start; }
+  .cards .ask { max-width: none; margin: 0; }
+  .flows .flow { max-width: none; }
+  .flows .flow h2 { margin-top: 0; }
+  .done { max-width: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: .6rem; }
+  .done li { margin: 0; }
+  .tidy { max-width: none; margin-top: 1rem; }
+}

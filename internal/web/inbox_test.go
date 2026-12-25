@@ -233,3 +233,35 @@ func TestAParentLeftWithOnlyHeldPartsSaysTheyWait(t *testing.T) {
 		t.Errorf("%d cards; want #7, #30, #31 and #33", n)
 	}
 }
+
+func TestTheInboxUsesAWideWindow(t *testing.T) {
+	f, _ := newActionsFixture(t)
+	f.seed()
+	body := f.needsYou()
+	// The cards sit in one grid, so a wide window lays them out in columns.
+	open := strings.Index(body, `<div class="cards">`)
+	if open < 0 || !strings.Contains(body, `<main class="wide">`) {
+		t.Fatalf("inbox: no wide main or card grid:\n%s", body)
+	}
+	if first := strings.Index(body, `<article class="ask">`); first < open || strings.Index(body[first:], "</div>") < 0 {
+		t.Error("inbox: a card sits outside the grid")
+	}
+	if b := f.get("/?tab=moving").Body.String(); !strings.Contains(b, `<div class="flows">`) {
+		t.Error("moving tab: the stage groups are not in a grid")
+	}
+	// Other pages keep the reading width.
+	if b := f.get("/repos").Body.String(); strings.Contains(b, `class="wide"`) {
+		t.Error("/repos is laid out as the inbox")
+	}
+	css := f.get("/static/chuck.css").Body.String()
+	at := strings.Index(css, "@media (min-width: 64rem)")
+	if at < 0 {
+		t.Fatal("chuck.css: no wide-window block")
+	}
+	wide := css[at:]
+	for _, want := range []string{"main.wide", ".cards, .flows { display: grid;", ".done { max-width: none; display: grid;"} {
+		if !strings.Contains(wide, want) {
+			t.Errorf("chuck.css wide layout: missing %s", want)
+		}
+	}
+}
