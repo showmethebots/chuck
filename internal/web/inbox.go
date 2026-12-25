@@ -584,7 +584,7 @@ func effectOf(bt button, it memory.Item) string {
 	case loop.ActionApprove:
 		return fmt.Sprintf("One GitHub sign-in, then loop:ready goes on #%d as you and the builder can take it.", it.Number)
 	case loop.ActionApproveMerge:
-		return "Sets chuck/loop to success on exactly " + shortSHA(bt.SHA) + " and merges it. A later push needs you again."
+		return "One GitHub sign-in, then your approval of exactly " + shortSHA(bt.SHA) + " goes on the PR as you, chuck/loop turns success and it merges. A later push needs you again."
 	case loop.ActionCloseApproach:
 		return fmt.Sprintf("Closes #%d out of the loop. Nothing in it is built.", it.Number)
 	case loop.ActionRequeue:

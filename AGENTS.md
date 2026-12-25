@@ -209,7 +209,13 @@ delete it rather than rewrite it.
   posts the feedback on the PR as the person, checking first that the PR
   is still in the same hold, and only then sends it back to its builder
   (`loop.ActionSendBack`, which the generic action route refuses), as
-  them. It approves and merges nothing.
+  them. It approves and merges nothing. Approve merge (#161) is the same
+  kind of step-up: it submits the person's approving review of exactly
+  the reviewed head the card showed (`commit_id`), checking first that the
+  PR is still in the same hold with that reviewed head, and only then
+  applies `loop.ActionApproveMerge` as them, so a code-owner review
+  GitHub requires on a risk path is the person's own; chuck never
+  applies `approve_merge` from the dashboard without that review.
   Only a person in `humans` removing `loop:ready`, or Withdraw approval,
   sends a `ready` or `unstaffed` issue back to `awaiting-approval`. A
   parent intake split into sub-issues, with no criteria of its own, is an

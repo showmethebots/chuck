@@ -20,6 +20,9 @@ type fakeActor struct {
 	mu     sync.Mutex
 	refuse bool
 	got    []actCall
+	// before, if set, runs at the start of each Act, as another delivery
+	// landing first would.
+	before func()
 }
 
 type actCall struct {
@@ -30,6 +33,9 @@ type actCall struct {
 }
 
 func (a *fakeActor) Act(_ context.Context, repoID int64, kind string, number int, in loop.DashboardInput) (loop.Result, error) {
+	if a.before != nil {
+		a.before()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.got = append(a.got, actCall{repoID, kind, number, in})
@@ -147,7 +153,7 @@ func TestButtonsFollowTheState(t *testing.T) {
 		t.Errorf("re-queue button: %+v", requeue[0])
 	}
 	bs := itemButtons(rp, memory.Item{Kind: memory.KindPR, State: "awaiting-merge"}, nil, "abc123")
-	if bs[0].SHA != "abc123" || !strings.Contains(bs[0].Confirm, "merges the PR") {
+	if bs[0].SHA != "abc123" || !strings.Contains(bs[0].Confirm, "your approval goes on the PR as you") {
 		t.Errorf("approve merge button: %+v", bs[0])
 	}
 }
@@ -188,13 +194,9 @@ func TestAPressActsAsTheSessionUser(t *testing.T) {
 		t.Fatalf("call %+v", c)
 	}
 
-	f.postForm("/r/showmethebots/demos/i/6/act", f.form("action", "approve_merge", "sha", "abc"))
 	f.postForm("/r/showmethebots/demos/i/6/act", f.form("action", "run_stage", "stage", "sweep"))
 	calls = act.calls()
-	if c := calls[1]; c.kind != memory.KindPR || c.in.SHA != "abc" {
-		t.Fatalf("approve merge %+v", c)
-	}
-	if c := calls[2]; c.in.Stage != "sweep" {
+	if c := calls[1]; c.kind != memory.KindPR || c.in.Stage != "sweep" {
 		t.Fatalf("run stage %+v", c)
 	}
 }

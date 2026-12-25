@@ -60,7 +60,7 @@ func itemButtons(rp memory.Repo, it memory.Item, open *memory.Run, reviewedSHA s
 	case loop.StateAwaitingMerge:
 		if it.Kind == memory.KindPR && reviewedSHA != "" {
 			bs = append(bs, button{Action: loop.ActionApproveMerge, Label: "Approve merge of " + shortSHA(reviewedSHA),
-				SHA: reviewedSHA, Confirm: "Approve merging " + shortSHA(reviewedSHA) + "? This sets chuck/loop to success and merges the PR."})
+				SHA: reviewedSHA, Confirm: "Approve merging " + shortSHA(reviewedSHA) + "? After a GitHub sign-in your approval goes on the PR as you, chuck/loop turns success and the PR merges."})
 		}
 	case loop.StateAwaitingProdApproval:
 		bs = append(bs, button{Action: loop.ActionPromote, Label: "Promote to production",
@@ -175,6 +175,9 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	case actionApproveAll:
 		p.approveAll(w, r, rp, it, back)
 		return
+	case loop.ActionApproveMerge:
+		p.approveMergeAsYou(w, r, rp, it, in.SHA, back)
+		return
 	}
 	p.press(w, r, rp, it.Kind, it.Number, in, back)
 }
@@ -193,6 +196,118 @@ func (p *Pages) approveAsYou(w http.ResponseWriter, r *http.Request, rp memory.R
 		return
 	}
 	p.auth.beginApproval(w, r, rp, []int{it.Number}, 0, back)
+}
+
+// approveMergeAsYou is Approve merge (#161): the person's GitHub approval
+// of exactly sha goes on the PR through a fresh sign-in, then the merge is
+// approved in chuck as them (mergeApproved). In a chuck-gated repo a PR
+// that touches a path CODEOWNERS gives to a person needs that person's own
+// review, which chuck/loop alone never gives. Anything but a held PR whose
+// reviewed head is sha, in an enabled repo, is refused here, before
+// anything is sent to GitHub.
+func (p *Pages) approveMergeAsYou(w http.ResponseWriter, r *http.Request, rp memory.Repo, it memory.Item, sha, back string) {
+	ok, err := p.mergeApprovable(r.Context(), rp, it, sha)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	if !ok || p.auth == nil {
+		sess, _ := SessionFrom(r.Context())
+		p.Log.Info("dashboard action refused", "action", loop.ActionApproveMerge, "repo", rp.Owner+"/"+rp.Name,
+			"number", it.Number, "login", sess.Login, "state", it.State)
+		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		return
+	}
+	// The sign-in can take a while, and the PR can move on in it (a push,
+	// a new review, a press from another tab): still asks again, before
+	// the review.
+	still := func(ctx context.Context) error {
+		now, err := p.Store.ItemByNumber(ctx, rp.ID, memory.KindPR, it.Number)
+		if err != nil {
+			return err
+		}
+		ok, err := p.mergeApprovable(ctx, rp, now, sha)
+		if err != nil {
+			return err
+		}
+		if !ok || !now.StateSince.Equal(it.StateSince) {
+			return errMovedOn
+		}
+		return nil
+	}
+	p.auth.beginApproveMerge(w, r, rp, it.Number, sha, still, back)
+}
+
+// mergeApprovable says whether PR it takes Approve merge of sha now: held
+// for a person in an enabled repo, with sha the head its latest review
+// saw. The transition checks the head against GitHub again.
+func (p *Pages) mergeApprovable(ctx context.Context, rp memory.Repo, it memory.Item, sha string) (bool, error) {
+	if !rp.Enabled || it.Kind != memory.KindPR || loop.State(it.State) != loop.StateAwaitingMerge || sha == "" {
+		return false, nil
+	}
+	runs, err := p.Store.AllRunsForItem(ctx, it.ID)
+	if err != nil {
+		return false, err
+	}
+	return reviewedSHAOf(runs) == sha, nil
+}
+
+// mergeApproved applies Approve merge whose sign-in came back: the
+// person's approval is on the PR, so the merge is approved in chuck as
+// them. If GitHub refused the sign-in or the review, nothing is applied
+// and the page says so.
+func (p *Pages) mergeApproved(w http.ResponseWriter, r *http.Request, sess memory.Session, pa pendingApproval, done []int, err error) {
+	unread := false
+	for _, n := range done {
+		in := loop.DashboardInput{Action: loop.ActionApproveMerge, SHA: pa.mergeSHA, Actor: sess.Login, ActorID: sess.UserID}
+		res, aerr := p.Actions.Act(r.Context(), pa.repo.ID, memory.KindPR, n, in)
+		switch {
+		case aerr != nil:
+			unread = true
+			p.Log.Error("dashboard review posted but the merge not approved", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+				"number", n, "login", sess.Login, "err", aerr)
+		case len(res.Changes) == 0 && len(res.Effects) == 0 && p.pastMerge(r, pa.repo, n):
+			// The review is itself a human's approval, so its webhook
+			// delivery can approve the merge before this does.
+			p.Log.Info("dashboard action", "action", in.Action, "repo", pa.repo.Owner+"/"+pa.repo.Name, "number", n,
+				"login", sess.Login, "as_person", true, "reason", "already approved by the review's delivery")
+		case len(res.Changes) == 0 && len(res.Effects) == 0:
+			unread = true
+			p.Log.Warn("dashboard review posted but the merge not approved", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+				"number", n, "login", sess.Login, "reason", res.Reason)
+		default:
+			p.Log.Info("dashboard action", "action", in.Action, "repo", pa.repo.Owner+"/"+pa.repo.Name, "number", n,
+				"login", sess.Login, "as_person", true, "reason", res.Reason)
+		}
+	}
+	back := pa.back
+	switch {
+	case errors.Is(err, errMovedOn):
+		p.Log.Info("dashboard merge approval not made: the PR moved on", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+			"numbers", pa.numbers, "login", sess.Login)
+		back += "?answer=merge-moved"
+	case unread:
+		back += "?answer=merge-unread"
+	case err != nil:
+		p.Log.Warn("dashboard merge approval not made", "repo", pa.repo.Owner+"/"+pa.repo.Name,
+			"numbers", pa.numbers, "login", sess.Login, "err", err.Error())
+		back += "?answer=merge-failed"
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// pastMerge says whether PR n has already left awaiting-merge for the
+// merge or what follows it, as an approval of its head moves it.
+func (p *Pages) pastMerge(r *http.Request, rp memory.Repo, n int) bool {
+	it, err := p.Store.ItemByNumber(r.Context(), rp.ID, memory.KindPR, n)
+	if err != nil {
+		return false
+	}
+	switch loop.State(it.State) {
+	case loop.StateMerging, loop.StateMerged, loop.StateValidating, loop.StateAwaitingProdApproval, loop.StatePromoting, loop.StateDone:
+		return true
+	}
+	return false
 }
 
 // approveAll is Approve all on an approach (#113): one sign-in labels
@@ -242,6 +357,10 @@ func (p *Pages) approveAll(w http.ResponseWriter, r *http.Request, rp memory.Rep
 // GitHub refused the sign-in or a label, nothing past it is approved and
 // the page says so.
 func (p *Pages) approved(w http.ResponseWriter, r *http.Request, sess memory.Session, pa pendingApproval, labeled []int, err error) {
+	if pa.mergeSHA != "" {
+		p.mergeApproved(w, r, sess, pa, labeled, err)
+		return
+	}
 	if pa.sendBack {
 		p.sentBack(w, r, sess, pa, labeled, err)
 		return
@@ -448,6 +567,12 @@ func (p *Pages) sentBack(w http.ResponseWriter, r *http.Request, sess memory.Ses
 // notice.
 func answerNotice(v string) string {
 	switch v {
+	case "merge-failed":
+		return "GitHub did not take your approval, so nothing was approved. Press again; if it keeps failing, approve the PR on GitHub, or for a PR you opened yourself, which GitHub never lets you approve, add the loop:approve-merge label there."
+	case "merge-moved":
+		return "The PR moved on while you signed in, so nothing was approved. Look at its card again."
+	case "merge-unread":
+		return "Your approval is on the PR on GitHub, but chuck did not approve the merge. Open the PR in chuck to see where it is."
 	case "feedback-failed":
 		return "GitHub did not take your feedback, so the PR is as it was. Send it again; if it keeps failing, comment on the PR on GitHub."
 	case "feedback-moved":

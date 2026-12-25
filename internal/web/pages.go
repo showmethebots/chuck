@@ -389,7 +389,7 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
 		"Repo": rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
 		"CanAct": canAct, "Refused": r.URL.Query().Has("refused"), "Outside": outside,
-		"NotApproved": r.URL.Query().Get("approval") == "failed"})
+		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
 // outsideIssues is the repo page's "open issues not in the loop".
