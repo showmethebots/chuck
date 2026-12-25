@@ -17,7 +17,7 @@
 <article class="ask">
   <p class="ask-meta"><span class="chip">{{.Kind}}</span> <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Ref}}</a> <span class="where">{{.Repo.Name}}</span> <span class="age">{{ago .Since}}</span></p>
   <h2 class="ask-title">{{.Title}}</h2>
-  {{if .Why}}<p class="why">{{template "text" .Why}}</p>{{end}}
+  {{if .Why}}<div class="why">{{template "prose" (prose .Why)}}</div>{{end}}
   {{if .Holds}}<ul class="holds">{{range .Holds}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
   {{if .Facts}}<ul class="facts">{{range .Facts}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
   {{if .Asks}}<div class="asks"><p class="kicker">chuck asks</p>
@@ -25,7 +25,7 @@
   </div>{{end}}
   <details class="more">
     <summary>Details</summary>
-    {{range .Detail}}<p>{{template "text" .}}</p>{{end}}
+    {{range .Detail}}{{template "prose" (prose .)}}{{end}}
     <p><a href="{{.Link}}">Open on GitHub</a> · <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">chuck's page</a></p>
   </details>
   {{$c := .}}{{range $i, $b := .Acts}}
