@@ -267,7 +267,9 @@ them. Every row below applies to every repo.
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds ≥ `review_rounds` | → `needs-human` |
 | clean review verdict or human approval | PR is a draft | → `changes-requested` for a fresh ready handoff, or `needs-human` without a builder; only a non-draft can proceed to merge |
-| verdict review `posted`, `findings_count` > 0 | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
+| verdict review `posted`, `findings_count` > 0, a comment that is not clean | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
+| verdict review `posted`, `findings_count` > 0, no comment (empty `comment_url`, as `pr-review` at a stop condition with nothing High) | `review`, `reviewed_sha` = head | as `findings_count` = 0, held: the builder has nothing to fix ("the review posted no comment of its own") |
+| verdict review `posted`, `findings_count` > 0, comment says "No issues found at" the head | `review`, `reviewed_sha` = head | as `findings_count` = 0, held: the builder has nothing to fix, so the count is a hold ("the review counted N findings its comment does not list"). The prompt counts only findings that cleared `pr-review`'s confidence bar (any withheld at a stop condition included), so a clean comment normally comes with 0 |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, nothing holds it (see "Who can merge") | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, something holds it | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval: " and each hold) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base is not the default branch or not `runs.base_ref` | → `changes-requested`, convert PR to draft (`needs-human` with no builder); no `chuck/loop` status |
@@ -370,7 +372,8 @@ that:
   GitHub lists), the review's comment is not chuck's App's, unedited
   (sha256 = `comment_sha256`), saying "No issues found at" the reviewed
   head (so a review that withheld findings at a stop condition, or posted
-  none, holds), the review did not run one of its skills, or a check on
+  none, holds), the review counted findings that clean comment does not
+  list, the review did not run one of its skills, or a check on
   the head had already failed when the verdict arrived. After that,
   GitHub's auto-merge waits only for the checks the ruleset requires, so
   the ruleset must require every check that should block a merge. The
@@ -458,12 +461,17 @@ flipped to chuck's.
 4. A review verdict with findings → `changes-requested`. The review run
    has already posted its findings comment; chuck converts the PR to a
    draft, so the builder's next "ready for review" is a fresh signal.
+   When that comment instead says "No issues found at" the head, or the
+   review posted no comment, the builder has nothing to fix: the PR is
+   held for a human as in step 6 ("the review counted N findings its
+   comment does not list", or "the review posted no comment of its own").
 5. The builder pushes fixes and marks the PR ready again → `review`,
    launch review on the new head.
 6. A review with no findings, when nothing holds the PR (see "Who can
    merge"), → step 8. When something holds it (a risk path, `auto_merge`
-   off, a review comment that does not say "No issues found", a review
-   skill not run, a check already failed) → `awaiting-merge`,
+   off, a review comment that does not say "No issues found", a finding
+   counted that the clean comment does not list, a review skill not run,
+   a check already failed) → `awaiting-merge`,
    `chuck/loop` pending ("waiting for human approval", naming each hold).
 7. Only for a held PR: a human approves that exact head.
 8. chuck sets `chuck/loop` success on that head and merges (`merging`,
@@ -858,6 +866,17 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
   approval applied as the session's user. It is never stored or logged.
   `PageCSP`'s `form-action` names `https://github.com`, since browsers
   apply it to the redirect a form's `POST` follows.
+- The answer form (#163) is Send my answer for intake's questions: each
+  question is a set of choices (its lettered options, intake's
+  recommendation when it names none of them, Yes and No for a plain
+  yes/no question, and Something else with a box), the recommended one
+  picked already, and one Send my answers answers them all. The form
+  sends the fingerprint of the questions it showed, each question's
+  choice and the person's own words; chuck rebuilds the answer from its
+  stored intake verdict (`Q<n>:` the question, `A:` the choice or the
+  words, which win when both are sent; a question with neither is written
+  as skipped), and refuses it with nothing sent if the fingerprint is not
+  the questions' at the press or after the sign-in.
 - Send my answer (#134) is the same step-up: the pending answer is held
   under the same cookie, and once `GET /user` names the same id chuck
   checks again that the issue still takes an answer (nothing is written
@@ -926,7 +945,7 @@ device unless the header's switch chose.
 
 | Route | Shows | Actions |
 |---|---|---|
-| `/` | The inbox (#132), built for a phone first. Needs you: one card per decision in an enabled repo (a merge waiting on a person, a plan to approve, criteria to approve, an escalation, a production deploy, a held stage run), closest to shipping first, each with its kind, a link to chuck's page, how long it has waited, its title as the loudest thing on it, why it is the person's (the hold or escalation reason, or what approving does), chuck's numbers, chuck's questions in full and laid out to read (#153: each question numbered and in bold, what it says around it in plain text, its lettered options as a list with the recommended one marked, the recommendation called out and backticked text as code, cut from intake's own words by their shape and shown whole when they have none; a held merge's holds one per line), details folded away, and under each button one line on what pressing it does. The parts of a plan that Approve all takes are shown only inside the plan; a part it leaves out has a card of its own that says why. A plan whose every part is past approval is not an ask: it is a Close plan row below the cards. Queued work is never an ask, so no card offers Withdraw approval. Moving: items in flight by group (being read, building, in review, shipping, queued, needs a builder), with their open run. Done: the newest finished items. On a wide window (#151) the cards, Moving's groups and Done's items flow into as many columns as fit, in the same order; a phone gets one column. Read-only repos ask nothing. | The buttons the item and repo pages offer for that item, but Withdraw approval; Approve merge on the merge card; Send my answer (#134) on a criteria card that is not a plan's parent and on an issue intake escalated, a text box of up to 2,000 characters; Send back with feedback (#154) on a merge card whose PR has a builder, a text box of the same size |
+| `/` | The inbox (#132), built for a phone first. Needs you: one card per decision in an enabled repo (a merge waiting on a person, a plan to approve, criteria to approve, an escalation, a production deploy, a held stage run), closest to shipping first, each with its kind, a link to chuck's page, how long it has waited, its title as the loudest thing on it, why it is the person's (the hold or escalation reason, or what approving does), chuck's numbers, chuck's questions in full and laid out to read (#153: each question numbered and in bold, what it says around it in plain text, its lettered options as a list with the recommended one marked, the recommendation called out and backticked text as code, cut from intake's own words by their shape and shown whole when they have none; a held merge's holds one per line), details folded away, and under each button one line on what pressing it does. The parts of a plan that Approve all takes are shown only inside the plan; a part it leaves out has a card of its own that says why. A plan whose every part is past approval is not an ask: it is a Close plan row below the cards. Queued work is never an ask, so no card offers Withdraw approval. Moving: items in flight by group (being read, building, in review, shipping, queued, needs a builder), with their open run. Done: the newest finished items. On a wide window (#151) the cards, Moving's groups and Done's items flow into as many columns as fit, in the same order; a phone gets one column. Read-only repos ask nothing. | The buttons the item and repo pages offer for that item, but Withdraw approval; Approve merge on the merge card; Send my answer (#134) on a criteria card that is not a plan's parent and on an issue intake escalated, a text box of up to 2,000 characters, which on an issue intake escalated with questions is the answer form (#163): a choice to tap per question, the recommended one picked already, Something else, a note and one Send my answers; Send back with feedback (#154) on a merge card whose PR has a builder, a text box of the same size |
 | `/repos` | Repos: enabled or read-only, config status, active and queued counts, open escalations, month spend. Repos with `unstaffed` items, named as needing a builder. Running jobs with elapsed time. | Cancel run |
 | `/r/{owner}/{repo}` | Items by state with title, issue and PR links, state age, attempts and rounds. Each item waiting on a person shows what chuck has stored to decide on it (intake summary, criteria count, superseded tests, split parent or sub-issues, open questions, why it is held), as clipped text; open questions are laid out as on the inbox, a held merge's holds are a list, and backticked text shows as code (#159). Titles are stored at create, follow `edited` deliveries, and are backfilled on the tick. Open issues not in the loop. "Approaches waiting for you" (#113): each parent intake split into sub-issues, with the issues Approve all would approve in order and, apart, the ones it leaves out and why (not listed under the parent, `Supersedes`, opened by someone outside `humans` and `chuck.yaml`'s `issue_authors` (chuck's own App and smtb-claude; never a builder's bot, whose issues the minions service files from a model's words), or not in the open issues just read), checked against GitHub's open issues as read for the page; a parent with no criteria of its own is not a row of its own while it waits, and neither is an issue Approve all would take. `loop.json` as last read, flagged when main has moved. | Start intake, Approve, Approve all (one sign-in, refused unless the list is the one the page showed; closes the parent when nothing of it is left waiting), Close approach (closes the parent only while GitHub shows sub-issues and no criteria, otherwise refused), Promote, Re-queue, Close out, Run next stage (Withdraw approval is on the item page only) |
 | `/r/{owner}/{repo}/i/{n}` | State, criteria rendered from `items.criteria` (from the issue before approval) with an edit link, flagged when the issue has changed since approval, `Supersedes` lines, linked PR with head and checks, every run with its verdict rendered, escalation reason, full transitions with actor and effects (a long reason shows its start and folds the rest behind Show all, #159). Links to issue, PR, Machines, deploy runs. | Same per item |

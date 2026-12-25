@@ -217,6 +217,21 @@ func TestReviewPromptSaysWhenTheIssueHasNoCriteria(t *testing.T) {
 	}
 }
 
+// A finding pr-review's confidence bar dropped was judged not worth
+// posting; counting it would hold a clean head for a human (#157).
+func TestReviewPromptCountsOnlyFindingsThatClearedTheBar(t *testing.T) {
+	p, err := Prompt(config.StageReview, fullContext())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p, "cleared `pr-review`'s confidence bar") || !strings.Contains(p, "Leave out what the bar dropped") {
+		t.Error("the review prompt does not limit the count to findings that cleared the bar")
+	}
+	if strings.Contains(p, "withheld or did not post") {
+		t.Error("the review prompt still counts findings pr-review did not post")
+	}
+}
+
 func TestIntakeGetsTheDashboardAnswersFenced(t *testing.T) {
 	c := fullContext()
 	at := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)

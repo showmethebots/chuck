@@ -24,7 +24,8 @@ file lists.
 fresh review of the head is clean. On, chuck merges it with no person
 unless something holds it: a risk path changed, more files than GitHub
 lists, a review whose comment does not say "No issues found" at the head
-(one that withheld its findings, or posted none), a review skill not run,
+(one that withheld its findings, or posted none), a review that counted
+findings its clean comment does not list, a review skill not run,
 or a check on the head that had already failed when the review ended.
 After that GitHub's auto-merge waits only for the checks the repo's
 ruleset requires, so require every check that should block a merge. Off (the
