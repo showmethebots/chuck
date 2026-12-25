@@ -36,8 +36,10 @@ for merge.
 `posted` with the head SHA you reviewed, the comment URL (its `html_url`, the
 `https://github.com/...#issuecomment-N` link), `comment_sha256` (the lowercase
 hex sha256 of the comment's `body` exactly as the create-comment call returned
-it, not from a later read) and the number of findings: every finding you
-found at any severity, including any `pr-review` withheld or did not post.
+it, not from a later read) and the number of findings: every finding that
+cleared `pr-review`'s confidence bar, at any severity, including any it
+withheld at a stop condition. Leave out what the bar dropped: it was judged
+not worth posting, and counting it would hold a clean head for a human.
 Report `posted` with an empty `comment_url` when `pr-review` posted nothing.
 Report `failed` with what stopped you. List in `skills_not_run` any review
 `pr-review` would have routed to that is not vendored here.
