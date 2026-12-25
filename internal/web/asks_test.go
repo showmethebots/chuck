@@ -48,6 +48,13 @@ func TestParseAskWithoutOptions(t *testing.T) {
 	}
 }
 
+func TestAQuestionMarkInCodeDoesNotEndTheQuestion(t *testing.T) {
+	got := parseAsk("Should `GET /runs?all=1` stay open, or https://x.test/a?b=c too? It is public today.")
+	if got.Question != "Should `GET /runs?all=1` stay open, or https://x.test/a?b=c too?" || got.Context != "It is public today." {
+		t.Errorf("parseAsk: %#v", got)
+	}
+}
+
 func TestSpansMarkCode(t *testing.T) {
 	got := spans("move to `needs-human` with `x` and an open ` tick")
 	want := []span{{Text: "move to "}, {Text: "needs-human", Code: true}, {Text: " with "}, {Text: "x", Code: true}, {Text: " and an open ` tick"}}

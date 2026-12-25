@@ -46,7 +46,7 @@ func parseAsk(q string) ask {
 		}
 	}
 	a.Question, a.Context = head, ""
-	if i := strings.Index(head, "?"); i >= 0 && i < len(head)-1 {
+	if i := questionEnd(head); i >= 0 && i < len(head)-1 {
 		a.Question = strings.TrimSpace(head[:i+1])
 		a.Context = strings.TrimSpace(head[i+1:])
 	}
@@ -65,6 +65,24 @@ func parseAsk(q string) ask {
 		return ask{Question: q}
 	}
 	return a
+}
+
+// questionEnd is the index of the "?" that ends the question: the first
+// outside backticks with a space or the end after it, so a "?" in code or
+// a URL query does not cut the question. -1 if there is none.
+func questionEnd(s string) int {
+	code := false
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '`':
+			code = !code
+		case '?':
+			if !code && (i == len(s)-1 || s[i+1] == ' ' || s[i+1] == '\n' || s[i+1] == '\t') {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // splitOptions cuts "(a) one; (b) two, or (c) three." into its options,

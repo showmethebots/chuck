@@ -245,7 +245,9 @@ func TestTheInboxUsesAWideWindow(t *testing.T) {
 	if open < 0 || !strings.Contains(body, `<main class="wide">`) {
 		t.Fatalf("inbox: no wide main or card grid:\n%s", body)
 	}
-	if first := strings.Index(body, `<article class="ask">`); first < open || strings.Index(body[first:], "</div>") < 0 {
+	// The first card opens inside the grid, and the grid closes right after the last.
+	first, last := strings.Index(body, `<article class="ask">`), strings.LastIndex(body, "</article>")
+	if first < open || last < 0 || !strings.HasPrefix(strings.TrimSpace(body[last+len("</article>"):]), "</div>") {
 		t.Error("inbox: a card sits outside the grid")
 	}
 	if b := f.get("/?tab=moving").Body.String(); !strings.Contains(b, `<div class="flows">`) {
