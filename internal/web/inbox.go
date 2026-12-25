@@ -77,6 +77,9 @@ type card struct {
 	// Answer offers a text box to answer chuck with something other than
 	// its pick (#134), or to send a held PR back with feedback (#154).
 	Answer *answerBox
+	// Pick turns Asks into a form that answers them all (#163), in
+	// place of Answer.
+	Pick *pickForm
 }
 
 // answerTo is the box that answers chuck's questions on an issue.
@@ -545,8 +548,13 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			c.Answer = answerTo(fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you and chuck reads the issue again.", it.Number))
 		}
 		if hasIntake && v.Outcome == "needs_clarification" {
-			for _, q := range v.Questions[:min(len(v.Questions), listClip)] {
-				c.Asks = append(c.Asks, parseAsk(clip(detailClip, q)))
+			var asked string
+			c.Asks, asked = intakeAsks(v)
+			// Questions to answer are choices to tap (#163); the typed
+			// answer moves into the form as its note.
+			if c.Answer != nil && len(c.Asks) > 0 {
+				c.Pick = &pickForm{Asked: asked, Effect: c.Answer.Effect}
+				c.Answer = nil
 			}
 			// The reason repeats the questions; they are laid out below.
 			if len(c.Asks) > 0 && strings.HasPrefix(reason, clarifyPrefix) {

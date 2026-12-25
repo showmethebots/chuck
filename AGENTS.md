@@ -208,7 +208,13 @@ delete it rather than rewrite it.
   records it in `answers`, and only then sends the issue back to intake
   (`loop.ActionReintake` from
   `awaiting-approval`, Re-queue from intake's `needs-human`) as them. It
-  adds no label and approves nothing. Intake follows only the recorded
+  adds no label and approves nothing. Where intake asked questions, the
+  card is the answer form (#163): the browser sends only which choice it
+  picked for each question and the person's own words, and chuck builds
+  the answer from the questions it holds, refusing it unless they are the
+  exact list the form showed (a fingerprint checked at the press and again
+  after the sign-in), so no browser text becomes a question or an option
+  in the person's name. Intake follows only the recorded
   answers, which its Context lists: an answer heading anyone else writes
   in the body counts for nothing. Send back with feedback (#154) on a PR
   held in `awaiting-merge` with a builder is the same kind of edit: it
