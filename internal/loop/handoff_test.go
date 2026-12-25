@@ -165,7 +165,7 @@ func builderItem(s State) *Item {
 
 func reviewIn(sha string, findings int) Input {
 	return withFacts(verdict(config.StageReview, &Verdict{Review: &ReviewVerdict{Outcome: "posted", ReviewedSHA: sha,
-		FindingsCount: findings}}), Facts{ActiveCount: 1, PR: builderPR()})
+		CommentURL: "https://github.com/showmethebots/demos/pull/13#issuecomment-77", FindingsCount: findings}}), Facts{ActiveCount: 1, PR: builderPR()})
 }
 
 func effectKinds(res Result) []string {

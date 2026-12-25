@@ -956,14 +956,16 @@ func (t *txn) reviewVerdict(v *ReviewVerdict) {
 		t.reviewAgain(reason)
 		return
 	}
-	if v.FindingsCount > 0 && t.f.ReviewSaysClean {
-		// The comment says the head is clean, so a builder has nothing to
+	if v.FindingsCount > 0 && (t.f.ReviewSaysClean || v.CommentURL == "") {
+		// The comment says the head is clean, or the review posted none
+		// (pr-review at a stop condition with nothing High posts nothing
+		// but still counts what it withheld), so a builder has nothing to
 		// fix: the findings are ones the review counted but did not post.
 		// The prompt counts only findings that cleared pr-review's
 		// confidence bar, so a clean comment should come with 0; when the
 		// two disagree, a round back to the builder would only re-review
 		// the same head, so the PR waits for a human instead (holds names
-		// the count).
+		// why).
 		t.readyToMerge(it, t.f.PR, v)
 		return
 	}

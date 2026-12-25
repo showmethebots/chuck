@@ -251,8 +251,9 @@ it then, its head is in this repository (not a fork) under that builder's
 record is what makes it count. The one exception is a builder with `self_start` (#89): its PR may close one open issue with no loop item, and chuck then creates that issue in `in-pr` with no `building` assignment and no `awaiting-approval` gate. The flag is trusted only for an App whose key nobody else can reach (see the spec's "Self-started work"). A review of a builder's PR that reports
 findings, or that reviewed a head that has since moved, sends the PR to
 `changes-requested` with no `chuck/loop` status (findings whose comment
-says "No issues found at" the head are held for a human instead, since
-the builder has nothing to fix), and chuck converts the
+says "No issues found at" the head, or that came with no comment, are
+held for a human instead, since the builder has nothing to fix), and
+chuck converts the
 PR to a draft (GraphQL `convertPullRequestToDraft`). The same builder
 marking it ready again is the only way to start the next round: the PR
 item must be in `changes-requested`, its `items.builder` must be the
