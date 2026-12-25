@@ -33,7 +33,7 @@
 {{/* prose is long text laid out to read (#165): paragraphs and lists,
 the end of a long one behind Show all. */}}
 {{define "prose"}}<div class="prose">{{template "blocks" .Head}}{{if .Rest}}<details class="long prose-more"><summary><span class="all">Show all</span><span class="less">Show less</span></summary>{{template "blocks" .Rest}}</details>{{end}}</div>{{end}}
-{{define "blocks"}}{{range .}}{{if .Items}}{{if .Ordered}}<ol>{{range .Items}}<li>{{template "text" .}}</li>{{end}}</ol>{{else}}<ul>{{range .Items}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}{{else}}<p>{{template "text" .Text}}</p>{{end}}{{end}}{{end}}
+{{define "blocks"}}{{range .}}{{if .Items}}{{if .Ordered}}<ol{{if gt .Start 1}} start="{{.Start}}"{{end}}>{{range .Items}}<li>{{template "text" .}}</li>{{end}}</ol>{{else}}<ul>{{range .Items}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}{{else}}<p>{{template "text" .Text}}</p>{{end}}{{end}}{{end}}
 {{define "brief"}}{{range .}}{{if .Asks}}<div class="asks"><p class="kicker">{{.Text}}</p>{{template "asks" .Asks}}</div>
 {{else}}<div class="brief">{{template "prose" (prose .Text)}}</div>{{if .Holds}}<ul class="holds brief">{{range .Holds}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
 {{end}}{{end}}{{end}}
