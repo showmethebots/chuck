@@ -24,6 +24,16 @@ import (
 // hold's reason, which is where a question to the person sits.
 const detailClip = 1200
 
+// holdsOf is a held merge's holds, one apiece, or nil when reason is not
+// a hold.
+func holdsOf(reason string) []string {
+	held, ok := strings.CutPrefix(reason, holdPrefix)
+	if !ok || held == "" {
+		return nil
+	}
+	return strings.Split(held, "; ")
+}
+
 // holdPrefix and clarifyPrefix open the reasons loop.Transition writes for
 // a held merge and for intake's questions; the inbox lays out what follows.
 const (
@@ -456,9 +466,9 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			c.Ref = fmt.Sprintf("PR %d", it.Number)
 		}
 		c.Why = "chuck will not merge this on its own review."
-		if held, ok := strings.CutPrefix(reason, holdPrefix); ok {
+		if hs := holdsOf(reason); hs != nil {
 			c.Why = "chuck held it for you:"
-			c.Holds = strings.Split(held, "; ")
+			c.Holds = hs
 		} else if reason != "" {
 			c.Why = "chuck held it: " + reason
 		}

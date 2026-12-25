@@ -17,7 +17,7 @@
 {{range .Approaches}}
 <section class="card">
 <h3><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Parent.Number}}">#{{.Parent.Number}}</a> {{clip .Parent.Title}}</h3>
-{{if .Summary}}<p class="brief">chuck's intake summary: {{.Summary}}</p>{{end}}
+{{if .Summary}}<p class="brief">chuck's intake summary: {{template "text" .Summary}}</p>{{end}}
 {{if .Waiting}}<p>Approve all approves these, in this order:</p>
 <ol>
 {{range .Waiting}}<li><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a> {{clip .Title}}{{if .CriteriaCount}} <span class="brief">({{.CriteriaCount}} criteria)</span>{{end}}</li>
@@ -42,7 +42,7 @@
 {{range .Items}}
 <tr>
   <td><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a></td>
-  <td>{{.Kind}}</td><td>{{clip .Title}}{{range .Brief}}<div class="brief">{{.}}</div>{{end}}</td><td>{{ago .StateSince}}</td>
+  <td>{{.Kind}}</td><td>{{clip .Title}}{{template "brief" .Brief}}</td><td>{{ago .StateSince}}</td>
   <td>{{if eq .Kind "pr"}}<a href="{{ghPR $.Repo.Owner $.Repo.Name .Number}}">PR</a>{{else}}<a href="{{ghIssue $.Repo.Owner $.Repo.Name .Number}}">issue</a>{{end}}</td>
   {{if $.CanAct}}<td>{{$n := .Number}}{{range .Buttons}}<form class="act" method="post" action="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{$n}}/act"{{if .Confirm}} data-confirm="{{.Confirm}}"{{end}}><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="back" value="repo">{{if .Stage}}<input type="hidden" name="stage" value="{{.Stage}}">{{end}}<button type="submit">{{.Label}}</button></form>{{end}}</td>{{end}}
 </tr>
