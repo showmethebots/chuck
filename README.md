@@ -106,8 +106,18 @@ separate from chuck's own App, which keeps its narrow permissions. chuck
 uses it only as the person who asks, with their user access token, which is
 held in memory for one apply and revoked when the apply ends. chuck never
 holds a private key for it. `chuck repo org-setup` (below) is the one command
-that uses it so far. The dashboard can sign a person in to it and run one
-apply as them, a step-up like an approval's, but no page starts one yet (#116).
+that uses it so far, and the dashboard's Repos page uses it to read.
+
+**Refresh** on `/repos` signs you in to it (a step-up like an approval's),
+reads every repo it can see for you, and revokes the sign-in. Each repo shows
+its `merge-gate` value, the builders its `loop.json` names and
+`chuck repo doctor`'s overall result, with doctor's full table one click away;
+CODEOWNERS is held to your login. The page shows what the last Refresh saved,
+to you alone, and reads nothing from GitHub until you press it again. A repo
+that could not be read shows no result. Doctor's secrets check needs the
+App's `actions`, `environments` and `secrets` read permissions; an App created
+before the manifest asked for them needs them added in its settings, and
+accepted on its installation, or that check misses on every repo.
 
 Create and install it once, as an owner of the organization:
 
@@ -168,7 +178,7 @@ merge a pull request past it; `doctor` accepts that one bypass.
 cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96), `repo org-setup` (one-time org gates; #114)
 cmd/chuck-worker/   the worker image's entrypoint: spec, token, clone, claude, verdict
 internal/config/    config/chuck.yaml and per-repo .claude/loop.json: strict decoding, validation
-internal/doctor/    `chuck repo doctor`: the read-only readiness checks, one row each, through a Reader (gh today)
+internal/doctor/    `chuck repo doctor`: the read-only readiness checks, one row each, through a Reader (gh, or the Repos page's Refresh)
 internal/loop/      the pure Transition function, stage prompts and verdict schemas
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist

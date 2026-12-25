@@ -515,18 +515,22 @@ func (r *run) checkLoop() {
 	f := r.file(config.LoopFile)
 	switch {
 	case f.err != nil:
+		r.rep.Loop = LoopUnread
 		r.miss(c, readErr(config.LoopFile, f.err), FixWriter)
 		return
 	case !f.found:
+		r.rep.Loop = LoopMissing
 		r.miss(c, config.LoopFile+" not found on "+r.repo.DefaultBranch, FixWriter)
 		return
 	}
 	l, err := config.ParseLoop(f.data)
 	if err != nil {
+		r.rep.Loop = LoopInvalid
 		r.miss(c, "does not pass chuck validate: "+oneLine(err.Error()), FixWriter)
 		return
 	}
 	r.loop = l
+	r.rep.Loop, r.rep.Builders = LoopParsed, l.Builders
 	if r.opt.Chuck != nil {
 		for _, name := range l.Builders {
 			if b, ok := r.opt.Chuck.Builder(name); ok {

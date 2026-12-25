@@ -4,8 +4,9 @@
 // workflow question says "review", never "pass".
 //
 // The package does I/O only through a Reader, so the CLI reads through
-// `gh` (the person's login) and the server can later read with chuck's App
-// token, and every check is a table test on canned API answers.
+// `gh` (the person's login), the dashboard reads with the person's
+// chuck-setup sign-in (ReadAll, #140), and every check is a table test on
+// canned API answers.
 package doctor
 
 import (
@@ -104,10 +105,22 @@ type Row struct {
 	Fixer string `json:"fixer,omitempty"`
 }
 
+// Report.Loop: what became of the repo's loop.json.
+const (
+	LoopMissing = "missing"
+	LoopInvalid = "invalid"
+	LoopUnread  = "unread"
+	LoopParsed  = "parsed"
+)
+
 // Report is every row of one run.
 type Report struct {
 	Repo string `json:"repo"`
 	Rows []Row  `json:"rows"`
+	// Loop is one of the Loop constants, "" when the repo itself could not
+	// be read; Builders is what a parsed loop.json names.
+	Loop     string   `json:"loop,omitempty"`
+	Builders []string `json:"builders,omitempty"`
 }
 
 // Misses is the number of rows that missed. Zero is the exit code's zero.
