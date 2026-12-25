@@ -1,6 +1,6 @@
 // chuck's one script. Every page works without it: it asks before a form
-// marked data-confirm is sent, picks Something else when its box is typed
-// in, refreshes a page marked data-refresh every
+// marked data-confirm is sent, keeps a question's Something else box and
+// its choices in step, refreshes a page marked data-refresh every
 // that many seconds unless the reader is in the middle of something, and
 // keeps the light or dark choice made with the header's switch.
 (function () {
@@ -16,8 +16,21 @@
       e.preventDefault();
     }
   });
-  // Typing under a question picks its Something else, so the form shows
-  // what will be sent (#163); the server lets typed words win anyway.
+  // Typing under a question picks its Something else, and tapping any
+  // other choice there empties the box, so what is sent is what the form
+  // shows picked (#163). Without the script typed words win.
+  document.addEventListener("change", function (e) {
+    var t = e.target;
+    if (!t || t.type !== "radio" || t.value === "other" || !t.checked || !t.form) {
+      return;
+    }
+    var boxes = t.form.querySelectorAll("input[data-other]");
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].getAttribute("data-other") === t.name) {
+        boxes[i].value = "";
+      }
+    }
+  });
   document.addEventListener("input", function (e) {
     var name = e.target.getAttribute && e.target.getAttribute("data-other");
     if (!name || !e.target.value) {

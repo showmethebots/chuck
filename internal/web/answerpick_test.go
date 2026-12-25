@@ -54,7 +54,9 @@ func TestComposeAnswer(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("got %q, %v\nwant %q", got, err, want)
 	}
-	// Typed words win over the choice picked; a question with neither is skipped.
+	// Without the script, typed words win over the choice picked (chuck.js
+	// empties the box when another choice is tapped); a question with
+	// neither is skipped.
 	got, err = composeAnswer(asks, url.Values{"pick-0": {"a"}, "other-0": {"Ask Sam."}, "pick-1": {"other"}})
 	if err != nil || !strings.Contains(got, "Q1: How should it handle checks?\nA: Ask Sam.") ||
 		!strings.Contains(got, "Q2: Should it close after the fix?\nA: (skipped)") || strings.Contains(got, "Also:") {
