@@ -2,11 +2,14 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
@@ -149,7 +152,6 @@ func TestAnswerRefusals(t *testing.T) {
 		loc  string
 	}{
 		{"queued work", "/r/showmethebots/demos/i/8/answer", "x", http.StatusSeeOther, "/?refused=1"},
-		{"a plan's parent", "/r/showmethebots/demos/i/30/answer", "x", http.StatusSeeOther, "/?refused=1"},
 		{"stuck outside intake", "/r/showmethebots/demos/i/7/answer", "x", http.StatusSeeOther, "/?refused=1"},
 		{"a PR", "/r/showmethebots/demos/i/6/answer", "x", http.StatusSeeOther, "/?refused=1"},
 		{"a read-only repo", "/r/showmethebots/other/i/41/answer", "x", http.StatusSeeOther, "/?refused=1"},
@@ -161,8 +163,11 @@ func TestAnswerRefusals(t *testing.T) {
 			t.Errorf("%s: %d %q", c.name, rec.Code, rec.Header().Get("Location"))
 		}
 	}
-	// A part of a plan and an issue intake asked about both take one; the
-	// latter goes back through Re-queue.
+	// A plan's parent (#169), a part of a plan and an issue intake asked
+	// about all take one; the last goes back through Re-queue.
+	if sc, _, _, loc := f.pressAnswer(30, "x"); sc == nil {
+		t.Errorf("a plan's parent: %q", loc)
+	}
 	if sc, _, _, loc := f.pressAnswer(31, "x"); sc == nil {
 		t.Errorf("a plan's part: %q", loc)
 	}
@@ -170,11 +175,82 @@ func TestAnswerRefusals(t *testing.T) {
 		t.Errorf("intake's question: %q", loc)
 	}
 	body := f.needsYou()
-	if strings.Contains(body, `/i/30/answer`) || strings.Contains(body, `/i/7/answer`) {
+	if strings.Contains(body, `/i/7/answer`) {
 		t.Error("the inbox offers an answer where one is refused")
 	}
 	if !strings.Contains(body, `/i/40/answer`) {
 		t.Error("intake's question has no answer box")
+	}
+	for _, want := range []string{`action="/r/showmethebots/demos/i/30/answer"`, "Send feedback on the plan", "Send my feedback",
+		"your feedback is added to #30 as you. chuck rewrites the plan and its parts from it and asks you again. Nothing is approved."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the plan card: missing %q", want)
+		}
+	}
+}
+
+// TestAPlanBeingWrittenAgainAsksNothing: once feedback sends a plan back
+// to intake (#169), its parts ask nothing until intake answers, though the
+// new run has no split of its own yet.
+func TestAPlanBeingWrittenAgainAsksNothing(t *testing.T) {
+	f, _ := newActionsFixture(t)
+	f.seed()
+	f.approach(false)
+	f.live(nil)
+	ctx := context.Background()
+	at := f.clock().Add(-time.Minute)
+	parent, err := f.store.ItemByNumber(ctx, f.repoID("demos"), memory.KindIssue, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Commit(ctx, at, memory.Change{ItemID: parent.ID, From: "awaiting-approval", To: "intake",
+		Reason: "answered by ucode-1; intake reads the issue again", InputKind: "dashboard", Actor: "ucode-1"}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.store.InsertRun(ctx, memory.Run{ItemID: parent.ID, Stage: "intake", Image: "img", Model: "m", Credential: memory.CredentialAPIKey,
+		Prompt: "p", SchemaName: "intake", Ref: "main", TokenHash: memory.HashToken("again"), DeadlineAt: at.Add(time.Hour)}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		body := f.needsYou()
+		for _, n := range []string{"31", "33"} {
+			if strings.Contains(body, "/i/"+n+"/act") || strings.Contains(body, "/i/"+n+"/answer") {
+				t.Errorf("%s: the inbox asks about #%s", when, n)
+			}
+		}
+		if strings.Contains(body, "Approve all") {
+			t.Errorf("%s: the inbox offers Approve all", when)
+		}
+		repo := f.get("/r/showmethebots/demos").Body.String()
+		if strings.Contains(repo, "/i/31/act") || strings.Contains(repo, "/i/33/act") {
+			t.Errorf("%s: the repo page offers to approve a part", when)
+		}
+		rec := f.postForm("/r/showmethebots/demos/i/31/act", f.form("action", "approve"))
+		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/r/showmethebots/demos/i/31?refused=1" {
+			t.Errorf("%s: approving a part: %d %q", when, rec.Code, loc)
+		}
+		if sc, _, _, _ := f.pressAnswer(31, "x"); sc != nil {
+			t.Errorf("%s: a part took an answer", when)
+		}
+	}
+	check("while intake reads it")
+	// Intake asks questions about the plan: still nothing of it is asked.
+	b, err := json.Marshal(loop.IntakeVerdict{Outcome: "needs_clarification", Questions: []string{"Which first?"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.EndRun(ctx, run.ID, memory.RunEnd{Status: memory.RunFinished, VerdictJSON: string(b)}, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Commit(ctx, at, memory.Change{ItemID: parent.ID, From: "intake", To: "needs-human", EscalatedFrom: "intake",
+		Reason: "intake needs clarification: Which first?", InputKind: "verdict", InputRef: fmt.Sprint(run.ID), Actor: "chuck"}); err != nil {
+		t.Fatal(err)
+	}
+	check("while intake asks about it")
+	if !strings.Contains(f.needsYou(), "/i/30/answer") {
+		t.Error("intake's questions on the plan have no answer form")
 	}
 }
 
