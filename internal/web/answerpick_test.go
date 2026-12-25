@@ -115,6 +115,7 @@ var pickQuestions = []string{
 	"How should it handle " + hostile + "? Options: (a) block on what it reads; (b) ask a person. Recommended: (a).",
 	"Should it close after the fix, or wait? Recommended: close it.",
 	"Should a review row block?",
+	"Which page should show it?",
 }
 
 func TestQuestionsAreChoicesToTap(t *testing.T) {
@@ -130,6 +131,8 @@ func TestQuestionsAreChoicesToTap(t *testing.T) {
 		`<input type="radio" name="pick-1" value="rec" checked><span>close it. <span class="rec-label">Recommended</span></span>`,
 		`<input type="radio" name="pick-2" value="yes"><span>Yes</span>`, `<input type="radio" name="pick-2" value="no"><span>No</span>`,
 		`<input type="radio" name="pick-2" value="other"><span>Something else</span>`, `name="other-2"`, `data-other="pick-2"`,
+		// An open-ended question is a box to type in, nothing to pick.
+		`<textarea class="other-text open" name="other-3" rows="2" maxlength="2000" placeholder="Type your answer" aria-label="Your answer"></textarea>`,
 		`name="note"`, "Send my answers", "chuck reads the issue again.",
 	} {
 		if !strings.Contains(body, want) {
@@ -140,12 +143,15 @@ func TestQuestionsAreChoicesToTap(t *testing.T) {
 	if strings.Contains(body, "Answer something else") || strings.Contains(body, `<ul class="opts">`) {
 		t.Error("the card still shows the typed box or the questions to read")
 	}
+	if strings.Contains(body, `name="pick-3"`) {
+		t.Error("an open-ended question offers choices")
+	}
 	if c := regexp.MustCompile(`name="pick-\d" value="\w+" checked`).FindAllString(body, -1); len(c) != 2 {
 		t.Errorf("picked already: %q", c)
 	}
 
 	rec := f.postForm("/r/showmethebots/demos/i/40/answer", f.form("back", "home", "asked", fp, "pick-0", "b", "pick-1", "rec", "pick-2", "yes",
-		"answer", "ignored when the form names its questions"))
+		"other-3", "The repo page.", "answer", "ignored when the form names its questions"))
 	loc, err := url.Parse(rec.Header().Get("Location"))
 	if rec.Code != http.StatusSeeOther || err != nil || loc.Path != "/login/oauth/authorize" {
 		t.Fatalf("press: %d %q", rec.Code, rec.Header().Get("Location"))
@@ -164,7 +170,8 @@ func TestQuestionsAreChoicesToTap(t *testing.T) {
 	want := "The ask.\n\n## Answer from ucode-1 (chuck dashboard)\n\n" +
 		"Q1: How should it handle <script>alert(1)</script>?\nA: (b) ask a person.\n\n" +
 		"Q2: Should it close after the fix, or wait?\nA: Your recommendation: close it.\n\n" +
-		"Q3: Should a review row block?\nA: Yes.\n"
+		"Q3: Should a review row block?\nA: Yes.\n\n" +
+		"Q4: Which page should show it?\nA: The repo page.\n"
 	if got != want {
 		t.Fatalf("body %q\nwant %q", got, want)
 	}
