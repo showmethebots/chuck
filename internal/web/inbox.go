@@ -24,6 +24,13 @@ import (
 // hold's reason, which is where a question to the person sits.
 const detailClip = 1200
 
+// holdPrefix and clarifyPrefix open the reasons loop.Transition writes for
+// a held merge and for intake's questions; the inbox lays out what follows.
+const (
+	holdPrefix    = "waiting for human approval: "
+	clarifyPrefix = "intake needs clarification: "
+)
+
 // doneShown is how many finished items the Done tab lists.
 const doneShown = 30
 
@@ -51,8 +58,9 @@ type card struct {
 	Since  time.Time
 	Title  string
 	Why    string
+	Holds  []string // each hold on a merge, one line apiece, after Why
 	Facts  []string
-	Asks   []string // chuck's questions to the person, in full
+	Asks   []ask // chuck's questions to the person, in full, laid out to read
 	Detail []string
 	Link   string // the item on GitHub
 	Acts   []cardButton
@@ -433,7 +441,10 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			c.Ref = fmt.Sprintf("PR %d", it.Number)
 		}
 		c.Why = "chuck will not merge this on its own review."
-		if reason != "" {
+		if held, ok := strings.CutPrefix(reason, holdPrefix); ok {
+			c.Why = "chuck held it for you:"
+			c.Holds = strings.Split(held, "; ")
+		} else if reason != "" {
 			c.Why = "chuck held it: " + reason
 		}
 		if rv, ok := b.review[it.ID]; ok {
@@ -507,7 +518,11 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		}
 		if hasIntake && v.Outcome == "needs_clarification" {
 			for _, q := range v.Questions[:min(len(v.Questions), listClip)] {
-				c.Asks = append(c.Asks, clip(detailClip, q))
+				c.Asks = append(c.Asks, parseAsk(clip(detailClip, q)))
+			}
+			// The reason repeats the questions; they are laid out below.
+			if len(c.Asks) > 0 && strings.HasPrefix(reason, clarifyPrefix) {
+				c.Why = "chuck stopped: intake needs your answers before it can write the criteria."
 			}
 			if n := len(v.Questions) - listClip; n > 0 {
 				c.Detail = append(c.Detail, fmt.Sprintf("%d more questions are on the issue.", n))

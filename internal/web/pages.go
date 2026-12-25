@@ -109,6 +109,7 @@ func (p *Pages) parse() error {
 		"usd":     func(v float64) string { return fmt.Sprintf("$%.2f", v) },
 		"short":   shortSHA,
 		"clip":    func(s string) string { return clip(titleClip, s) },
+		"spans":   spans,
 		"pretty":  prettyJSON,
 		"ms":      func(n int64) string { return (time.Duration(n) * time.Millisecond).String() },
 		"ghIssue": func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/issues/%d", o, r, n) },
@@ -175,7 +176,7 @@ func (p *Pages) render(w http.ResponseWriter, r *http.Request, name, title strin
 		m["CSRF"] = sess.CSRF
 	}
 	var buf bytes.Buffer
-	err := p.tmpl[name].Execute(&buf, map[string]any{"Title": title, "Login": sess.Login, "CSRF": sess.CSRF, "Refresh": refresh[name], "D": data})
+	err := p.tmpl[name].Execute(&buf, map[string]any{"Title": title, "Login": sess.Login, "CSRF": sess.CSRF, "Refresh": refresh[name], "Page": name, "D": data})
 	if err != nil {
 		p.fail(w, r, err)
 		return
