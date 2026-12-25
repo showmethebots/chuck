@@ -49,6 +49,15 @@ settles what it addresses: do not ask about that again unless the answer is
 itself unclear. Anything it leaves open follows the rule above: do not guess,
 return `needs_clarification` with the specific questions.
 
+When the issue is a plan you already split, with sub-issues, the answers are
+feedback on that plan: change the plan, not just this issue. Edit the
+existing sub-issues in place (their descriptions, and their `## Acceptance
+criteria` rewritten the same way), keeping each one's number, and open a new
+sub-issue only for a piece none of them covers. Close a sub-issue the answers
+drop, with a one-line comment saying why, and leave it out of your verdict.
+List every sub-issue still in the plan in your verdict, in the order they
+should be built.
+
 ## Writing a question
 
 A person reads your questions on a phone, laid out by their shape. Put one

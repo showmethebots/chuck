@@ -14,10 +14,8 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
-// titleClip is the longest title a page shows and summaryClip the longest
-// list of a split's sub-issues. Both come from GitHub or a worker's
-// verdict, so they are clipped and rendered as text; summaries and reasons
-// are laid out instead (#165, proseOf).
+// The longest title and summary text a page shows. All of it comes from
+// GitHub or a worker's verdict, so it is clipped and rendered as text.
 const (
 	titleClip   = 120
 	summaryClip = 300
@@ -66,12 +64,16 @@ type briefer struct {
 	issues  map[int]memory.Item          // by issue number
 	split   map[int64]bool               // item ids whose split chuck accepted
 	parents map[int]int                  // sub-issue number → parent number
+	// rereading maps a part of a plan intake is reading again (#169), or
+	// asking about, to its parent: it asks nothing until a new split is
+	// accepted. It is known by the split chuck last accepted.
+	rereading map[int]int
 }
 
 func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) (*briefer, error) {
 	b := &briefer{p: p, intake: map[int64]loop.IntakeVerdict{}, review: map[int64]loop.ReviewVerdict{},
 		issues: map[int]memory.Item{}, parents: map[int]int{},
-		split: map[int64]bool{}}
+		split: map[int64]bool{}, rereading: map[int]int{}}
 	intake, err := p.Store.LatestVerdicts(ctx, repoID, string(config.StageIntake))
 	if err != nil {
 		return nil, err
@@ -113,7 +115,43 @@ func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) 
 			}
 		}
 	}
+	// A plan sent back to intake (#169) has no accepted split of its own
+	// until intake answers again: its parts are the last accepted one's.
+	approved, err := p.Store.LatestApprovedVerdicts(ctx, repoID, string(config.StageIntake))
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		if it.Kind != memory.KindIssue || b.split[it.ID] || !rereadingState(it) {
+			continue
+		}
+		var v loop.IntakeVerdict
+		if json.Unmarshal([]byte(approved[it.ID]), &v) != nil {
+			continue
+		}
+		for _, n := range v.SubIssues {
+			if _, ok := b.issues[n]; ok && n != it.Number {
+				b.rereading[n] = it.Number
+			}
+		}
+	}
 	return b, nil
+}
+
+// rereadingState is an issue intake is reading, or stopped on: once it
+// was a plan, its parts wait for it.
+func rereadingState(it memory.Item) bool {
+	st := loop.State(it.State)
+	return st == loop.StateIntake || st == loop.StateNeedsHuman && it.EscalatedFrom == string(loop.StateIntake)
+}
+
+// rereadOf is the plan a part waits on while intake reads it again, or 0.
+// A part waiting for approval asks nothing then: its plan may change.
+func (b *briefer) rereadOf(it memory.Item) int {
+	if it.Kind != memory.KindIssue || loop.State(it.State) != loop.StateAwaitingApproval {
+		return 0
+	}
+	return b.rereading[it.Number]
 }
 
 // waits reports whether a person has to act on an item in this state.
@@ -178,7 +216,7 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]br
 			if hs := holdsOf(clip(detailClip, t.Reason)); hs != nil {
 				out = append(out, briefLine{Text: "chuck held it for you:", Holds: hs})
 			} else {
-				add("Why it is here:\n\n%s", t.Reason)
+				add("Why it is here: %s", clip(summaryClip, t.Reason))
 			}
 		}
 		if r, ok := b.review[it.ID]; ok && it.Kind == memory.KindPR {
@@ -208,13 +246,13 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]br
 	if !ok {
 		v, ok = b.intake[b.issues[b.parents[num]].ID]
 		if ok {
-			add("chuck's intake summary of #%d:\n\n%s", b.parents[num], v.Summary)
+			add("chuck's intake summary of #%d: %s", b.parents[num], clip(summaryClip, v.Summary))
 		}
 		fromBody()
 		return out, nil
 	}
 	if v.Summary != "" {
-		add("chuck's intake summary:\n\n%s", v.Summary)
+		add("chuck's intake summary: %s", clip(summaryClip, v.Summary))
 	}
 	fromBody()
 	if loop.State(it.State) == loop.StateNeedsHuman && v.Outcome == "needs_clarification" {
@@ -330,7 +368,7 @@ func (b *briefer) approachOf(rp memory.Repo, parent memory.Item, live liveIssues
 	if len(kids) == 0 {
 		return approach{}, false
 	}
-	a := approach{Parent: parent, Summary: b.intake[parent.ID].Summary,
+	a := approach{Parent: parent, Summary: clip(summaryClip, b.intake[parent.ID].Summary),
 		ParentOnly: parent.CriteriaCount == 0, Unread: !live.ok}
 	if !a.ParentOnly {
 		kids = append([]memory.Item{parent}, kids...)
@@ -416,6 +454,10 @@ func closeApproach(n int) button {
 // approachButtons swaps Approve criteria for Close approach on a parent
 // that is only an approach: it is never approved for building.
 func (b *briefer) approachButtons(it memory.Item, bs []button) []button {
+	if b.rereadOf(it) != 0 {
+		// Its plan is being written again: nothing in it is approved now.
+		return slices.DeleteFunc(slices.Clone(bs), func(x button) bool { return x.Action == loop.ActionApprove })
+	}
 	if !b.parentOnly(it) {
 		return bs
 	}

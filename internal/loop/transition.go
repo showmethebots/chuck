@@ -262,6 +262,14 @@ func (t *txn) webhook(item *Item, w WebhookInput) {
 			return
 		}
 		t.unapprove(item, w.Label+" removed")
+	case w.Event == "issues" && w.Action == "closed":
+		// An issue closed before it is approved leaves the loop, so a part
+		// a rewritten plan drops never asks for approval (#169). Closing
+		// builds nothing, so whoever closed it, it fails closed.
+		if !t.is(item, KindIssue, StateAwaitingApproval) {
+			return
+		}
+		t.move(*item, StateClosed, "closed on GitHub before it was approved", false)
 	case w.Event == "pull_request" && w.Action == "labeled" && w.Label == LabelApproveProd:
 		if !human {
 			t.skip("%s added by a non-human", w.Label)

@@ -106,7 +106,7 @@ func TestAnApproachIsApprovedInOnePress(t *testing.T) {
 	body := f.get("/r/showmethebots/demos").Body.String()
 	for _, want := range []string{"Approaches waiting for you", "Approve all 2", "Approve #33, #31 as you?", `value="approve_all"`,
 		`name="numbers" value="33,31"`, "is never built",
-		"intake summary:</p>", "<p>The approach"} {
+		"intake summary: The approach"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("repo page: missing %q", want)
 		}

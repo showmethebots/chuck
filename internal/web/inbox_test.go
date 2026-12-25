@@ -81,7 +81,7 @@ func TestInboxShowsAPlanOnceWithItsParts(t *testing.T) {
 	f.live(nil)
 	body := f.needsYou()
 	for _, want := range []string{"Plan", "#30, 3 parts", "Approve all 2", `name="numbers" value="33,31"`,
-		"One yes approves #33 and #31, in this order.", "#33: 2 criteria", "#31: 3 criteria", "summary:</p><p>The approach",
+		"One yes approves #33 and #31, in this order.", "#33: 2 criteria", "#31: 3 criteria", "summary: The approach",
 		"One GitHub sign-in, then loop:ready goes on #33 and #31 as you, in this order."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("inbox: missing %q", want)

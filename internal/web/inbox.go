@@ -20,9 +20,8 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
-// detailClip bounds a held merge's reason as its holds are read from it,
-// and each of intake's questions. Summaries and other reasons are laid
-// out and bounded by proseMax (#165).
+// detailClip bounds a card's longer text: chuck's intake summary and a
+// hold's reason, which is where a question to the person sits.
 const detailClip = 1200
 
 // holdsOf is a held merge's holds, one apiece, or nil when reason is not
@@ -305,6 +304,9 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 			if st == loop.StateAwaitingApproval && canAct && b.parentOnly(it) {
 				continue // a plan: its card or tidy row is above
 			}
+			if b.rereadOf(it) != 0 {
+				continue // its plan is being written again (#169)
+			}
 			c, err := p.itemCard(ctx, rp, it, b, byNumber, openByItem[it.ID], canAct, held[it.Number])
 			if err != nil {
 				return err
@@ -421,7 +423,7 @@ func (p *Pages) planCard(rp memory.Repo, a approach, b *briefer) (c card, tidy *
 		c.Detail = append(c.Detail, fmt.Sprintf("%d more wait past these; press again once these are in.", a.More))
 	}
 	if a.Summary != "" {
-		c.Detail = append(c.Detail, "chuck's summary:\n\n"+b.intake[parent.ID].Summary)
+		c.Detail = append(c.Detail, "chuck's summary: "+clip(detailClip, b.intake[parent.ID].Summary))
 	}
 	if a.ParentOnly {
 		c.Detail = append(c.Detail, fmt.Sprintf("#%d has no criteria of its own, so it is never built. Approving its parts here closes it.", parent.Number))
@@ -435,6 +437,12 @@ func (p *Pages) planCard(rp memory.Repo, a approach, b *briefer) (c card, tidy *
 			cb.Effect = fmt.Sprintf("Closes #%d out of the loop. Nothing in it is built.", parent.Number)
 		}
 		c.Acts = append(c.Acts, cb)
+	}
+	if len(c.Acts) > 0 {
+		// Feedback on the plan as a whole (#169): it goes on the parent,
+		// and intake writes the plan and its parts again.
+		c.Answer = &answerBox{Path: "answer", Field: "answer", Summary: "Send feedback on the plan", Label: "What should change",
+			Button: "Send my feedback", Effect: fmt.Sprintf("One GitHub sign-in, then your feedback is added to #%d as you. chuck rewrites the plan and its parts from it and asks you again. Nothing is approved.", parent.Number)}
 	}
 	return c, nil, len(c.Acts) > 0
 }
@@ -458,8 +466,7 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		if err != nil {
 			return c, err
 		}
-		// Line breaks are kept so a long reason is laid out (#165).
-		reason = clipKeep(proseMax, t.Reason)
+		reason = clip(detailClip, t.Reason)
 	}
 	v, hasIntake := b.intake[it.ID]
 	switch loop.State(it.State) {
@@ -471,7 +478,7 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			c.Ref = fmt.Sprintf("PR %d", it.Number)
 		}
 		c.Why = "chuck will not merge this on its own review."
-		if hs := holdsOf(clip(detailClip, reason)); hs != nil {
+		if hs := holdsOf(reason); hs != nil {
 			c.Why = "chuck held it for you:"
 			c.Holds = hs
 		} else if reason != "" {
@@ -532,7 +539,7 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			summary = b.intake[issues[b.parents[it.Number]].ID].Summary
 		}
 		if summary != "" {
-			c.Detail = append([]string{"chuck's summary:\n\n" + summary}, c.Detail...)
+			c.Detail = append([]string{"chuck's summary: " + clip(detailClip, summary)}, c.Detail...)
 		}
 		if canAct && len(b.children(it)) == 0 {
 			c.Answer = answerTo(fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you. chuck rewrites the criteria from it and asks you again.", it.Number))
@@ -573,7 +580,7 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		c.Kind = kindStart
 		c.Why = fmt.Sprintf("chuck holds the %s run until you start it.", it.PendingStage)
 		if reason != "" {
-			c.Detail = append(c.Detail, "Why:\n\n"+reason)
+			c.Detail = append(c.Detail, "Why: "+reason)
 		}
 	}
 	if !canAct {
