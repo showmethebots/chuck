@@ -159,3 +159,46 @@ func spans(s string) []span {
 	}
 	return out
 }
+
+// askChoice is one choice the answer form offers for a question (#163):
+// one of its lettered options, chuck's recommendation when it names none
+// of them, or Yes and No for a plain yes/no question. Every field is a
+// slice of what intake wrote or fixed text, like the rest of an ask.
+type askChoice struct {
+	Value string // what the form sends: an option's letter, "rec", "yes" or "no"
+	Key   string // the letter shown, if any
+	Text  string
+	Rec   bool // the recommended choice, picked already on the form
+}
+
+// Choices are the choices the answer form offers for a, in order; the
+// form adds Something else after them. A question with no options, no
+// recommendation and no yes/no shape has none.
+func (a ask) Choices() []askChoice {
+	var out []askChoice
+	picked := false
+	for _, o := range a.Options {
+		out = append(out, askChoice{Value: o.Key, Key: o.Key, Text: o.Text, Rec: o.Picked})
+		picked = picked || o.Picked
+	}
+	switch {
+	case a.Recommended != "" && !picked:
+		out = append(out, askChoice{Value: "rec", Text: a.Recommended, Rec: true})
+	case len(out) == 0 && yesNo(a.Question):
+		out = append(out, askChoice{Value: "yes", Text: "Yes"}, askChoice{Value: "no", Text: "No"})
+	}
+	return out
+}
+
+// yesNo says whether q reads as a plain yes/no question: it opens with a
+// verb that asks one ("Should", "Is", "Can", ...) and offers no "or".
+func yesNo(q string) bool {
+	first, _, _ := strings.Cut(q, " ")
+	switch strings.ToLower(first) {
+	case "should", "is", "are", "does", "do", "did", "can", "could", "will", "would", "must", "may", "has", "have", "was", "were", "shall":
+	default:
+		return false
+	}
+	low := strings.ToLower(q)
+	return !strings.Contains(low, " or ") && !strings.Contains(low, ",or ")
+}
