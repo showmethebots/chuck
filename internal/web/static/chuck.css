@@ -166,6 +166,7 @@ form.do.also button { background: transparent; color: var(--ink); border: 1.5px 
 .choice:has(input:checked) { border-color: var(--hot); border-width: 2px; }
 .choice:has(input:checked) .opt-key { color: var(--hot-text); }
 .choice:has(input:focus-visible) { outline: 2px solid var(--hot); outline-offset: 2px; }
+.other-text.open { resize: vertical; }
 .other-text { font: inherit; font-size: 1rem; color: var(--ink); background: var(--paper); border: 1.5px solid var(--card-line); border-radius: 10px; padding: .55rem .65rem; min-height: 44px; box-sizing: border-box; width: 100%; }
 .pick .note { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; color: var(--muted); margin: 0 0 .2rem; }
 .pick textarea { font: inherit; font-size: 1rem; color: var(--ink); background: var(--paper); border: 1.5px solid var(--card-line); border-radius: 10px; padding: .6rem; resize: vertical; }

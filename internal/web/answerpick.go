@@ -86,8 +86,10 @@ func otherField(i int) string { return "other-" + strconv.Itoa(i) }
 
 // composeAnswer builds the answer the form's choices make, one block per
 // question: the question, clipped and on one line, then the answer. A
-// Something else that is not empty wins over the choice picked, since
-// typing it is the later act. A question with neither is written as
+// Something else that is not empty wins over the choice picked: chuck.js
+// empties the box when another choice is tapped and picks Something else
+// when the box is typed in, so with the script the two agree, and without
+// it typed words are not dropped. A question with neither is written as
 // skipped. It is an error when nothing at all was answered, when a
 // choice is not one the question offers, or when the person's own words
 // are too long.

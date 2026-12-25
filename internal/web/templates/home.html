@@ -31,10 +31,11 @@
     <p class="q-text" id="q-{{$card.Repo.ID}}-{{$card.Item.Number}}-{{$i}}">{{template "text" .Question}}</p>
     {{if .Context}}<p class="q-ctx">{{template "text" .Context}}</p>{{end}}
     <div class="choices">
-    {{range .Choices}}<label class="choice{{if .Rec}} rec{{end}}"><input type="radio" name="pick-{{$i}}" value="{{.Value}}"{{if .Rec}} checked{{end}}>{{if .Key}}<span class="opt-key">{{.Key}}</span>{{end}}<span>{{template "text" .Text}}{{if .Rec}} <span class="rec-label">Recommended</span>{{end}}</span></label>
+    {{with .Choices}}{{range .}}<label class="choice{{if .Rec}} rec{{end}}"><input type="radio" name="pick-{{$i}}" value="{{.Value}}"{{if .Rec}} checked{{end}}>{{if .Key}}<span class="opt-key">{{.Key}}</span>{{end}}<span>{{template "text" .Text}}{{if .Rec}} <span class="rec-label">Recommended</span>{{end}}</span></label>
     {{end}}<label class="choice other"><input type="radio" name="pick-{{$i}}" value="other"><span>Something else</span></label>
     <input class="other-text" type="text" name="other-{{$i}}" maxlength="2000" data-other="pick-{{$i}}" placeholder="Type your own answer" aria-label="Your own answer">
-    </div>
+    {{else}}<textarea class="other-text open" name="other-{{$i}}" rows="2" maxlength="2000" placeholder="Type your answer" aria-label="Your answer"></textarea>
+    {{end}}</div>
     {{if .Why}}<p class="rec-why">{{template "text" .Why}}</p>{{end}}
   </div></li>
   {{end}}</ol></div>
