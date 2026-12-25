@@ -102,6 +102,11 @@ func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) 
 			continue
 		}
 		b.issues[it.Number] = it
+		// A plan sent back to intake (#169) has no split in force, even
+		// before its new run exists: its parts wait for it (rereading).
+		if rereadingState(it) {
+			b.split[it.ID] = false
+		}
 	}
 	// A verdict is a worker's word, stored whether or not chuck took it. Only
 	// one that moved its issue to awaiting-approval names real sub-issues.
@@ -115,14 +120,14 @@ func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) 
 			}
 		}
 	}
-	// A plan sent back to intake (#169) has no accepted split of its own
-	// until intake answers again: its parts are the last accepted one's.
+	// A plan sent back to intake (#169) has no split in force until intake
+	// answers again: its parts are the last accepted one's.
 	approved, err := p.Store.LatestApprovedVerdicts(ctx, repoID, string(config.StageIntake))
 	if err != nil {
 		return nil, err
 	}
 	for _, it := range items {
-		if it.Kind != memory.KindIssue || b.split[it.ID] || !rereadingState(it) {
+		if it.Kind != memory.KindIssue || !rereadingState(it) {
 			continue
 		}
 		var v loop.IntakeVerdict

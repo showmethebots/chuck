@@ -219,11 +219,6 @@ func TestAPlanBeingWrittenAgainAsksNothing(t *testing.T) {
 		Reason: "answered by ucode-1; intake reads the issue again", InputKind: "dashboard", Actor: "ucode-1"}); err != nil {
 		t.Fatal(err)
 	}
-	run, err := f.store.InsertRun(ctx, memory.Run{ItemID: parent.ID, Stage: "intake", Image: "img", Model: "m", Credential: memory.CredentialAPIKey,
-		Prompt: "p", SchemaName: "intake", Ref: "main", TokenHash: memory.HashToken("again"), DeadlineAt: at.Add(time.Hour)}, at)
-	if err != nil {
-		t.Fatal(err)
-	}
 	check := func(when string) {
 		t.Helper()
 		body := f.needsYou()
@@ -236,16 +231,28 @@ func TestAPlanBeingWrittenAgainAsksNothing(t *testing.T) {
 			t.Errorf("%s: the inbox offers Approve all", when)
 		}
 		repo := f.get("/r/showmethebots/demos").Body.String()
-		if strings.Contains(repo, "/i/31/act") || strings.Contains(repo, "/i/33/act") {
+		if strings.Contains(repo, "/i/31/act") || strings.Contains(repo, "/i/33/act") || strings.Contains(repo, "Approve all") {
 			t.Errorf("%s: the repo page offers to approve a part", when)
 		}
 		rec := f.postForm("/r/showmethebots/demos/i/31/act", f.form("action", "approve"))
 		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/r/showmethebots/demos/i/31?refused=1" {
 			t.Errorf("%s: approving a part: %d %q", when, rec.Code, loc)
 		}
+		rec = f.postForm("/r/showmethebots/demos/i/30/act", f.form("action", "approve_all", "numbers", "33,31"))
+		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !strings.HasSuffix(loc, "refused=1") {
+			t.Errorf("%s: Approve all: %d %q", when, rec.Code, loc)
+		}
 		if sc, _, _, _ := f.pressAnswer(31, "x"); sc != nil {
 			t.Errorf("%s: a part took an answer", when)
 		}
+	}
+	// Before its new run exists (a run not launched yet, or one that
+	// failed to launch), the old split is no longer in force.
+	check("before intake's run")
+	run, err := f.store.InsertRun(ctx, memory.Run{ItemID: parent.ID, Stage: "intake", Image: "img", Model: "m", Credential: memory.CredentialAPIKey,
+		Prompt: "p", SchemaName: "intake", Ref: "main", TokenHash: memory.HashToken("again"), DeadlineAt: at.Add(time.Hour)}, at)
+	if err != nil {
+		t.Fatal(err)
 	}
 	check("while intake reads it")
 	// Intake asks questions about the plan: still nothing of it is asked.
