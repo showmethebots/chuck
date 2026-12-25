@@ -7,7 +7,7 @@
   <dt>Stage</dt><dd class="mono">{{.Run.Stage}}</dd>
   <dt>Attempt</dt><dd>{{.Run.Attempt}}</dd>
   <dt>Status</dt><dd class="mono">{{.Run.Status}}</dd>
-  {{if .Run.Reason}}<dt>Reason</dt><dd>{{template "text" .Run.Reason}}</dd>{{end}}
+  {{if .Run.Reason}}<dt>Reason</dt><dd>{{template "prose" (prose .Run.Reason)}}</dd>{{end}}
   <dt>Model</dt><dd class="mono">{{.Run.Model}}</dd>
   <dt>Credential</dt><dd class="mono">{{.Run.Credential}}</dd>
   <dt>Ref</dt><dd class="mono">{{.Run.Ref}}</dd>
@@ -25,7 +25,8 @@
 {{if .CanCancel}}<form class="act" method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run.ID}}/cancel" data-confirm="Cancel run {{.Run.ID}} and destroy its Machine?"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Cancel run</button></form>{{end}}
 
 <h2>Verdict</h2>
-{{if .Verdict}}<pre>{{.Verdict}}</pre>{{else}}<p class="empty">No verdict.</p>{{end}}
+{{if .Verdict}}{{range .Parts}}<h3 class="part">{{.Label}}</h3>{{template "prose" .Body}}{{end}}
+{{if .Parts}}<details class="raw"><summary>Raw verdict</summary><pre>{{.Verdict}}</pre></details>{{else}}<pre>{{.Verdict}}</pre>{{end}}{{else}}<p class="empty">No verdict.</p>{{end}}
 
 <h2>Evidence</h2>
 {{if .Evidence}}

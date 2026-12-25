@@ -277,9 +277,7 @@ func (a *Auth) labelAs(ctx context.Context, token string, p pendingApproval) ([]
 const maxIssueBody = 65536
 
 // answerBlock is what an answer adds to the end of an issue body: a
-// heading naming who answered, then their answer: their words as they
-// wrote them, or, from the answer form (#163), each of intake's questions
-// with the choice they picked or the words they typed under it.
+// heading naming who answered, then their words as they wrote them.
 func answerBlock(login, answer string) string {
 	return "\n\n## Answer from " + login + " (chuck dashboard)\n\n" + answer + "\n"
 }

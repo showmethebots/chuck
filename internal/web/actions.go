@@ -428,11 +428,8 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("back") == "home" {
 		back = "/"
 	}
-	// The answer form (#163) names the questions it showed; the typed box
-	// does not.
-	asked := r.PostFormValue("asked")
-	text := cleanAnswer(r.PostFormValue("answer"))
-	if asked == "" && (text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxAnswer) {
+	text := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("answer"), "\r\n", "\n"))
+	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxAnswer {
 		http.Error(w, fmt.Sprintf("an answer is 1 to %d characters", maxAnswer), http.StatusBadRequest)
 		return
 	}
@@ -449,24 +446,6 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
 		return
 	}
-	if asked != "" {
-		asks, now, err := p.itemAsks(r.Context(), rp, it)
-		if err != nil {
-			p.fail(w, r, err)
-			return
-		}
-		if now == "" || now != asked {
-			sess, _ := SessionFrom(r.Context())
-			p.Log.Info("dashboard answer not made: chuck's questions changed", "repo", rp.Owner+"/"+rp.Name,
-				"number", it.Number, "login", sess.Login)
-			http.Redirect(w, r, back+"?answer=changed", http.StatusSeeOther)
-			return
-		}
-		if text, err = composeAnswer(asks, r.PostForm); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-	}
 	// The sign-in can take a while, and the item can move on in it (an
 	// Approve from another tab): still asks again, before the edit.
 	still := func(ctx context.Context) error {
@@ -480,13 +459,6 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 		}
 		if !ok2 || requeue2 != requeue {
 			return errMovedOn
-		}
-		if asked != "" {
-			if _, fp, err := p.itemAsks(ctx, rp, now); err != nil {
-				return err
-			} else if fp != asked {
-				return errMovedOn
-			}
 		}
 		return nil
 	}
@@ -607,8 +579,6 @@ func answerNotice(v string) string {
 		return "The PR moved on while you signed in, so your feedback was not posted. Nothing changed."
 	case "feedback-unread":
 		return "Your feedback is on the PR, but chuck did not send it back to the builder. Open the PR in chuck to see where it is."
-	case "changed":
-		return "chuck's questions changed while you answered, so nothing was sent. Here they are as they stand now."
 	case "failed":
 		return "GitHub did not take your answer, so the issue is as it was. Send it again; if it keeps failing, add it to the issue on GitHub."
 	case "moved":

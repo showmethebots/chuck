@@ -1,6 +1,5 @@
 // chuck's one script. Every page works without it: it asks before a form
-// marked data-confirm is sent, keeps a question's Something else box and
-// its choices in step, refreshes a page marked data-refresh every
+// marked data-confirm is sent, refreshes a page marked data-refresh every
 // that many seconds unless the reader is in the middle of something, and
 // keeps the light or dark choice made with the header's switch.
 (function () {
@@ -14,34 +13,6 @@
     var msg = e.target.getAttribute("data-confirm");
     if (msg && !window.confirm(msg)) {
       e.preventDefault();
-    }
-  });
-  // Typing under a question picks its Something else, and tapping any
-  // other choice there empties the box, so what is sent is what the form
-  // shows picked (#163). Without the script typed words win.
-  document.addEventListener("change", function (e) {
-    var t = e.target;
-    if (!t || t.type !== "radio" || t.value === "other" || !t.checked || !t.form) {
-      return;
-    }
-    var boxes = t.form.querySelectorAll("input[data-other]");
-    for (var i = 0; i < boxes.length; i++) {
-      if (boxes[i].getAttribute("data-other") === t.name) {
-        boxes[i].value = "";
-      }
-    }
-  });
-  document.addEventListener("input", function (e) {
-    var name = e.target.getAttribute && e.target.getAttribute("data-other");
-    if (!name || !e.target.value) {
-      return;
-    }
-    var form = e.target.form;
-    var radios = form ? form.querySelectorAll("input[type=radio]") : [];
-    for (var i = 0; i < radios.length; i++) {
-      if (radios[i].name === name && radios[i].value === "other") {
-        radios[i].checked = true;
-      }
     }
   });
   document.addEventListener("DOMContentLoaded", function () {
@@ -73,12 +44,6 @@
       var fields = document.querySelectorAll("main textarea, main input[type=text]");
       for (var i = 0; i < fields.length; i++) {
         if (fields[i].value) {
-          return true;
-        }
-      }
-      var picks = document.querySelectorAll("main input[type=radio]");
-      for (var j = 0; j < picks.length; j++) {
-        if (picks[j].checked !== picks[j].defaultChecked) {
           return true;
         }
       }

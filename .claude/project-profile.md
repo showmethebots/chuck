@@ -211,9 +211,7 @@ same OAuth client, bound to the pressing session by the
 `__Host-chuck_stepup` cookie, and only when `GET /user` names the same id
 adds `loop:ready` (Approve) or appends the answer to the issue body under
 a heading naming them (Send my answer, after checking again that the issue
-still takes one, and, from the answer form of #163, that intake's questions
-are still the ones the form showed, the answer built by chuck from them and
-the picks rather than from browser text, and recording it in `answers`, the only answers intake's
+still takes one, and recording it in `answers`, the only answers intake's
 Context gives it to follow) or posts the feedback on a held PR as their
 comment (Send back, after checking again that the PR is still held, in
 the same hold, with a builder) or submits their approving review of exactly

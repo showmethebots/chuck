@@ -99,6 +99,18 @@ form.act { display: inline-block; margin: 0 .5rem .5rem 0; }
 .actions { margin: 1rem 0; }
 .notice { border: 2px solid var(--hot); padding: .5rem .75rem; }
 
+/* Long text a worker or chuck wrote, laid out to read (#165): its
+ * paragraphs and lists kept, code as code, the end of a long one behind
+ * Show all. */
+.prose p { margin: .35rem 0; overflow-wrap: anywhere; }
+.prose ul, .prose ol { margin: .35rem 0; padding-left: 1.3rem; }
+.prose li { margin: .2rem 0; overflow-wrap: anywhere; }
+.prose code { background: var(--line); border-radius: 4px; padding: 0 .3rem; font-size: .85em; overflow-wrap: anywhere; }
+.prose > :first-child { margin-top: 0; }
+.prose-more summary { margin: .25rem 0; }
+h3.part { font-size: 1rem; margin: 1.1rem 0 .3rem; }
+details.raw summary { cursor: pointer; margin: 1rem 0 .4rem; color: var(--muted); font-weight: 600; }
+
 /* The inbox (home). Titles are the loudest thing on a card, the button
  * comes after them, and every tap target is at least 44px tall. */
 .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; max-width: 36rem; margin: 0 0 1rem; }
@@ -158,19 +170,6 @@ form.do.also button { background: transparent; color: var(--ink); border: 1.5px 
 .done li { background: var(--card); border: 1.5px solid var(--card-line); border-radius: 14px; padding: .7rem .9rem; margin: 0 0 .6rem; display: flex; flex-direction: column; }
 .done .t { font-weight: 800; font-size: 1.05rem; text-decoration: none; }
 .foot { margin-top: 2rem; color: var(--muted); font-size: .85rem; }
-/* The answer form (#163): each choice a full-width tap target, the one
- * picked outlined, the recommended one marked, then the box to type in. */
-.choices { display: flex; flex-direction: column; gap: .35rem; margin: .45rem 0; }
-.choice { display: flex; gap: .55rem; align-items: baseline; min-height: 44px; box-sizing: border-box; padding: .55rem .65rem; background: var(--card); border: 1.5px solid var(--card-line); border-radius: 10px; cursor: pointer; overflow-wrap: anywhere; }
-.choice input { flex: none; width: 1.1rem; height: 1.1rem; margin: 0; align-self: center; accent-color: var(--hot); }
-.choice:has(input:checked) { border-color: var(--hot); border-width: 2px; }
-.choice:has(input:checked) .opt-key { color: var(--hot-text); }
-.choice:has(input:focus-visible) { outline: 2px solid var(--hot); outline-offset: 2px; }
-.other-text.open { resize: vertical; }
-.other-text { font: inherit; font-size: 1rem; color: var(--ink); background: var(--paper); border: 1.5px solid var(--card-line); border-radius: 10px; padding: .55rem .65rem; min-height: 44px; box-sizing: border-box; width: 100%; }
-.pick .note { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; color: var(--muted); margin: 0 0 .2rem; }
-.pick textarea { font: inherit; font-size: 1rem; color: var(--ink); background: var(--paper); border: 1.5px solid var(--card-line); border-radius: 10px; padding: .6rem; resize: vertical; }
-.pick button { width: 100%; min-height: 46px; margin-top: .5rem; border: 0; border-radius: 12px; background: var(--hot); color: #0d0d12; font-weight: 700; font-size: 1rem; }
 .answer { margin: .4rem 0 0; }
 .answer summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; }
 .answer label { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; color: var(--muted); }

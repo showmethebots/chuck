@@ -17,38 +17,15 @@
 <article class="ask">
   <p class="ask-meta"><span class="chip">{{.Kind}}</span> <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Ref}}</a> <span class="where">{{.Repo.Name}}</span> <span class="age">{{ago .Since}}</span></p>
   <h2 class="ask-title">{{.Title}}</h2>
-  {{if .Why}}<p class="why">{{template "text" .Why}}</p>{{end}}
+  {{if .Why}}<div class="why">{{template "prose" (prose .Why)}}</div>{{end}}
   {{if .Holds}}<ul class="holds">{{range .Holds}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
   {{if .Facts}}<ul class="facts">{{range .Facts}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
-  {{if .Pick}}{{/* Pick: the card's questions as one answer form (#163), each a set of
-  choices with the recommended one picked already, then Something else, a
-  note and one send. The form sends only the choice and the person's words;
-  the server builds the answer from the questions it holds. */}}
-  <form class="pick" method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}/answer">
-  <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="home"><input type="hidden" name="asked" value="{{.Pick.Asked}}">
-  <div class="asks"><p class="kicker">chuck asks</p><ol>
-  {{$card := .}}{{range $i, $q := .Asks}}<li class="q"><div role="radiogroup" aria-labelledby="q-{{$card.Repo.ID}}-{{$card.Item.Number}}-{{$i}}">
-    <p class="q-text" id="q-{{$card.Repo.ID}}-{{$card.Item.Number}}-{{$i}}">{{template "text" .Question}}</p>
-    {{if .Context}}<p class="q-ctx">{{template "text" .Context}}</p>{{end}}
-    <div class="choices">
-    {{with .Choices}}{{range .}}<label class="choice{{if .Rec}} rec{{end}}"><input type="radio" name="pick-{{$i}}" value="{{.Value}}"{{if .Rec}} checked{{end}}>{{if .Key}}<span class="opt-key">{{.Key}}</span>{{end}}<span>{{template "text" .Text}}{{if .Rec}} <span class="rec-label">Recommended</span>{{end}}</span></label>
-    {{end}}<label class="choice other"><input type="radio" name="pick-{{$i}}" value="other"><span>Something else</span></label>
-    <input class="other-text" type="text" name="other-{{$i}}" maxlength="2000" data-other="pick-{{$i}}" placeholder="Type your own answer" aria-label="Your own answer">
-    {{else}}<textarea class="other-text open" name="other-{{$i}}" rows="2" maxlength="2000" placeholder="Type your answer" aria-label="Your answer"></textarea>
-    {{end}}</div>
-    {{if .Why}}<p class="rec-why">{{template "text" .Why}}</p>{{end}}
-  </div></li>
-  {{end}}</ol></div>
-  <label class="note">Anything else (optional)<textarea name="note" rows="2" maxlength="2000"></textarea></label>
-  <button type="submit">Send my answers</button>
-  <p class="effect">{{.Pick.Effect}} Words typed under a question replace the choice picked there.</p>
-</form>
-  {{else if .Asks}}<div class="asks"><p class="kicker">chuck asks</p>
+  {{if .Asks}}<div class="asks"><p class="kicker">chuck asks</p>
   {{template "asks" .Asks}}
   </div>{{end}}
   <details class="more">
     <summary>Details</summary>
-    {{range .Detail}}<p>{{template "text" .}}</p>{{end}}
+    {{range .Detail}}{{template "prose" (prose .)}}{{end}}
     <p><a href="{{.Link}}">Open on GitHub</a> · <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">chuck's page</a></p>
   </details>
   {{$c := .}}{{range $i, $b := .Acts}}
