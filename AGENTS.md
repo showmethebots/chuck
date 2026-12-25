@@ -71,7 +71,10 @@ delete it rather than rewrite it.
   revision sends the PR back to draft. Only a human push below the round
   limit can start another round without a ready handoff. A review with
   findings sets no status, so the builder fixes them and marks the PR
-  ready for the next review. A failure status (findings a sweep left
+  ready for the next review; one whose comment is clean for the head but
+  that still counts findings gives the builder nothing to fix, so it is
+  held for a human ("the review counted N findings its comment does not
+  list"). A failure status (findings a sweep left
   before #73) cannot be approved past. A hold is never a model's
   confidence. The risk-path hold matters because a consumer repo's
   `CODEOWNERS` covers only `.claude/**` and `.github/**`: it is what keeps
@@ -137,7 +140,9 @@ delete it rather than rewrite it.
   no worker token writes `contents`, and `chuck-worker` checks out
   detached and never pushes. A review with findings goes back to the
   builder (`changes-requested`); with no builder assigned it goes to a
-  human.
+  human. A review whose comment is clean for the head but that counts
+  findings the comment does not list is held for a human
+  (`awaiting-merge`), never sent to the builder.
 - **The ratchet opens its issue once, from facts chuck holds.**
   `OpenRatchetIssue` (`engine.openRatchet`) lists only criteria the stored
   validate verdict passed, with the criterion text from the original
