@@ -438,9 +438,11 @@ func (p *Pages) planCard(rp memory.Repo, a approach, b *briefer) (c card, tidy *
 		}
 		c.Acts = append(c.Acts, cb)
 	}
-	if len(c.Acts) > 0 {
+	if len(c.Acts) > 0 && b.planOpen(parent) {
 		// Feedback on the plan as a whole (#169): it goes on the parent,
-		// and intake writes the plan and its parts again.
+		// and intake writes the plan and its parts again. Once a part is
+		// approved, the plan is settled enough that only its own parts
+		// take answers.
 		c.Answer = &answerBox{Path: "answer", Field: "answer", Summary: "Send feedback on the plan", Label: "What should change",
 			Button: "Send my feedback", Effect: fmt.Sprintf("One GitHub sign-in, then your feedback is added to #%d as you. chuck rewrites the plan and its parts from it and asks you again. Nothing is approved.", parent.Number)}
 	}

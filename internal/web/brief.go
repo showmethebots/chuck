@@ -145,6 +145,20 @@ func rereadingState(it memory.Item) bool {
 	return st == loop.StateIntake || st == loop.StateNeedsHuman && it.EscalatedFrom == string(loop.StateIntake)
 }
 
+// planOpen is a plan none of whose parts is past approval, so feedback
+// on it may change any of them (#169): a part already approved keeps the
+// criteria it was approved with, which review and validate check against.
+func (b *briefer) planOpen(parent memory.Item) bool {
+	for _, it := range append([]memory.Item{parent}, b.children(parent)...) {
+		switch loop.State(it.State) {
+		case loop.StateAwaitingApproval, loop.StateClosed:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // rereadOf is the plan a part waits on while intake reads it again, or 0.
 // A part waiting for approval asks nothing then: its plan may change.
 func (b *briefer) rereadOf(it memory.Item) int {
