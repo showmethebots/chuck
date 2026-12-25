@@ -60,8 +60,8 @@ func TestInvalidFixturesFail(t *testing.T) {
 // a consumer's CI passes a file chuck then refuses (or the reverse).
 // invalid-go-only holds what a schema cannot express (a wildcard egress
 // entry over a public suffix, which needs the suffix list; a repeated key,
-// since a parsed instance has already dropped it); chuck alone rejects
-// those.
+// since a parsed instance has already dropped it; two labels with one id);
+// chuck alone rejects those.
 func TestSchemaAgreesWithValidator(t *testing.T) {
 	c := jsonschema.NewCompiler()
 	sch, err := c.Compile("../../config/loop.schema.json")
