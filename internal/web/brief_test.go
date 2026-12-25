@@ -112,7 +112,7 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 	for path, wants := range map[string][]string{
 		"/r/showmethebots/demos": {"Parent &lt;script&gt;", "chuck&#39;s intake summary: Adds a thing &lt;script&gt;",
 			"Acceptance criteria: 3", "Acceptance criteria: 7", "Split into #20, #22: approve them with Approve all on the repo page.", "Sub-issue of #10.",
-			"chuck&#39;s intake summary of #10:", "Supersedes #3 AC-2", "chuck&#39;s intake asks: Which color?",
+			"chuck&#39;s intake summary of #10:", "Supersedes #3 AC-2", `<p class="q-text">Which color?</p>`,
 			strings.Repeat("t", titleClip-1) + "…"},
 		"/r/showmethebots/demos/i/10": {"Acceptance criteria: 3", "Split into #20, #22"},
 		"/r/showmethebots/demos/i/30": {"Which color?", "Why it is here: intake needs clarification"},
@@ -133,5 +133,85 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 				t.Errorf("%s: text not clipped", path)
 			}
 		}
+	}
+}
+
+// Item and repo pages lay out long text like the inbox (#159): intake's
+// questions as the inbox's list and unclipped at the brief's length, a
+// clarification reason that does not repeat them, a held merge's holds
+// as a list, and backticked text as code.
+func TestPagesLayOutLongText(t *testing.T) {
+	f := newPagesFixture(t)
+	ctx := context.Background()
+	at := f.clock().Add(-time.Hour)
+	repo, err := f.store.UpsertRepo(ctx, memory.Repo{Owner: "showmethebots", Name: "demos", InstallationID: 7, AppOwner: "showmethebots", DefaultBranch: "main", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := "Should the server run `doctor` before it assigns work? " + strings.Repeat("It matters because the gate is new. ", 12) +
+		"Options: (a) block only on checks the App can read; (b) block on a saved report. Recommended: (a), so fixing the repo restarts work."
+	c, err := f.store.Commit(ctx, at,
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 96, Title: "Doctor"}, To: "needs-human",
+			Reason: clarifyPrefix + long, InputKind: "verdict", Actor: "chuck"},
+		memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 47, Title: "Held " + hostile}, To: "awaiting-merge",
+			Reason: holdPrefix + "risk paths `AGENTS.md`; auto_merge off", InputKind: "tick", Actor: "chuck"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.store.InsertRun(ctx, memory.Run{ItemID: c[0].ItemID, Stage: "intake", Image: "img", Model: "m", Credential: memory.CredentialAPIKey,
+		Prompt: "p", SchemaName: "intake", Ref: "main", TokenHash: memory.HashToken("q"), DeadlineAt: at.Add(time.Hour)}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _ := json.Marshal(loop.IntakeVerdict{Outcome: "needs_clarification", Summary: "Adds `doctor` " + hostile, Questions: []string{long}})
+	if err := f.store.EndRun(ctx, run.ID, memory.RunEnd{Status: memory.RunFinished, VerdictJSON: string(v)}, at); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/r/showmethebots/demos/i/96", "/r/showmethebots/demos"} {
+		body := f.get(path).Body.String()
+		for _, want := range []string{
+			`<p class="q-text">Should the server run <code>doctor</code> before it assigns work?</p>`,
+			"It matters because the gate is new.</p>", // the context ends before the options
+			`<span class="opt-key">a</span>`, `<li class="picked">`,
+			`<p class="rec-why">So fixing the repo restarts work.</p>`,
+			"Why it is here: intake needs your answers before it can write the criteria.",
+			"chuck&#39;s intake summary: Adds <code>doctor</code> &lt;script&gt;",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: missing %q", path, want)
+			}
+		}
+		if n := strings.Count(body, `<p class="q-text">Should the server run`); n != 1 {
+			t.Errorf("%s: the question is laid out %d times, want once", path, n)
+		}
+	}
+	body := f.get("/r/showmethebots/demos/i/47").Body.String()
+	for _, want := range []string{"chuck held it for you:", "<li>risk paths <code>AGENTS.md</code></li>", "<li>auto_merge off</li>", "Held &lt;script&gt;"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("held PR: missing %q", want)
+		}
+	}
+	if strings.Contains(body, "Why it is here: "+holdPrefix) {
+		t.Error("held PR: holds shown as one line")
+	}
+	// The history keeps the whole reason, folded after its start.
+	body = f.get("/r/showmethebots/demos/i/96").Body.String()
+
+
+	if !strings.Contains(body, `<details class="long"><summary><span class="head">`+clarifyPrefix+"Should the server run <code>doctor</code>") ||
+		!strings.Contains(body, "(a), so fixing the repo restarts work.</p></details>") {
+		t.Error("item 96: the long transition reason is not folded whole")
+	}
+}
+
+func TestFoldCutsOnAWord(t *testing.T) {
+	if got := fold("short"); got.Head != "" || got.Full != "short" {
+		t.Errorf("fold(short) = %+v", got)
+	}
+	s := strings.Repeat("word ", 50)
+	got := fold(s)
+	if got.Full != strings.TrimSpace(s) || !strings.HasSuffix(got.Head, "word…") || len([]rune(got.Head)) > foldAt+1 {
+		t.Errorf("fold(long) = %+v", got)
 	}
 }

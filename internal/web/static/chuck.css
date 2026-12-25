@@ -178,3 +178,14 @@ form.do.also button { background: transparent; color: var(--ink); border: 1.5px 
   .done li { margin: 0; }
   .tidy { max-width: none; margin-top: 1rem; }
 }
+
+/* A long reason in a table folds after its start (#159). */
+details.long summary { cursor: pointer; list-style: none; }
+details.long summary::-webkit-details-marker { display: none; }
+details.long .all, details.long .less { margin-left: .4em; font-size: .85em; color: var(--hot-text); text-decoration: underline; white-space: nowrap; }
+details.long .less, details.long[open] .head, details.long[open] .all { display: none; }
+details.long[open] .less { display: inline; margin-left: 0; }
+details.long p { margin: .2rem 0 0; overflow-wrap: anywhere; }
+.holds.brief { margin: .1rem 0 .4rem; padding-left: 1.2rem; }
+.asks .rec-why { color: var(--muted); }
+td details.long { min-width: 16rem; }
