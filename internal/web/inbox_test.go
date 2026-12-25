@@ -2,12 +2,14 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/showmethebots/chuck/internal/github"
+	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
@@ -263,5 +265,58 @@ func TestTheInboxUsesAWideWindow(t *testing.T) {
 		if !strings.Contains(wide, want) {
 			t.Errorf("chuck.css wide layout: missing %s", want)
 		}
+	}
+}
+
+func TestChucksQuestionsAreLaidOutToRead(t *testing.T) {
+	f, _ := newActionsFixture(t)
+	f.seed()
+	ctx := context.Background()
+	at := f.clock().Add(-time.Hour)
+	repo := f.repoID("demos")
+	qs := []string{
+		"How should it handle " + hostile + "? It cannot read secrets. Options: (a) block only on `checks` it reads; (b) ask a person; (c) widen the App. Recommended: (a).",
+		"Should a review row block? Recommended: only a miss blocks.",
+	}
+	reason := clarifyPrefix + strings.Join(qs, "; ")
+	c, err := f.store.Commit(ctx, at, memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindIssue, Number: 96, Title: "Doctor"},
+		To: "needs-human", Reason: reason, InputKind: "verdict", Actor: "chuck"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.store.InsertRun(ctx, memory.Run{ItemID: c[0].ItemID, Stage: "intake", Image: "img", Model: "m", Credential: memory.CredentialAPIKey,
+		Prompt: "p", SchemaName: "intake", Ref: "main", TokenHash: memory.HashToken("t96"), DeadlineAt: at.Add(time.Hour)}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := json.Marshal(loop.IntakeVerdict{Outcome: "needs_clarification", Summary: "s", Questions: qs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.EndRun(ctx, run.ID, memory.RunEnd{Status: memory.RunFinished, VerdictJSON: string(v)}, at); err != nil {
+		t.Fatal(err)
+	}
+	// A merge held for two reasons lists them one per line.
+	if _, err := f.store.Commit(ctx, at, memory.Change{New: &memory.Item{RepoID: repo, Kind: memory.KindPR, Number: 47}, To: "awaiting-merge",
+		Reason: holdPrefix + "risk paths `AGENTS.md`; checks failed", InputKind: "verdict", Actor: "chuck"}); err != nil {
+		t.Fatal(err)
+	}
+	body := f.needsYou()
+	for _, want := range []string{
+		`<p class="q-text">How should it handle &lt;script&gt;alert(1)&lt;/script&gt;?</p>`,
+		`<p class="q-ctx">It cannot read secrets.</p>`,
+		`<li class="picked"><span class="opt-key">a</span> <span>block only on <code>checks</code> it reads <span class="rec-label">Recommended</span></span></li>`,
+		`<span class="opt-key">c</span> <span>widen the App.</span>`,
+		`<span class="rec-label">Recommended</span> only a miss blocks.`,
+		"chuck stopped: intake needs your answers before it can write the criteria.",
+		`chuck held it for you:</p>`, `<li>risk paths <code>AGENTS.md</code></li><li>checks failed</li>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("inbox: missing %s", want)
+		}
+	}
+	// The questions are laid out once, not repeated in the reason.
+	if strings.Count(body, "Should a review row block?") != 1 {
+		t.Error("inbox repeats a question")
 	}
 }
