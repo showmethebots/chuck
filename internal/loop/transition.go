@@ -270,6 +270,18 @@ func (t *txn) webhook(item *Item, w WebhookInput) {
 			return
 		}
 		t.move(*item, StateClosed, "closed on GitHub before it was approved", false)
+	case w.Event == "issues" && w.Action == "reopened":
+		// A person reopening an issue the loop closed starts it over at
+		// intake, as loop:intake would on a new one; it waits for a yes
+		// again before anything is built.
+		if !human {
+			t.skip("reopened by a non-human")
+			return
+		}
+		if !t.is(item, KindIssue, StateClosed) {
+			return
+		}
+		t.move(*item, StateIntake, "reopened on GitHub; intake reads it again", true)
 	case w.Event == "pull_request" && w.Action == "labeled" && w.Label == LabelApproveProd:
 		if !human {
 			t.skip("%s added by a non-human", w.Label)

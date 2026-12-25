@@ -55,8 +55,11 @@ existing sub-issues in place (their descriptions, and their `## Acceptance
 criteria` rewritten the same way), keeping each one's number, and open a new
 sub-issue only for a piece none of them covers. Close a sub-issue the answers
 drop, with a one-line comment saying why, and leave it out of your verdict.
-List every sub-issue still in the plan in your verdict, in the order they
-should be built.
+A sub-issue that carries a `loop:` label other than `loop:awaiting-approval`
+was already approved with the criteria it has: leave it exactly as it is and
+keep it in the plan, and if the answers need it changed, return
+`needs_clarification` saying so. List every sub-issue still in the plan in
+your verdict, in the order they should be built.
 
 ## Writing a question
 

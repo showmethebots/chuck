@@ -152,6 +152,7 @@ func TestAnswerRefusals(t *testing.T) {
 		loc  string
 	}{
 		{"queued work", "/r/showmethebots/demos/i/8/answer", "x", http.StatusSeeOther, "/?refused=1"},
+		{"a plan with a part approved", "/r/showmethebots/demos/i/30/answer", "x", http.StatusSeeOther, "/?refused=1"},
 		{"stuck outside intake", "/r/showmethebots/demos/i/7/answer", "x", http.StatusSeeOther, "/?refused=1"},
 		{"a PR", "/r/showmethebots/demos/i/6/answer", "x", http.StatusSeeOther, "/?refused=1"},
 		{"a read-only repo", "/r/showmethebots/other/i/41/answer", "x", http.StatusSeeOther, "/?refused=1"},
@@ -163,11 +164,8 @@ func TestAnswerRefusals(t *testing.T) {
 			t.Errorf("%s: %d %q", c.name, rec.Code, rec.Header().Get("Location"))
 		}
 	}
-	// A plan's parent (#169), a part of a plan and an issue intake asked
-	// about all take one; the last goes back through Re-queue.
-	if sc, _, _, loc := f.pressAnswer(30, "x"); sc == nil {
-		t.Errorf("a plan's parent: %q", loc)
-	}
+	// A part of a plan and an issue intake asked about both take one; the
+	// latter goes back through Re-queue.
 	if sc, _, _, loc := f.pressAnswer(31, "x"); sc == nil {
 		t.Errorf("a plan's part: %q", loc)
 	}
@@ -175,12 +173,26 @@ func TestAnswerRefusals(t *testing.T) {
 		t.Errorf("intake's question: %q", loc)
 	}
 	body := f.needsYou()
-	if strings.Contains(body, `/i/7/answer`) {
+	if strings.Contains(body, `/i/30/answer`) || strings.Contains(body, `/i/7/answer`) {
 		t.Error("the inbox offers an answer where one is refused")
 	}
 	if !strings.Contains(body, `/i/40/answer`) {
 		t.Error("intake's question has no answer box")
 	}
+	// With no part past approval, the plan's parent takes feedback on the
+	// whole plan (#169).
+	part, err := f.store.ItemByNumber(ctx, f.repoID("demos"), memory.KindIssue, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Commit(ctx, f.clock(), memory.Change{ItemID: part.ID, From: "ready", To: "awaiting-approval",
+		InputKind: "dashboard", Actor: "ucode-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if sc, _, _, loc := f.pressAnswer(30, "x"); sc == nil {
+		t.Errorf("a plan's parent: %q", loc)
+	}
+	body = f.needsYou()
 	for _, want := range []string{`action="/r/showmethebots/demos/i/30/answer"`, "Send feedback on the plan", "Send my feedback",
 		"your feedback is added to #30 as you. chuck rewrites the plan and its parts from it and asks you again. Nothing is approved."} {
 		if !strings.Contains(body, want) {

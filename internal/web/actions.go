@@ -639,8 +639,9 @@ func answerNotice(v string) string {
 // answerable says whether issue it takes an answer now, and whether it
 // goes back to intake by Re-queue (intake's questions) rather than
 // Reintake (criteria waiting for approval). A plan's parent takes
-// feedback on the whole plan (#169); a part of a plan intake is writing
-// again takes nothing until it is written.
+// feedback on the whole plan (#169) while none of its parts is past
+// approval; a part of a plan intake is writing again takes nothing until
+// it is written.
 func (p *Pages) answerable(ctx context.Context, rp memory.Repo, it memory.Item) (ok, requeue bool, err error) {
 	if !rp.Enabled || it.Kind != memory.KindIssue {
 		return false, false, nil
@@ -655,7 +656,7 @@ func (p *Pages) answerable(ctx context.Context, rp memory.Repo, it memory.Item) 
 		if err != nil {
 			return false, false, err
 		}
-		return b.rereadOf(it) == 0, false, nil
+		return b.rereadOf(it) == 0 && (len(b.children(it)) == 0 || b.planOpen(it)), false, nil
 	case loop.StateNeedsHuman:
 		return it.EscalatedFrom == string(loop.StateIntake), true, nil
 	}
