@@ -65,9 +65,24 @@ type card struct {
 	Link   string // the item on GitHub
 	Acts   []cardButton
 	// Answer offers a text box to answer chuck with something other than
-	// its pick (#134), and AnswerEffect says what sending it does.
-	Answer       bool
-	AnswerEffect string
+	// its pick (#134), or to send a held PR back with feedback (#154).
+	Answer *answerBox
+}
+
+// answerTo is the box that answers chuck's questions on an issue.
+func answerTo(effect string) *answerBox {
+	return &answerBox{Path: "answer", Field: "answer", Summary: "Answer something else", Label: "Your answer", Button: "Send my answer", Effect: effect}
+}
+
+// answerBox is a card's text box: where it posts, its words, and what
+// sending it does. All of it is fixed text and chuck's own numbers.
+type answerBox struct {
+	Path    string // "answer" or "sendback", under the item's path
+	Field   string // the form field the text goes in
+	Summary string // the fold's label
+	Label   string
+	Button  string
+	Effect  string
 }
 
 // cardButton is a button with the one line that says what pressing it
@@ -455,6 +470,11 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		} else {
 			c.Detail = append(c.Detail, "No review of the current head yet, so there is nothing to approve here.")
 		}
+		if canAct && sendBackable(rp, it) {
+			c.Answer = &answerBox{Path: "sendback", Field: "feedback", Summary: "Send it back with feedback", Label: "What should change",
+				Button: "Send back to " + it.Builder,
+				Effect: fmt.Sprintf("One GitHub sign-in, then your feedback is posted on PR %d as you and %s fixes it. Nothing merges.", it.Number, it.Builder)}
+		}
 	case loop.StateAwaitingApproval:
 		c.Kind = kindCriteria
 		switch {
@@ -500,8 +520,7 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			c.Detail = append([]string{"chuck's summary: " + clip(detailClip, summary)}, c.Detail...)
 		}
 		if canAct && len(b.children(it)) == 0 {
-			c.Answer = true
-			c.AnswerEffect = fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you. chuck rewrites the criteria from it and asks you again.", it.Number)
+			c.Answer = answerTo(fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you. chuck rewrites the criteria from it and asks you again.", it.Number))
 		}
 	case loop.StateNeedsHuman:
 		c.Kind = kindStuck
@@ -513,8 +532,7 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			c.Facts = append(c.Facts, "Was "+it.EscalatedFrom)
 		}
 		if canAct && it.Kind == memory.KindIssue && it.EscalatedFrom == string(loop.StateIntake) {
-			c.Answer = true
-			c.AnswerEffect = fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you and chuck reads the issue again.", it.Number)
+			c.Answer = answerTo(fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you and chuck reads the issue again.", it.Number))
 		}
 		if hasIntake && v.Outcome == "needs_clarification" {
 			for _, q := range v.Questions[:min(len(v.Questions), listClip)] {

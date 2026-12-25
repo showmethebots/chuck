@@ -1186,6 +1186,16 @@ func (t *txn) dashboard(item *Item, a DashboardInput) {
 			return
 		}
 		t.move(*item, StateIntake, "answered by "+a.Actor+"; intake reads the issue again", true)
+	case ActionSendBack:
+		if !t.is(item, KindPR, StateAwaitingMerge) {
+			return
+		}
+		if item.Builder == "" {
+			t.skip("no builder to send it back to")
+			return
+		}
+		t.effect(Effect{Kind: EffectDisableAutoMerge, Item: item.Key()})
+		t.changesRequested(*item, "sent back by "+a.Actor+" with feedback on the PR")
 	case ActionPromote:
 		t.promote(item)
 	case ActionApproveMerge:

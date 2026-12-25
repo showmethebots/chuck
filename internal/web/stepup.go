@@ -70,6 +70,10 @@ type pendingApproval struct {
 	// questions, so Re-queue, not Reintake, sends it back to intake.
 	answer  string
 	requeue bool
+	// sendBack makes the answer feedback on a held PR (#154): it is
+	// posted on the one PR in numbers as the person's own comment, and
+	// the PR then goes back to its builder.
+	sendBack bool
 	// still, for an answer, checks again after the sign-in and before
 	// any edit that the issue still takes one; errMovedOn if not.
 	still    func(context.Context) error
@@ -93,6 +97,13 @@ func (a *Auth) beginApproval(w http.ResponseWriter, r *http.Request, rp memory.R
 func (a *Auth) beginAnswer(w http.ResponseWriter, r *http.Request, rp memory.Repo, n int, answer string, requeue bool,
 	still func(context.Context) error, back string) {
 	a.beginStepUp(w, r, pendingApproval{repo: rp, numbers: []int{n}, answer: answer, requeue: requeue, still: still, back: back})
+}
+
+// beginSendBack starts the sign-in for feedback on held PR n (#154): the
+// feedback goes onto the PR as the person's own comment.
+func (a *Auth) beginSendBack(w http.ResponseWriter, r *http.Request, rp memory.Repo, n int, feedback string,
+	still func(context.Context) error, back string) {
+	a.beginStepUp(w, r, pendingApproval{repo: rp, numbers: []int{n}, answer: feedback, sendBack: true, still: still, back: back})
 }
 
 // beginStepUp keeps p, bound to the session that pressed, and sends the
@@ -191,9 +202,12 @@ func (a *Auth) finishApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var labeled []int
-	if p.answer != "" {
+	switch {
+	case p.sendBack:
+		labeled, err = a.feedbackAs(r.Context(), token, p)
+	case p.answer != "":
 		labeled, err = a.answerAs(r.Context(), token, p)
-	} else {
+	default:
 		labeled, err = a.labelAs(r.Context(), token, p)
 	}
 	a.revoke(r.Context(), token)
@@ -254,6 +268,60 @@ func answerBlock(login, answer string) string {
 	return "\n\n## Answer from " + login + " (chuck dashboard)\n\n" + answer + "\n"
 }
 
+// feedbackBlock is the comment feedback on a held PR posts: a heading
+// naming who sent it back, then their words as they wrote them. Builders
+// read it by its author, never by the heading, which anyone could write.
+func feedbackBlock(login, feedback string) string {
+	return "### Changes requested by " + login + " (chuck dashboard)\n\n" + feedback + "\n"
+}
+
+// feedbackAs checks the token is the session's person and that the PR is
+// still held, then posts their feedback on it as them.
+func (a *Auth) feedbackAs(ctx context.Context, token string, p pendingApproval) ([]int, error) {
+	if err := a.samePerson(ctx, token, p); err != nil {
+		return nil, err
+	}
+	if len(p.numbers) != 1 {
+		return nil, fmt.Errorf("%w: feedback is for one PR", errNotApproved)
+	}
+	if err := checkStill(ctx, p); err != nil {
+		return nil, err
+	}
+	n := p.numbers[0]
+	path := "/repos/" + url.PathEscape(p.repo.Owner) + "/" + url.PathEscape(p.repo.Name) + "/issues/" + strconv.Itoa(n) + "/comments"
+	if err := a.callAs(ctx, token, http.MethodPost, path, map[string]string{"body": feedbackBlock(p.login, p.answer)}, nil); err != nil {
+		return nil, fmt.Errorf("%w: #%d: %v", errNotApproved, n, err)
+	}
+	return []int{n}, nil
+}
+
+// samePerson checks GitHub signs the token in as the person who pressed.
+func (a *Auth) samePerson(ctx context.Context, token string, p pendingApproval) error {
+	id, _, err := a.user(ctx, token)
+	if err != nil {
+		return fmt.Errorf("%w: reading the user: %v", errNotApproved, err)
+	}
+	if id != p.userID {
+		return fmt.Errorf("%w: GitHub signed in user %d, not %d", errNotApproved, id, p.userID)
+	}
+	return nil
+}
+
+// checkStill asks p's still, if it has one, whether the item still takes
+// what was pressed: errMovedOn if not.
+func checkStill(ctx context.Context, p pendingApproval) error {
+	if p.still == nil {
+		return nil
+	}
+	if err := p.still(ctx); err != nil {
+		if errors.Is(err, errMovedOn) {
+			return err
+		}
+		return fmt.Errorf("%w: checking the item again: %v", errNotApproved, err)
+	}
+	return nil
+}
+
 // answerAs checks the token is the session's person, then appends their
 // answer to the issue's body as them. The body is read with the same
 // token just before, so an edit made in between is kept unless it lands
@@ -300,7 +368,8 @@ func (a *Auth) answerAs(ctx context.Context, token string, p pendingApproval) ([
 }
 
 // callAs makes one GitHub call with a person's token, following no
-// redirect, and decodes at most 1 MiB of a 200 answer into out.
+// redirect, and decodes at most 1 MiB of a 200 answer into out (a POST
+// may answer 201).
 func (a *Auth) callAs(ctx context.Context, token, method, path string, in, out any) error {
 	var rd io.Reader
 	if in != nil {
@@ -326,7 +395,8 @@ func (a *Auth) callAs(ctx context.Context, token, method, path string, in, out a
 	}
 	defer func() { _ = resp.Body.Close() }()
 	lim := io.LimitReader(resp.Body, 1<<20)
-	if resp.StatusCode != http.StatusOK {
+	// A comment answers 201 Created; everything else here answers 200.
+	if resp.StatusCode != http.StatusOK && (method != http.MethodPost || resp.StatusCode != http.StatusCreated) {
 		_, _ = io.Copy(io.Discard, lim)
 		return fmt.Errorf("%s %s: status %d", method, path, resp.StatusCode)
 	}
