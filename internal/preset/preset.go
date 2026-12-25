@@ -58,6 +58,8 @@ const (
 // Every action is pinned to a commit SHA with its version beside it. To
 // bump one, re-resolve the SHA for the new release; don't edit the comment
 // alone.
+// An action chuck's own workflows also use must carry the same pin there
+// (TestPinsMatchCI), so bump both copies together.
 const (
 	checkout  = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
 	setupGo   = "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0"

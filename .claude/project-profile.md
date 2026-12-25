@@ -305,6 +305,7 @@ in the spec's "Identities", "Who can merge", "The Claude proxy" and
 | `internal/loop/**` | authorization, client-data |
 | `internal/engine/**` | authorization, client-data, secrets |
 | `internal/doctor/**` | authorization, secrets |
+| `internal/preset/**` | authorization, supply-chain |
 | `internal/worker/**` | auth-session, authorization, client-data, secrets |
 | `cmd/**` | secrets, client-data |
 | `deploy/**` | auth-session, secrets, supply-chain |
