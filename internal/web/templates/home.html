@@ -52,13 +52,14 @@
     <p><a href="{{.Link}}">Open on GitHub</a> · <a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">chuck's page</a></p>
   </details>
   {{$c := .}}{{range $i, $b := .Acts}}
-  <form class="do{{if $i}} also{{end}}" method="post" action="/r/{{$c.Repo.Owner}}/{{$c.Repo.Name}}/i/{{$c.Item.Number}}/act"{{if $b.Confirm}} data-confirm="{{$b.Confirm}}"{{end}}>
+  <form class="do{{if $i}} also{{end}}" method="post" action="/r/{{$c.Repo.Owner}}/{{$c.Repo.Name}}/i/{{$c.Item.Number}}/{{or $b.Path "act"}}"{{if $b.Confirm}} data-confirm="{{$b.Confirm}}"{{end}}>
     <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="{{$b.Action}}"><input type="hidden" name="back" value="home">
     {{if $b.Stage}}<input type="hidden" name="stage" value="{{$b.Stage}}">{{end}}{{if $b.SHA}}<input type="hidden" name="sha" value="{{$b.SHA}}">{{end}}{{if $b.Numbers}}<input type="hidden" name="numbers" value="{{$b.Numbers}}">{{end}}
     <button type="submit">{{$b.Label}}</button>
     {{if $b.Effect}}<p class="effect">{{$b.Effect}}</p>{{end}}
   </form>
   {{end}}
+  {{with .FollowUp}}<p class="effect">Something off? <a href="{{.}}">Open a follow-up issue on GitHub</a>.</p>{{end}}
   {{with .Answer}}
   <details class="answer">
     <summary>{{.Summary}}</summary>

@@ -275,6 +275,11 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]br
 	if v.Summary != "" {
 		add("chuck's intake summary:\n\n%s", v.Summary)
 	}
+	if approving {
+		if l := tryLater(v, len(b.children(it)) > 0); l != "" {
+			add("%s", l)
+		}
+	}
 	fromBody()
 	if loop.State(it.State) == loop.StateNeedsHuman && v.Outcome == "needs_clarification" {
 		asks := make([]ask, 0, listClip)
