@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -220,9 +221,14 @@ func TestRefreshButton(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(github)
+	var down atomic.Bool // GitHub fails who signed in, and the revoke
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Who signed in, and the revoke, are the fake sign-in's.
 		if r.URL.Path == "/user" || strings.HasPrefix(r.URL.Path, "/applications/") {
+			if down.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			proxy.ServeHTTP(w, r)
 			return
 		}
@@ -257,6 +263,15 @@ func TestRefreshButton(t *testing.T) {
 		t.Error("no message")
 	}
 
+	// The read never starts and the token is not revoked: both are said.
+	down.Store(true)
+	sc, state = press("code-down")
+	rec = f.callback(state, "code-down", sc, f.cookie)
+	if to := rec.Header().Get("Location"); to != "/repos?refresh=failed&revoke=failed" || api.reads != 0 {
+		t.Fatalf("GitHub down: %d to %q after %d reads\n%s", rec.Code, to, api.reads, f.log)
+	}
+	down.Store(false)
+
 	sc, state = press("code-r")
 	rec = f.callback(state, "code-r", sc, f.cookie)
 	if to := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || to != "/repos" {
@@ -274,16 +289,18 @@ func TestRefreshButton(t *testing.T) {
 
 func TestRefreshedSaysHowItWent(t *testing.T) {
 	for _, c := range []struct {
+		read bool
 		err  error
 		want string
 	}{
-		{nil, "/repos"},
-		{errSetupSignIn, "/repos?refresh=failed"},
-		{setupapp.ErrNotRevoked, "/repos?revoke=failed"},
-		{errors.Join(errRefreshUnfinished, setupapp.ErrNotRevoked), "/repos?refresh=failed&revoke=failed"},
+		{true, nil, "/repos"},
+		{false, errSetupSignIn, "/repos?refresh=failed"},
+		{true, setupapp.ErrNotRevoked, "/repos?revoke=failed"},
+		{false, errors.Join(errRefreshUnfinished, setupapp.ErrNotRevoked), "/repos?refresh=failed&revoke=failed"},
+		{false, errors.Join(setupapp.ErrWrongPerson, setupapp.ErrNotRevoked), "/repos?refresh=failed&revoke=failed"},
 	} {
 		rec := httptest.NewRecorder()
-		refreshed(rec, httptest.NewRequest(http.MethodGet, "/oauth/callback", nil), c.err)
+		refreshed(rec, httptest.NewRequest(http.MethodGet, "/oauth/callback", nil), c.read, c.err)
 		if got := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || got != c.want {
 			t.Errorf("%v: %d %q, want %q", c.err, rec.Code, got, c.want)
 		}

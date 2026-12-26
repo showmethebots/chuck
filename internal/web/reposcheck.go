@@ -53,9 +53,16 @@ func (p *Pages) refreshRepos(w http.ResponseWriter, r *http.Request) {
 	opt := p.Survey
 	opt.CodeOwner = sess.Login
 	userID := sess.UserID
+	// The apply and the answer to it run one after the other, in the
+	// callback's goroutine.
+	read := false
 	p.auth.BeginSetup(w, r, func(ctx context.Context, c *setupapp.Client) error {
-		return p.readRepos(ctx, setupReader{c}, userID, opt)
-	}, refreshed)
+		err := p.readRepos(ctx, setupReader{c}, userID, opt)
+		read = err == nil
+		return err
+	}, func(w http.ResponseWriter, r *http.Request, err error) {
+		refreshed(w, r, read, err)
+	})
 }
 
 // readRepos reads every repo through rd and saves the result for userID.
@@ -97,11 +104,11 @@ func overall(rep *doctor.Report) string {
 }
 
 // refreshed sends the browser back to the Repos page, saying how the
-// refresh went.
-func refreshed(w http.ResponseWriter, r *http.Request, err error) {
+// refresh went. read says every repo was read and saved: without that the
+// refresh did not finish, whatever else err holds.
+func refreshed(w http.ResponseWriter, r *http.Request, read bool, err error) {
 	q := url.Values{}
-	// An error that is only the revoke failing left a finished refresh.
-	if err != nil && (!errors.Is(err, setupapp.ErrNotRevoked) || errors.Is(err, errRefreshUnfinished)) {
+	if !read {
 		q.Set("refresh", "failed")
 	}
 	if errors.Is(err, setupapp.ErrNotRevoked) {
