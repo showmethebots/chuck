@@ -873,3 +873,29 @@ func TestLoopJSONNamingAnUnknownBuilderIsOff(t *testing.T) {
 		t.Error("not enabled with a listed builder")
 	}
 }
+
+// #169: an issue closed on GitHub before it is approved leaves the loop,
+// and a person reopening it starts intake again.
+func TestAClosedIssueLeavesTheLoopAndAReopenStartsItAgain(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed("issue", 12, 0, "awaiting-approval")
+	issue := func(sender int64) string {
+		return fmt.Sprintf(`"issue":{"number":12,"title":"t"},"sender":{"id":%d,"login":"x"}`, sender)
+	}
+	if w := fx.deliver("issues", "closed", issue(stranger)); !strings.Contains(w.Result, "issue#12 → closed") {
+		t.Fatalf("close: %q", w.Result)
+	}
+	if got := fx.state("issue", 12); got != "closed" {
+		t.Fatalf("state %q; want closed", got)
+	}
+	if w := fx.deliver("issues", "reopened", issue(stranger)); !strings.Contains(w.Result, "non-human") {
+		t.Errorf("a stranger's reopen: %q", w.Result)
+	}
+	if w := fx.deliver("issues", "reopened", issue(human)); !strings.Contains(w.Result, "issue#12 → intake") {
+		t.Fatalf("reopen: %q", w.Result)
+	}
+	if !slices.Equal(fx.lnch.launched, []string{"issue#12:intake"}) {
+		t.Errorf("launched %v", fx.lnch.launched)
+	}
+}

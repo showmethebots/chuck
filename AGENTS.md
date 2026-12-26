@@ -211,7 +211,11 @@ delete it rather than rewrite it.
   records it in `answers`, and only then sends the issue back to intake
   (`loop.ActionReintake` from
   `awaiting-approval`, Re-queue from intake's `needs-human`) as them. It
-  adds no label and approves nothing. Where intake asked questions, the
+  adds no label and approves nothing. Send feedback on a plan's card
+  (#169) is that answer on the plan's parent, taken only while none of its
+  parts is past approval; until intake reports on it
+  again, a part of the plan waiting for approval, known by the split chuck
+  last accepted, is offered no Approve and refused one from the dashboard. Where intake asked questions, the
   card is the answer form (#163): the browser sends only which choice it
   picked for each question and the person's own words, and chuck builds
   the answer from the questions it holds, refusing it unless they are the

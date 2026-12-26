@@ -188,7 +188,22 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 // waiting for approval in an enabled repo is refused here, before
 // anything is sent to GitHub.
 func (p *Pages) approveAsYou(w http.ResponseWriter, r *http.Request, rp memory.Repo, it memory.Item, back string) {
-	if !rp.Enabled || it.Kind != memory.KindIssue || loop.State(it.State) != loop.StateAwaitingApproval || p.auth == nil {
+	ok := rp.Enabled && it.Kind == memory.KindIssue && loop.State(it.State) == loop.StateAwaitingApproval && p.auth != nil
+	if ok {
+		// A part of a plan intake is writing again (#169) waits for it.
+		items, err := p.Store.Items(r.Context(), rp.ID)
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		b, err := p.briefer(r.Context(), rp.ID, items)
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		ok = b.rereadOf(it) == 0
+	}
+	if !ok {
 		sess, _ := SessionFrom(r.Context())
 		p.Log.Info("dashboard action refused", "action", loop.ActionApprove, "repo", rp.Owner+"/"+rp.Name,
 			"number", it.Number, "login", sess.Login, "state", it.State)
@@ -406,7 +421,9 @@ const maxAnswer = 2000
 // answer is Send my answer on a card (#134): the person's words go onto
 // the issue as their own edit, through a fresh sign-in like Approve, and
 // intake then reads the issue again. Only an issue waiting for approval
-// that is not a plan, or one intake escalated with questions, takes one;
+// (a plan's parent takes feedback on the plan, #169) that is not a part of
+// a plan being written again, or one intake escalated with questions,
+// takes one;
 // anything else is refused before anything is sent to GitHub.
 func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 	rp, err := p.repoFrom(r)
@@ -621,8 +638,10 @@ func answerNotice(v string) string {
 
 // answerable says whether issue it takes an answer now, and whether it
 // goes back to intake by Re-queue (intake's questions) rather than
-// Reintake (criteria waiting for approval). A plan's parent is answered
-// on its parts, not as one.
+// Reintake (criteria waiting for approval). A plan's parent takes
+// feedback on the whole plan (#169) while none of its parts is past
+// approval; a part of a plan intake is writing again takes nothing until
+// it is written.
 func (p *Pages) answerable(ctx context.Context, rp memory.Repo, it memory.Item) (ok, requeue bool, err error) {
 	if !rp.Enabled || it.Kind != memory.KindIssue {
 		return false, false, nil
@@ -637,7 +656,7 @@ func (p *Pages) answerable(ctx context.Context, rp memory.Repo, it memory.Item) 
 		if err != nil {
 			return false, false, err
 		}
-		return len(b.children(it)) == 0, false, nil
+		return b.rereadOf(it) == 0 && (len(b.children(it)) == 0 || b.planOpen(it)), false, nil
 	case loop.StateNeedsHuman:
 		return it.EscalatedFrom == string(loop.StateIntake), true, nil
 	}

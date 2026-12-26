@@ -58,6 +58,7 @@ type PageStore interface {
 	EvidenceHead(ctx context.Context, id int64, n int) ([]byte, error)
 	RecentWebhooks(ctx context.Context, limit int) ([]memory.Webhook, error)
 	LatestVerdicts(ctx context.Context, repoID int64, stage string) (map[int64]memory.Verdict, error)
+	LatestApprovedVerdicts(ctx context.Context, repoID int64, stage string) (map[int64]string, error)
 	LatestTransition(ctx context.Context, itemID int64) (memory.Transition, error)
 	SpendForMonth(ctx context.Context, t time.Time) ([]memory.Spend, error)
 	APIKeyExhaustedUntil(ctx context.Context) (time.Time, error)

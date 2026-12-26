@@ -66,12 +66,16 @@ type briefer struct {
 	issues  map[int]memory.Item          // by issue number
 	split   map[int64]bool               // item ids whose split chuck accepted
 	parents map[int]int                  // sub-issue number → parent number
+	// rereading maps a part of a plan intake is reading again (#169), or
+	// asking about, to its parent: it asks nothing until a new split is
+	// accepted. It is known by the split chuck last accepted.
+	rereading map[int]int
 }
 
 func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) (*briefer, error) {
 	b := &briefer{p: p, intake: map[int64]loop.IntakeVerdict{}, review: map[int64]loop.ReviewVerdict{},
 		issues: map[int]memory.Item{}, parents: map[int]int{},
-		split: map[int64]bool{}}
+		split: map[int64]bool{}, rereading: map[int]int{}}
 	intake, err := p.Store.LatestVerdicts(ctx, repoID, string(config.StageIntake))
 	if err != nil {
 		return nil, err
@@ -100,6 +104,11 @@ func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) 
 			continue
 		}
 		b.issues[it.Number] = it
+		// A plan sent back to intake (#169) has no split in force, even
+		// before its new run exists: its parts wait for it (rereading).
+		if rereadingState(it) {
+			b.split[it.ID] = false
+		}
 	}
 	// A verdict is a worker's word, stored whether or not chuck took it. Only
 	// one that moved its issue to awaiting-approval names real sub-issues.
@@ -113,7 +122,57 @@ func (p *Pages) briefer(ctx context.Context, repoID int64, items []memory.Item) 
 			}
 		}
 	}
+	// A plan sent back to intake (#169) has no split in force until intake
+	// answers again: its parts are the last accepted one's.
+	approved, err := p.Store.LatestApprovedVerdicts(ctx, repoID, string(config.StageIntake))
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		if it.Kind != memory.KindIssue || !rereadingState(it) {
+			continue
+		}
+		var v loop.IntakeVerdict
+		if json.Unmarshal([]byte(approved[it.ID]), &v) != nil {
+			continue
+		}
+		for _, n := range v.SubIssues {
+			if _, ok := b.issues[n]; ok && n != it.Number {
+				b.rereading[n] = it.Number
+			}
+		}
+	}
 	return b, nil
+}
+
+// rereadingState is an issue intake is reading, or stopped on: once it
+// was a plan, its parts wait for it.
+func rereadingState(it memory.Item) bool {
+	st := loop.State(it.State)
+	return st == loop.StateIntake || st == loop.StateNeedsHuman && it.EscalatedFrom == string(loop.StateIntake)
+}
+
+// planOpen is a plan none of whose parts is past approval, so feedback
+// on it may change any of them (#169): a part already approved keeps the
+// criteria it was approved with, which review and validate check against.
+func (b *briefer) planOpen(parent memory.Item) bool {
+	for _, it := range append([]memory.Item{parent}, b.children(parent)...) {
+		switch loop.State(it.State) {
+		case loop.StateAwaitingApproval, loop.StateClosed:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// rereadOf is the plan a part waits on while intake reads it again, or 0.
+// A part waiting for approval asks nothing then: its plan may change.
+func (b *briefer) rereadOf(it memory.Item) int {
+	if it.Kind != memory.KindIssue || loop.State(it.State) != loop.StateAwaitingApproval {
+		return 0
+	}
+	return b.rereading[it.Number]
 }
 
 // waits reports whether a person has to act on an item in this state.
@@ -416,6 +475,10 @@ func closeApproach(n int) button {
 // approachButtons swaps Approve criteria for Close approach on a parent
 // that is only an approach: it is never approved for building.
 func (b *briefer) approachButtons(it memory.Item, bs []button) []button {
+	if b.rereadOf(it) != 0 {
+		// Its plan is being written again: nothing in it is approved now.
+		return slices.DeleteFunc(slices.Clone(bs), func(x button) bool { return x.Action == loop.ActionApprove })
+	}
 	if !b.parentOnly(it) {
 		return bs
 	}

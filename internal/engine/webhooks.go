@@ -66,6 +66,8 @@ type payload struct {
 var loopActions = map[string]bool{
 	"issues.labeled":                true,
 	"issues.unlabeled":              true,
+	"issues.closed":                 true,
+	"issues.reopened":               true,
 	"pull_request.labeled":          true,
 	"pull_request.synchronize":      true,
 	"pull_request.edited":           true,
