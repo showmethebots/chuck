@@ -224,3 +224,9 @@ td details.long { min-width: 16rem; }
 .setup .invalid { color: var(--hot-text); font-weight: 600; overflow-wrap: anywhere; }
 .diff .add { background: color-mix(in srgb, var(--volt) 30%, transparent); }
 .diff .del { color: var(--hot-text); }
+
+/* Sign-in page (#177). */
+.signin { max-width: 24rem; margin: 3rem auto; text-align: center; }
+.signin img { border-radius: 26px; }
+.signin h1 { font-size: 2.2rem; margin: .8rem 0 .4rem; }
+.signin-go { display: inline-flex; align-items: center; min-height: 44px; padding: 0 1.2rem; background: var(--volt); color: #0d0d12; border: 2px solid var(--ink); border-radius: 12px; font-weight: 800; text-decoration: none; }

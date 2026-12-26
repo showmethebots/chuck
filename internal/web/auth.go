@@ -134,9 +134,48 @@ func (a *Auth) apiURL() string {
 
 // Mount adds the unauthenticated login routes and /logout to mux.
 func (a *Auth) Mount(mux *http.ServeMux) {
+	mux.Handle("GET /signin", Page(http.HandlerFunc(signin)))
 	mux.HandleFunc("GET /login", a.login)
 	mux.HandleFunc("GET /oauth/callback", a.callback)
 	mux.Handle("POST /logout", a.Action(http.HandlerFunc(a.logout)))
+}
+
+// signinPage is where a signed-out page request lands (#177): chuck's own
+// page, with the home screen icon and manifest tags, and a link to /login.
+// It is fixed text with no data, so anyone may read it. It exists because
+// iOS reads a page's title and icon without the session cookie: sent
+// straight on to GitHub, it read GitHub's page and icon instead of chuck's.
+const signinPage = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>chuck</title>
+<link rel="stylesheet" href="/static/chuck.css">
+<link rel="manifest" href="/static/manifest.json">
+<link rel="icon" type="image/png" href="/static/favicon.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="chuck">
+<meta name="theme-color" content="#fbf8f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0d12" media="(prefers-color-scheme: dark)">
+</head>
+<body>
+<header class="bar"><a class="brand" href="/">chuck</a></header>
+<main class="signin">
+<img src="/static/icon-192.png" alt="" width="120" height="120">
+<h1>chuck</h1>
+<p>Sign in with GitHub to see what needs you.</p>
+<p><a class="signin-go" href="/login">Sign in with GitHub</a></p>
+</main>
+</body>
+</html>
+`
+
+// signin serves signinPage.
+func signin(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, signinPage)
 }
 
 // randomToken returns 32 random bytes, base64url without padding.
@@ -377,7 +416,7 @@ func (a *Auth) user(ctx context.Context, token string) (int64, string, error) {
 
 // Require serves next only with a live session, sliding its expiry and
 // putting it on the request's context. Without one, a GET or HEAD is sent
-// to /login and anything else gets a 401.
+// to /signin and anything else gets a 401.
 func (a *Auth) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(sessionCookie)
@@ -403,7 +442,7 @@ func (a *Auth) Require(next http.Handler) http.Handler {
 				return
 			}
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
-				http.Redirect(w, r, "/login", http.StatusFound)
+				http.Redirect(w, r, "/signin", http.StatusFound)
 				return
 			}
 			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)

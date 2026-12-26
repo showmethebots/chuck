@@ -524,7 +524,7 @@ func TestSessions(t *testing.T) {
 	t.Run("none", func(t *testing.T) {
 		f := newAuthFixture(t)
 		rec := f.do(httptest.NewRequest(http.MethodGet, "/page", nil))
-		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/signin" {
 			t.Fatalf("status %d to %q", rec.Code, rec.Header().Get("Location"))
 		}
 	})
@@ -533,7 +533,7 @@ func TestSessions(t *testing.T) {
 		f.login("good")
 		rec := f.do(httptest.NewRequest(http.MethodGet, "/page", nil),
 			&http.Cookie{Name: sessionCookie, Value: randomToken()})
-		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/signin" {
 			t.Fatalf("status %d to %q", rec.Code, rec.Header().Get("Location"))
 		}
 		if rec := f.post("/act", "x", &http.Cookie{Name: sessionCookie, Value: randomToken()}); rec.Code != http.StatusUnauthorized {
@@ -606,7 +606,7 @@ func TestActionsNeedCSRF(t *testing.T) {
 
 func TestEveryResponseIsNosniff(t *testing.T) {
 	f := newAuthFixture(t)
-	for _, path := range []string{"/healthz", "/login", "/oauth/callback", "/nowhere"} {
+	for _, path := range []string{"/healthz", "/signin", "/login", "/oauth/callback", "/nowhere"} {
 		rec := f.do(httptest.NewRequest(http.MethodGet, path, nil))
 		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 			t.Errorf("%s: X-Content-Type-Options %q", path, got)
