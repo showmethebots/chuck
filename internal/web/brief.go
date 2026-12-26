@@ -14,8 +14,10 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
-// The longest title and summary text a page shows. All of it comes from
-// GitHub or a worker's verdict, so it is clipped and rendered as text.
+// titleClip is the longest title a page shows and summaryClip the longest
+// list of a split's sub-issues. Both come from GitHub or a worker's
+// verdict, so they are clipped and rendered as text; summaries and reasons
+// are laid out instead (#165, proseOf).
 const (
 	titleClip   = 120
 	summaryClip = 300
@@ -176,7 +178,7 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]br
 			if hs := holdsOf(clip(detailClip, t.Reason)); hs != nil {
 				out = append(out, briefLine{Text: "chuck held it for you:", Holds: hs})
 			} else {
-				add("Why it is here: %s", clip(summaryClip, t.Reason))
+				add("Why it is here:\n\n%s", t.Reason)
 			}
 		}
 		if r, ok := b.review[it.ID]; ok && it.Kind == memory.KindPR {
@@ -206,13 +208,13 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]br
 	if !ok {
 		v, ok = b.intake[b.issues[b.parents[num]].ID]
 		if ok {
-			add("chuck's intake summary of #%d: %s", b.parents[num], clip(summaryClip, v.Summary))
+			add("chuck's intake summary of #%d:\n\n%s", b.parents[num], v.Summary)
 		}
 		fromBody()
 		return out, nil
 	}
 	if v.Summary != "" {
-		add("chuck's intake summary: %s", clip(summaryClip, v.Summary))
+		add("chuck's intake summary:\n\n%s", v.Summary)
 	}
 	fromBody()
 	if loop.State(it.State) == loop.StateNeedsHuman && v.Outcome == "needs_clarification" {
@@ -328,7 +330,7 @@ func (b *briefer) approachOf(rp memory.Repo, parent memory.Item, live liveIssues
 	if len(kids) == 0 {
 		return approach{}, false
 	}
-	a := approach{Parent: parent, Summary: clip(summaryClip, b.intake[parent.ID].Summary),
+	a := approach{Parent: parent, Summary: b.intake[parent.ID].Summary,
 		ParentOnly: parent.CriteriaCount == 0, Unread: !live.ok}
 	if !a.ParentOnly {
 		kids = append([]memory.Item{parent}, kids...)
