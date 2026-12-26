@@ -112,6 +112,8 @@ func (p *Pages) parse() error {
 		"clip":    func(s string) string { return clip(titleClip, s) },
 		"spans":   spans,
 		"fold":    fold,
+		"prose":   proseOf,
+		"whole":   proseWhole,
 		"pretty":  prettyJSON,
 		"ms":      func(n int64) string { return (time.Duration(n) * time.Millisecond).String() },
 		"ghIssue": func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/issues/%d", o, r, n) },
@@ -557,7 +559,7 @@ func (p *Pages) run(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 	p.render(w, r, "run", fmt.Sprintf("run %d", run.ID), map[string]any{
-		"Repo": rp, "Item": it, "Run": run, "Verdict": prettyJSON(run.VerdictJSON), "Evidence": rows,
+		"Repo": rp, "Item": it, "Run": run, "Verdict": prettyJSON(run.VerdictJSON), "Parts": verdictParts(run.VerdictJSON), "Evidence": rows,
 		"CanCancel": p.Actions != nil && rp.Enabled && (run.Status == memory.RunLaunching || run.Status == memory.RunRunning),
 		"Refused":   r.URL.Query().Has("refused")})
 }

@@ -18,7 +18,7 @@
 {{range .Approaches}}
 <section class="card">
 <h3><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Parent.Number}}">#{{.Parent.Number}}</a> {{clip .Parent.Title}}</h3>
-{{if .Summary}}<p class="brief">chuck's intake summary: {{template "text" .Summary}}</p>{{end}}
+{{if .Summary}}<div class="brief"><p>chuck's intake summary:</p>{{template "prose" (prose .Summary)}}</div>{{end}}
 {{if .Waiting}}<p>Approve all approves these, in this order:</p>
 <ol>
 {{range .Waiting}}<li><a href="/r/{{$.Repo.Owner}}/{{$.Repo.Name}}/i/{{.Number}}">#{{.Number}}</a> {{clip .Title}}{{if .CriteriaCount}} <span class="brief">({{.CriteriaCount}} criteria)</span>{{end}}</li>
