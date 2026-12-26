@@ -178,7 +178,28 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		}
 		files.ServeHTTP(w, r)
 	})))
+	// The places iOS and browsers look for an icon when a page names none
+	// they can read (#177): the mascot, without a session, like /static/.
+	for path, name := range rootIcons {
+		mux.Handle("GET "+path, Page(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, err := fs.ReadFile(static, name)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(b)
+		})))
+	}
 	return nil
+}
+
+// rootIcons maps each root icon path to the file under static/ it serves.
+// favicon.ico is a PNG: every browser takes one there by its type.
+var rootIcons = map[string]string{
+	"/apple-touch-icon.png":             "apple-touch-icon.png",
+	"/apple-touch-icon-precomposed.png": "apple-touch-icon.png",
+	"/favicon.ico":                      "favicon.png",
 }
 
 // render executes the page into a buffer first, so a template error is a

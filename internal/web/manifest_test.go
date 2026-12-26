@@ -74,3 +74,73 @@ func TestHomeScreenManifestAndIcons(t *testing.T) {
 		}
 	}
 }
+
+// A signed-out page request lands on chuck's own sign-in page (#177), not
+// straight on GitHub: iOS reads the title and icon without the session
+// cookie, and on GitHub's page it took GitHub's icon. The page carries
+// the same icon tags as the dashboard, shows nothing from the store, and
+// links to /login, which still starts the flow.
+func TestSignedOutLandsOnChucksSignInPage(t *testing.T) {
+	f := newPagesFixture(t)
+	f.seed()
+	rec := f.do(httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/signin" {
+		t.Fatalf("GET / signed out: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	rec = f.do(httptest.NewRequest(http.MethodGet, "/signin", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("/signin: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	checkPageHeaders(t, "/signin", rec)
+	body := rec.Body.String()
+	for _, want := range []string{
+		`<link rel="manifest" href="/static/manifest.json">`,
+		`<link rel="icon" type="image/png" href="/static/favicon.png">`,
+		`<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">`,
+		`<meta name="apple-mobile-web-app-title" content="chuck">`,
+		`<title>chuck</title>`,
+		`href="/login"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/signin lacks %s", want)
+		}
+	}
+	if strings.Contains(body, "<script") || strings.Contains(body, "<form") || strings.Contains(body, "showmethebots") {
+		t.Error("/signin has a script, a form or store content")
+	}
+	// Its head tags are the dashboard's own, so the two cannot drift apart.
+	home := f.get("/").Body.String()
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "<link ") || strings.HasPrefix(line, "<meta name=\"apple") || strings.HasPrefix(line, "<meta name=\"theme") {
+			if !strings.Contains(home, line) {
+				t.Errorf("/signin head line not on the dashboard: %s", line)
+			}
+		}
+	}
+	// /login still starts GitHub's flow, unchanged.
+	rec = f.do(httptest.NewRequest(http.MethodGet, "/login", nil))
+	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "/login/oauth/authorize?") {
+		t.Errorf("/login: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// The root icon paths answer with the mascot without a session (#177),
+// byte for byte the file under /static/.
+func TestRootIconsAnswerWithoutASession(t *testing.T) {
+	f := newPagesFixture(t)
+	for path, name := range rootIcons {
+		rec := f.do(httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+			t.Errorf("%s: %d %q", path, rec.Code, rec.Header().Get("Content-Type"))
+			continue
+		}
+		checkPageHeaders(t, path, rec)
+		want := f.do(httptest.NewRequest(http.MethodGet, "/static/"+name, nil)).Body.Bytes()
+		if len(want) == 0 || !bytes.Equal(rec.Body.Bytes(), want) {
+			t.Errorf("%s is not /static/%s", path, name)
+		}
+	}
+	if len(rootIcons) != 3 {
+		t.Errorf("rootIcons = %v", rootIcons)
+	}
+}

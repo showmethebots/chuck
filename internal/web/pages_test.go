@@ -235,7 +235,7 @@ func TestPagesNeedALogin(t *testing.T) {
 		"/r/showmethebots/demos/runs/"+itoa(s.run),
 		"/r/showmethebots/demos/runs/"+itoa(s.run)+"/evidence/"+itoa(s.png)) {
 		rec := f.do(httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/signin" {
 			t.Errorf("%s without a session: %d %q", path, rec.Code, rec.Header().Get("Location"))
 		}
 		if strings.Contains(rec.Body.String(), "showmethebots/demos") {

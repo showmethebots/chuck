@@ -279,7 +279,7 @@ func TestDashboardComesOnWithTheLoop(t *testing.T) {
 	}
 	srv := &web.Server{Log: log, Interval: time.Hour}
 	srv.Auth, srv.Pages = newDashboard(c, env(partial), store, eng, log)
-	for _, path := range []string{"/", "/login", "/spend"} {
+	for _, path := range []string{"/", "/signin", "/login", "/spend", "/favicon.ico"} {
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		if rec.Code != http.StatusNotFound {
