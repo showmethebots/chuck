@@ -214,3 +214,8 @@ details.long p { margin: .2rem 0 0; overflow-wrap: anywhere; }
 .holds.brief { margin: .1rem 0 .4rem; padding-left: 1.2rem; }
 .asks .rec-why { color: var(--muted); }
 td details.long { min-width: 16rem; }
+/* Sign-in page (#177). */
+.signin { max-width: 24rem; margin: 3rem auto; text-align: center; }
+.signin img { border-radius: 26px; }
+.signin h1 { font-size: 2.2rem; margin: .8rem 0 .4rem; }
+.signin-go { display: inline-flex; align-items: center; min-height: 44px; padding: 0 1.2rem; background: var(--volt); color: #0d0d12; border: 2px solid var(--ink); border-radius: 12px; font-weight: 800; text-decoration: none; }

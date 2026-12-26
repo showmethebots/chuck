@@ -126,8 +126,10 @@ from `runs`.
 
 ### Request paths
 
-- Unauthenticated: `GET /healthz`, `POST /webhooks/github`, `GET /login`,
-  `GET /oauth/callback`, `GET /static/*`.
+- Unauthenticated: `GET /healthz`, `POST /webhooks/github`, `GET /signin`,
+  `GET /login`, `GET /oauth/callback`, `GET /static/*`, and the mascot at
+  `GET /apple-touch-icon.png`, `/apple-touch-icon-precomposed.png` and
+  `/favicon.ico`.
 - Run token: `GET /api/runs/{id}/spec`, `GET /api/runs/{id}/token`,
   `POST /api/runs/{id}/verdict`, and the Claude proxy under
   `/api/runs/{id}/anthropic/`. All refuse once the run leaves `running`.
@@ -857,6 +859,10 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
 
 ### Auth
 
+- A signed-out page request goes to `/signin` (#177): fixed text with no
+  data, the home screen icon and manifest tags, and a link to `/login`.
+  iOS reads a page's title and icon without the session cookie, so a
+  redirect straight to GitHub showed GitHub's icon on the home screen.
 - `/login` redirects to GitHub with no scopes, a random `state` in a
   10-minute cookie, and PKCE.
 - `/oauth/callback` checks `state`, exchanges the code, reads
