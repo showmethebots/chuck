@@ -32,12 +32,12 @@ const (
 // tryOut is one piece of shipped work worth the person's own look: an
 // issue that reached done, or a plan whose parent and parts all finished.
 type tryOut struct {
-	Item    memory.Item   // the issue, or the plan's parent
-	Parts   []memory.Item // a plan's sub-issues, in intake's order
-	PR      int           // the merged PR of a single issue, 0 if unknown
-	Shipped time.Time     // when the last of it reached done
-	Text    string        // intake's try_it; "" only for a plan intaken before it existed
-	Summary string
+	Item     memory.Item   // the issue, or the plan's parent
+	Parts    []memory.Item // a plan's sub-issues, in intake's order
+	PR       int           // the merged PR of a single issue, 0 if unknown
+	Finished time.Time     // when the last of it reached done, or for a plan finished
+	Text     string        // intake's try_it; "" only for a plan intaken before it existed
+	Summary  string
 }
 
 // tryText is intake's try_it for an issue, and whether it asks for a card.
@@ -80,19 +80,19 @@ func (b *briefer) tries(items []memory.Item, now time.Time, answered map[int64]m
 				continue
 			}
 			t.Text, t.Parts = text, parts
-			shipped, finished := planShipped(append([]memory.Item{it}, parts...))
-			if !finished || shipped.IsZero() {
+			finished, ok := planFinished(append([]memory.Item{it}, parts...))
+			if !ok {
 				continue
 			}
-			t.Shipped = shipped
+			t.Finished = finished
 		} else {
 			text, want := tryText(v, false)
 			if !want || loop.State(it.State) != loop.StateDone {
 				continue
 			}
-			t.Text, t.Shipped, t.PR = text, it.StateSince, prs[it.Number]
+			t.Text, t.Finished, t.PR = text, it.StateSince, prs[it.Number]
 		}
-		if now.Sub(t.Shipped) > tryWindow {
+		if now.Sub(t.Finished) > tryWindow {
 			continue
 		}
 		out = append(out, t)
@@ -100,26 +100,30 @@ func (b *briefer) tries(items []memory.Item, now time.Time, answered map[int64]m
 	return out
 }
 
-// planShipped is when the last item of a plan reached done, and whether
-// every item of it has finished. A plan none of which shipped (all closed)
-// has a zero time.
-func planShipped(all []memory.Item) (last time.Time, finished bool) {
+// planFinished is when the last item of a plan finished, shipped or
+// closed, and whether it is one to try: every item finished and at least
+// one shipped. The window runs from the last finish, so a plan whose last
+// part closed long after an earlier one shipped still gets its card.
+func planFinished(all []memory.Item) (last time.Time, ok bool) {
 	for _, it := range all {
 		st := loop.State(it.State)
 		if !st.Terminal() {
 			return time.Time{}, false
 		}
-		if st == loop.StateDone && it.StateSince.After(last) {
+		if st == loop.StateDone {
+			ok = true
+		}
+		if it.StateSince.After(last) {
 			last = it.StateSince
 		}
 	}
-	return last, true
+	return last, ok
 }
 
 // tryCard is a tryOut's card on the inbox. canAct draws its buttons.
 func tryCard(rp memory.Repo, t tryOut, canAct bool) card {
 	it := t.Item
-	c := card{Kind: kindTry, Repo: rp, Item: it, Since: t.Shipped, Title: clip(titleClip, it.Title), Link: ghLink(rp, it),
+	c := card{Kind: kindTry, Repo: rp, Item: it, Since: t.Finished, Title: clip(titleClip, it.Title), Link: ghLink(rp, it),
 		Ref: fmt.Sprintf("#%d", it.Number), FollowUp: followUp(rp, it.Number)}
 	if c.Title == "" {
 		c.Title = fmt.Sprintf("#%d", it.Number)
@@ -128,7 +132,7 @@ func tryCard(rp memory.Repo, t tryOut, canAct bool) card {
 	if len(t.Parts) > 0 {
 		c.Ref = fmt.Sprintf("#%d, %d parts", it.Number, len(t.Parts))
 		if c.Why == "" {
-			c.Why = "Every part of this plan has shipped. Its intake came before chuck wrote what to try, so the parts are under Details."
+			c.Why = "Every part of this plan has finished. Its intake came before chuck wrote what to try, so the parts are under Details."
 		}
 		var shipped, closed int
 		for _, x := range append([]memory.Item{it}, t.Parts...) {

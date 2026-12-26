@@ -97,8 +97,8 @@ feature they would want to see with their own eyes, or a plan that now lets
 them do something end to end. Most issues are not one: a fix, a small tweak,
 an internal change, a test or a refactor gets no card.
 
-When this issue is one, write `try_it`: one to three plain sentences on
-where to go and what to do there to see it, as the person would once it is
+When this issue is one, write `try_it`: one to three plain sentences, with
+no Markdown (the card shows it as plain text), on where to go and what to do there to see it, as the person would once it is
 live (the page or command, the action, what they should notice). For an
 issue you split into sub-issues, `try_it` is what the whole plan lets them
 do once every part has shipped; the parts get no card of their own. When

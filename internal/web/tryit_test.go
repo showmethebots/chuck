@@ -138,25 +138,28 @@ func TestAFinishedPlanGetsOneTryItCard(t *testing.T) {
 	f.approach(false)
 	ctx := context.Background()
 	repo := f.repoID("demos")
-	move := func(n int, from, to string) {
+	move := func(n int, from, to string, at time.Time) {
 		t.Helper()
 		it, err := f.store.ItemByNumber(ctx, repo, memory.KindIssue, n)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.store.Commit(ctx, f.clock(), memory.Change{ItemID: it.ID, From: from, To: to, InputKind: "webhook", Actor: "chuck"}); err != nil {
+		if _, err := f.store.Commit(ctx, at, memory.Change{ItemID: it.ID, From: from, To: to, InputKind: "webhook", Actor: "chuck"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	move(30, "awaiting-approval", "closed")
-	move(31, "awaiting-approval", "done")
-	move(33, "awaiting-approval", "closed")
+	// The parts ship three weeks ago, past the window; the last one is
+	// closed only now, and the plan's window runs from that.
+	old := f.clock().Add(-21 * 24 * time.Hour)
+	move(30, "awaiting-approval", "closed", old)
+	move(31, "awaiting-approval", "done", old)
+	move(32, "ready", "done", old.Add(time.Hour))
 	if body := f.needsYou(); strings.Contains(body, "/tried") {
 		t.Fatal("a plan with a part still open has a Try it card")
 	}
-	move(32, "ready", "done")
+	move(33, "awaiting-approval", "closed", f.clock().Add(-2*time.Hour))
 	body := f.needsYou()
-	for _, want := range []string{`<span class="chip">Try it</span>`, "#30, 3 parts", "Every part of this plan has shipped.",
+	for _, want := range []string{`<span class="chip">Try it</span>`, "#30, 3 parts", "Every part of this plan has finished.", "2h 0m",
 		"2 of 3 shipped, 1 closed without shipping", "#31 Issue 31 (shipped)", "#33 Issue 33 (closed without shipping)",
 		`action="/r/showmethebots/demos/i/30/tried"`} {
 		if !strings.Contains(body, want) {
