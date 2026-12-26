@@ -136,6 +136,7 @@ func TestAFinishedPlanGetsOneTryItCard(t *testing.T) {
 	f, _ := newActionsFixture(t)
 	f.seed()
 	f.approach(false)
+	f.rereadPlan(ptr("Post a card with curl, then open it in the app and answer it."))
 	ctx := context.Background()
 	repo := f.repoID("demos")
 	move := func(n int, from, to string, at time.Time) {
@@ -159,7 +160,7 @@ func TestAFinishedPlanGetsOneTryItCard(t *testing.T) {
 	}
 	move(33, "awaiting-approval", "closed", f.clock().Add(-2*time.Hour))
 	body := f.needsYou()
-	for _, want := range []string{`<span class="chip">Try it</span>`, "#30, 3 parts", "Every part of this plan has finished.", "2h 0m",
+	for _, want := range []string{`<span class="chip">Try it</span>`, "#30, 3 parts", "Post a card with curl, then open it in the app and answer it.", "2h 0m",
 		"2 of 3 shipped, 1 closed without shipping", "#31 Issue 31 (shipped)", "#33 Issue 33 (closed without shipping)",
 		`action="/r/showmethebots/demos/i/30/tried"`} {
 		if !strings.Contains(body, want) {
@@ -182,34 +183,49 @@ func TestAFinishedPlanGetsOneTryItCard(t *testing.T) {
 	}
 }
 
-func TestAPlanWhoseIntakeSawNothingToTryGetsNoCard(t *testing.T) {
-	f, _ := newActionsFixture(t)
-	f.seed()
-	f.approach(false)
+// rereadPlan records intake reading demos' plan #30 again, keeping its
+// split, with try as its try_it, and chuck taking that split.
+func (f *pagesFixture) rereadPlan(try *string) {
+	f.t.Helper()
 	ctx := context.Background()
-	repo := f.repoID("demos")
-	parent, err := f.store.ItemByNumber(ctx, repo, memory.KindIssue, 30)
+	parent, err := f.store.ItemByNumber(ctx, f.repoID("demos"), memory.KindIssue, 30)
 	if err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	// Intake read the plan again, kept its split and said nothing in it is
-	// worth a look; chuck took that split.
-	run := f.intakeTry(parent.ID, f.clock().Add(-time.Minute), "The approach, again", []int{33, 31, 32}, ptr(""))
+	run := f.intakeTry(parent.ID, f.clock().Add(-time.Minute), "The approach, again", []int{33, 31, 32}, try)
 	if _, err := f.store.Commit(ctx, f.clock().Add(-time.Minute), memory.Change{ItemID: parent.ID, From: "awaiting-approval", To: "awaiting-approval",
 		InputKind: "verdict", InputRef: fmt.Sprint(run), Actor: "chuck"}); err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	for _, n := range []int{30, 31, 33, 32} {
-		it, err := f.store.ItemByNumber(ctx, repo, memory.KindIssue, n)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.store.Commit(ctx, f.clock(), memory.Change{ItemID: it.ID, From: it.State, To: "done", InputKind: "webhook", Actor: "chuck"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if body := f.needsYou(); strings.Contains(body, "/tried") {
-		t.Error("a Try it card for a plan intake said had nothing to try")
+}
+
+// A card says where to go and what to do there, so a finished plan with
+// nothing to try gets none: neither one whose intake said so nor one
+// intaken before try_it existed (docket #4, a REST API, had a card that
+// only listed its parts).
+func TestAPlanWithNothingToTryGetsNoCard(t *testing.T) {
+	for name, try := range map[string]*string{"intake said nothing": ptr(""), "intake from before try_it": nil} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := newActionsFixture(t)
+			f.seed()
+			f.approach(false)
+			if try != nil {
+				f.rereadPlan(try)
+			}
+			ctx := context.Background()
+			for _, n := range []int{30, 31, 33, 32} {
+				it, err := f.store.ItemByNumber(ctx, f.repoID("demos"), memory.KindIssue, n)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.store.Commit(ctx, f.clock(), memory.Change{ItemID: it.ID, From: it.State, To: "done", InputKind: "webhook", Actor: "chuck"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if body := f.needsYou(); strings.Contains(body, "/tried") {
+				t.Error("a Try it card for a plan with nothing to try")
+			}
+		})
 	}
 }
 
