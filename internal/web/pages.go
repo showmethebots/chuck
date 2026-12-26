@@ -64,6 +64,7 @@ type PageStore interface {
 	SpendForMonth(ctx context.Context, t time.Time) ([]memory.Spend, error)
 	APIKeyExhaustedUntil(ctx context.Context) (time.Time, error)
 	SaveRepoChecks(ctx context.Context, userID int64, checks []memory.RepoCheck, finished bool, at time.Time) error
+	SaveRepoCheck(ctx context.Context, userID int64, c memory.RepoCheck, at time.Time) error
 	RepoChecks(ctx context.Context, userID int64) ([]memory.RepoCheck, error)
 	RepoCheck(ctx context.Context, userID int64, owner, name string) (memory.RepoCheck, error)
 }
@@ -108,7 +109,7 @@ func (p *Pages) now() time.Time {
 	return time.Now()
 }
 
-var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend", "doctor", "setup", "setupplan"}
+var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend", "doctor", "setup", "setupplan", "setupresult"}
 
 // refresh is how often, in seconds, chuck.js reloads a page that shows
 // work in progress.
@@ -155,6 +156,7 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 	page("GET /repos/{owner}/{repo}/doctor", p.doctorPage)
 	page("GET /repos/{owner}/{repo}/setup", p.setupPage)
 	page("GET /repos/{owner}/{repo}/setup/plan", p.planPage)
+	page("GET /repos/{owner}/{repo}/setup/result", p.resultPage)
 	page("GET /r/{owner}/{repo}", p.repo)
 	page("GET /r/{owner}/{repo}/i/{n}", p.item)
 	page("GET /r/{owner}/{repo}/runs/{id}", p.run)
@@ -169,6 +171,7 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		a.stepUp = p.approved
 		action("POST /repos/refresh", p.refreshRepos)
 		action("POST /repos/{owner}/{repo}/setup", p.showPlan)
+		action("POST /repos/{owner}/{repo}/setup/apply", p.applyPlan)
 		action("POST /r/{owner}/{repo}/intake", p.intake)
 		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
 		action("POST /r/{owner}/{repo}/i/{n}/answer", p.answer)

@@ -71,17 +71,9 @@ func (p *Pages) readRepos(ctx context.Context, rd doctor.Reader, userID int64, o
 	survey := doctor.ReadAll(ctx, rd, opt)
 	var checks []memory.RepoCheck
 	for _, s := range survey.Repos {
-		c := memory.RepoCheck{Owner: s.Owner, Name: s.Name, Result: memory.CheckUnread}
-		if rep := s.Report; rep != nil {
-			b, err := json.Marshal(rep)
-			if err != nil {
-				return err
-			}
-			c.MergeGate, c.LoopState, c.Builders = s.MergeGate, rep.Loop, rep.Builders
-			c.Result, c.Report = overall(rep), string(b)
-			if s.RootFiles != nil {
-				c.Stack = string(preset.Guess(s.RootFiles))
-			}
+		c, err := checkOf(s)
+		if err != nil {
+			return err
 		}
 		checks = append(checks, c)
 	}
@@ -94,6 +86,25 @@ func (p *Pages) readRepos(ctx context.Context, rd doctor.Reader, userID int64, o
 		return errors.Join(errRefreshUnfinished, survey.ListErr)
 	}
 	return nil
+}
+
+// checkOf is what is saved of one repo's reading.
+func checkOf(s doctor.Seen) (memory.RepoCheck, error) {
+	c := memory.RepoCheck{Owner: s.Owner, Name: s.Name, Result: memory.CheckUnread}
+	rep := s.Report
+	if rep == nil {
+		return c, nil
+	}
+	b, err := json.Marshal(rep)
+	if err != nil {
+		return c, err
+	}
+	c.MergeGate, c.LoopState, c.Builders = s.MergeGate, rep.Loop, rep.Builders
+	c.Result, c.Report = overall(rep), string(b)
+	if s.RootFiles != nil {
+		c.Stack = string(preset.Guess(s.RootFiles))
+	}
+	return c, nil
 }
 
 // overall is a report's one result.

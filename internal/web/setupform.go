@@ -3,7 +3,8 @@ package web
 // The Set up form for an existing repo and its plan (#141). The form renders
 // from what chuck saved. Showing the plan reads GitHub, so it takes the same
 // step-up to chuck-setup as Refresh: the person's token is used for one
-// reading and revoked. Nothing here writes to GitHub.
+// reading and revoked. Nothing in this file writes to GitHub; applying the
+// plan is setupapply.go.
 
 import (
 	"context"
@@ -37,13 +38,20 @@ type planKey struct {
 	repo string
 }
 
-// shownPlan is how the last Show plan press went.
+// shownPlan is how the last Show plan press went, or the apply that followed.
 type shownPlan struct {
 	// Plan is nil when there is none to show, and Why says why.
 	Plan       *repoadd.Plan
 	Why        string
 	NotRevoked bool
-	at         time.Time
+	// ID names this reading of the plan: Apply posts it, so that only the
+	// plan on the pressed page runs.
+	ID string
+	// Fields is the form the plan was asked with.
+	Fields setupFields
+	// Applied is how an apply of the plan went, which replaces it.
+	Applied *applied
+	at      time.Time
 }
 
 func keyFor(user int64, owner, repo string) planKey {
@@ -234,7 +242,7 @@ func (p *Pages) showPlan(w http.ResponseWriter, r *http.Request) {
 		plan, buildErr = repoadd.Build(ctx, setupReader{c}, cfg, owner, repo, s)
 		return buildErr
 	}, func(w http.ResponseWriter, r *http.Request, err error) {
-		shown := &shownPlan{Plan: plan, NotRevoked: errors.Is(err, setupapp.ErrNotRevoked)}
+		shown := &shownPlan{Plan: plan, NotRevoked: errors.Is(err, setupapp.ErrNotRevoked), ID: randomToken(), Fields: f}
 		if plan == nil {
 			shown.Why = noPlan(buildErr)
 		}
@@ -279,6 +287,10 @@ func (p *Pages) planPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/repos/"+owner+"/"+repo+"/setup", http.StatusSeeOther)
 		return
 	}
+	if shown.Applied != nil {
+		http.Redirect(w, r, "/repos/"+owner+"/"+repo+"/setup/result", http.StatusSeeOther)
+		return
+	}
 	var files []planFile
 	if shown.Plan != nil {
 		for _, f := range shown.Plan.Files {
@@ -287,5 +299,7 @@ func (p *Pages) planPage(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, "setupplan", "Plan for "+owner+"/"+repo, map[string]any{
 		"Owner": owner, "Name": repo, "Shown": shown, "Plan": shown.Plan, "Files": files,
+		"CanApply": p.canSetup(), "Superseded": r.URL.Query().Has("newer"),
+		"LoopFile": config.LoopFile,
 	})
 }

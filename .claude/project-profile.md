@@ -231,7 +231,11 @@ only when `GET /user` names the pressing person. The Repos page's Refresh
 (#140) is one that only reads; what it saves, private repo names included,
 is shown only to the person whose sign-in read it. The Set up form's Show plan
 (#141) is another that only reads; its plan is held in memory for that person
-alone.
+alone. Its Apply (#142) is one that writes: labels, Allow auto-merge,
+`merge-gate`, the `chuck-setup` branch and a pull request, all as that person.
+The POST only names the held plan, so no browser text reaches a write, and
+`repoadd.Apply` reads the repo again and writes nothing unless it gives that
+same plan.
 `cmd/chuck` mounts none of it unless the engine was built, so
 every `${VAR}` outside `setup_app`, the OAuth client pair included, resolved.
 
