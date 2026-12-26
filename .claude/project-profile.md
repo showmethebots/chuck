@@ -231,7 +231,9 @@ never stored or logged. A setup apply
 bound by the `__Host-chuck_setup` cookie, and `internal/setupapp` runs it
 only when `GET /user` names the pressing person. The Repos page's Refresh
 (#140) is one that only reads; what it saves, private repo names included,
-is shown only to the person whose sign-in read it.
+is shown only to the person whose sign-in read it. The Set up form's Show plan
+(#141) is another that only reads; its plan is held in memory for that person
+alone.
 `cmd/chuck` mounts none of it unless the engine was built, so
 every `${VAR}` outside `setup_app`, the OAuth client pair included, resolved.
 

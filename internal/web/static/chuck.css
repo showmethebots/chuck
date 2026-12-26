@@ -214,6 +214,17 @@ details.long p { margin: .2rem 0 0; overflow-wrap: anywhere; }
 .holds.brief { margin: .1rem 0 .4rem; padding-left: 1.2rem; }
 .asks .rec-why { color: var(--muted); }
 td details.long { min-width: 16rem; }
+
+/* The Set up form and its plan (#141). */
+.setup { display: flex; flex-direction: column; gap: .7rem; max-width: 36rem; }
+.setup label { display: flex; flex-direction: column; gap: .2rem; font-weight: 600; }
+.setup label.check { flex-direction: row; align-items: center; gap: .5rem; min-height: 44px; }
+.setup input[type="text"], .setup select, .setup textarea { font: inherit; font-size: 1rem; color: var(--ink); background: var(--paper); border: 1.5px solid var(--card-line); border-radius: 10px; padding: .5rem; }
+.setup p { margin: 0; }
+.setup .invalid { color: var(--hot-text); font-weight: 600; overflow-wrap: anywhere; }
+.diff .add { background: color-mix(in srgb, var(--volt) 30%, transparent); }
+.diff .del { color: var(--hot-text); }
+
 /* Sign-in page (#177). */
 .signin { max-width: 24rem; margin: 3rem auto; text-align: center; }
 .signin img { border-radius: 26px; }

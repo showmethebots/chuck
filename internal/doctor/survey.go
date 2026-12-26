@@ -42,6 +42,9 @@ type Seen struct {
 	Owner, Name string
 	// MergeGate is the repo's merge-gate property, "" when it has none.
 	MergeGate string
+	// RootFiles names what is at the root of the default branch, which a
+	// setup guesses the stack from; nil when it was not read.
+	RootFiles []string
 	// Report is doctor's report; nil when a read failed, so that nothing
 	// half read is ever taken for a result.
 	Report *Report
@@ -220,6 +223,19 @@ func readRepo(ctx context.Context, rd Reader, l listedRepo, opt SurveyOptions) S
 	// A repo that was listed and then cannot be read at all, or whose
 	// loop.json could not be read, has no result and no known builder.
 	unread := len(rep.Rows) == 0 || rep.Rows[0].Status != Pass || rep.Loop == LoopUnread
+	if !unread {
+		var root []struct {
+			Name string `json:"name"`
+		}
+		path := "/repos/" + url.PathEscape(s.Owner) + "/" + url.PathEscape(s.Name) + "/contents"
+		// An empty repo answers 404: it has no files to name.
+		if getJSON(ctx, f, path, &root) == nil {
+			s.RootFiles = []string{}
+			for _, e := range root {
+				s.RootFiles = append(s.RootFiles, e.Name)
+			}
+		}
+	}
 	if !f.failed && !unread {
 		s.Report = rep
 	}

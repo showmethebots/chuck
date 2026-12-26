@@ -106,7 +106,8 @@ separate from chuck's own App, which keeps its narrow permissions. chuck
 uses it only as the person who asks, with their user access token, which is
 held in memory for one apply and revoked when the apply ends. chuck never
 holds a private key for it. `chuck repo org-setup` (below) is the one command
-that uses it so far, and the dashboard's Repos page uses it to read.
+that writes with it so far, and the dashboard's Repos page and Set up form use it
+to read.
 
 **Refresh** on `/repos` signs you in to it (a step-up like an approval's),
 reads every repo it can see for you, and revokes the sign-in. Each repo shows
@@ -142,6 +143,17 @@ Create and install it once, as an owner of the organization:
 5. Set `CHUCK_SETUP_CLIENT_ID` and `CHUCK_SETUP_CLIENT_SECRET`, the values
    `setup_app` in `config/chuck.yaml` names. The loop does not wait for
    them.
+
+**Set up**, beside a repo on `/repos` that is not set up yet, opens a form
+with the settings of a repo's setup: stack, CI test command, builder, who
+merges, extra risk paths, deploy and e2e (refused for now), the two models,
+WIP limit and stale hours. **Show plan** takes the same kind of sign-in as
+Refresh, reads the repo, revokes the sign-in, and shows each file as a diff,
+the labels to make, the `merge-gate` value before and after, whether Allow
+auto-merge will be turned on and the title of the setup pull request. It
+writes nothing to GitHub; no apply exists yet (#115). CODEOWNERS names
+`code_owner` from `config/chuck.yaml`. The plan is held in memory, so a
+restart forgets it.
 
 ### Set up the org
 
@@ -183,7 +195,7 @@ internal/loop/      the pure Transition function, stage prompts and verdict sche
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist
 internal/memory/    SQLite state (WAL, embedded migrations)
-internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114)
+internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114), and `repoadd`, which plans a repo's setup (#115)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)

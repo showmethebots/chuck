@@ -16,6 +16,7 @@ import (
 
 	"github.com/showmethebots/chuck/internal/doctor"
 	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/preset"
 	"github.com/showmethebots/chuck/internal/setupapp"
 )
 
@@ -78,6 +79,9 @@ func (p *Pages) readRepos(ctx context.Context, rd doctor.Reader, userID int64, o
 			}
 			c.MergeGate, c.LoopState, c.Builders = s.MergeGate, rep.Loop, rep.Builders
 			c.Result, c.Report = overall(rep), string(b)
+			if s.RootFiles != nil {
+				c.Stack = string(preset.Guess(s.RootFiles))
+			}
 		}
 		checks = append(checks, c)
 	}
@@ -128,6 +132,9 @@ type checkCells struct {
 	// there is no saved check.
 	Result    string
 	CheckedAt time.Time
+	// SetUp is a repo whose saved read shows a loop.json chuck accepts and
+	// a merge gate, so /repos offers it no Set up link.
+	SetUp bool
 }
 
 func cellsFor(c memory.RepoCheck) checkCells {
@@ -135,6 +142,7 @@ func cellsFor(c memory.RepoCheck) checkCells {
 	if c.Result == memory.CheckUnread {
 		return out
 	}
+	out.SetUp = c.LoopState == doctor.LoopParsed && c.MergeGate != ""
 	out.Gate = c.MergeGate
 	if out.Gate == "" {
 		out.Gate = "not set"
