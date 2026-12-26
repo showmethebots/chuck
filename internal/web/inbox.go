@@ -20,8 +20,9 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 )
 
-// detailClip bounds a card's longer text: chuck's intake summary and a
-// hold's reason, which is where a question to the person sits.
+// detailClip bounds a held merge's reason as its holds are read from it,
+// and each of intake's questions. Summaries and other reasons are laid
+// out and bounded by proseMax (#165).
 const detailClip = 1200
 
 // holdsOf is a held merge's holds, one apiece, or nil when reason is not
@@ -423,7 +424,7 @@ func (p *Pages) planCard(rp memory.Repo, a approach, b *briefer) (c card, tidy *
 		c.Detail = append(c.Detail, fmt.Sprintf("%d more wait past these; press again once these are in.", a.More))
 	}
 	if a.Summary != "" {
-		c.Detail = append(c.Detail, "chuck's summary: "+clip(detailClip, b.intake[parent.ID].Summary))
+		c.Detail = append(c.Detail, "chuck's summary:\n\n"+b.intake[parent.ID].Summary)
 	}
 	if a.ParentOnly {
 		c.Detail = append(c.Detail, fmt.Sprintf("#%d has no criteria of its own, so it is never built. Approving its parts here closes it.", parent.Number))
@@ -468,7 +469,8 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		if err != nil {
 			return c, err
 		}
-		reason = clip(detailClip, t.Reason)
+		// Line breaks are kept so a long reason is laid out (#165).
+		reason = clipKeep(proseMax, t.Reason)
 	}
 	v, hasIntake := b.intake[it.ID]
 	switch loop.State(it.State) {
@@ -480,7 +482,7 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			c.Ref = fmt.Sprintf("PR %d", it.Number)
 		}
 		c.Why = "chuck will not merge this on its own review."
-		if hs := holdsOf(reason); hs != nil {
+		if hs := holdsOf(clip(detailClip, reason)); hs != nil {
 			c.Why = "chuck held it for you:"
 			c.Holds = hs
 		} else if reason != "" {
@@ -541,7 +543,7 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 			summary = b.intake[issues[b.parents[it.Number]].ID].Summary
 		}
 		if summary != "" {
-			c.Detail = append([]string{"chuck's summary: " + clip(detailClip, summary)}, c.Detail...)
+			c.Detail = append([]string{"chuck's summary:\n\n" + summary}, c.Detail...)
 		}
 		if canAct && len(b.children(it)) == 0 {
 			c.Answer = answerTo(fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you. chuck rewrites the criteria from it and asks you again.", it.Number))
@@ -582,7 +584,7 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		c.Kind = kindStart
 		c.Why = fmt.Sprintf("chuck holds the %s run until you start it.", it.PendingStage)
 		if reason != "" {
-			c.Detail = append(c.Detail, "Why: "+reason)
+			c.Detail = append(c.Detail, "Why:\n\n"+reason)
 		}
 	}
 	if !canAct {

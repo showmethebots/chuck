@@ -99,6 +99,18 @@ form.act { display: inline-block; margin: 0 .5rem .5rem 0; }
 .actions { margin: 1rem 0; }
 .notice { border: 2px solid var(--hot); padding: .5rem .75rem; }
 
+/* Long text a worker or chuck wrote, laid out to read (#165): its
+ * paragraphs and lists kept, code as code, the end of a long one behind
+ * Show all. */
+.prose p { margin: .35rem 0; overflow-wrap: anywhere; }
+.prose ul, .prose ol { margin: .35rem 0; padding-left: 1.3rem; }
+.prose li { margin: .2rem 0; overflow-wrap: anywhere; }
+.prose code { background: var(--line); border-radius: 4px; padding: 0 .3rem; font-size: .85em; overflow-wrap: anywhere; }
+.prose > :first-child { margin-top: 0; }
+.prose-more summary { margin: .25rem 0; }
+h3.part { font-size: 1rem; margin: 1.1rem 0 .3rem; }
+details.raw summary { cursor: pointer; margin: 1rem 0 .4rem; color: var(--muted); font-weight: 600; }
+
 /* The inbox (home). Titles are the loudest thing on a card, the button
  * comes after them, and every tap target is at least 44px tall. */
 .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; max-width: 36rem; margin: 0 0 1rem; }
