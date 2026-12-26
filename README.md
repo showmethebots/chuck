@@ -163,8 +163,9 @@ review a new plan. If a step fails, the result page says which were done,
 and planning and applying again does the rest, using the same branch and
 open pull request. That branch is chuck's: an apply replaces what else it
 holds, keeping its history. The result page links the pull request and shows
-doctor's table, read after the apply. Setting `merge-gate` takes an owner of
-the organization. `chuck repo add` has no apply yet (#115).
+doctor's table, read after the apply. Setting `merge-gate` takes an
+organization permission to edit custom property values, which an owner has.
+`chuck repo add` has no apply yet (#115).
 
 ### Set up the org
 

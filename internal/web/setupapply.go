@@ -69,6 +69,9 @@ func (p *Pages) applyPlan(w http.ResponseWriter, r *http.Request) {
 		if out == nil {
 			// The sign-in did not get as far as the apply.
 			out = &applied{Failed: true, Why: noApply(nil)}
+			if errors.Is(err, errSetupStopping) {
+				out.Why = "chuck was restarting. Try again."
+			}
 		}
 		p.keepPlan(k, &shownPlan{Applied: out, Fields: shown.Fields, NotRevoked: notRevoked})
 		http.Redirect(w, r, at+"/result", http.StatusSeeOther)
