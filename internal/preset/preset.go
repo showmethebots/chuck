@@ -110,6 +110,27 @@ func Guess(rootFiles []string) Stack {
 	return Static
 }
 
+// TestCommand is the stack's default CI test command, "" for a stack with
+// no preset.
+func TestCommand(s Stack) string { return stacks[s].test }
+
+// CheckTest says why cmd cannot be a CI test command.
+func CheckTest(cmd string) error {
+	if strings.TrimSpace(cmd) == "" || strings.ContainsFunc(cmd, unicode.IsControl) || strings.Contains(cmd, "${{") {
+		return fmt.Errorf("test command %q: want one line, with no ${{ }} expression", cmd)
+	}
+	return nil
+}
+
+// CheckRisk says why glob cannot be an added risk path.
+func CheckRisk(glob string) error {
+	// CODEOWNERS splits a line on spaces and starts a comment at #.
+	if strings.ContainsFunc(glob, unicode.IsSpace) || strings.Contains(glob, "#") {
+		return fmt.Errorf("risk path %q: CODEOWNERS cannot hold a space or #", glob)
+	}
+	return config.CheckGlob(glob)
+}
+
 // Options is what differs between repos. An empty field takes its default.
 type Options struct {
 	Stack         Stack
@@ -169,15 +190,14 @@ func Files(o Options) ([]File, error) {
 	if o.Test == "" {
 		o.Test = s.test
 	}
-	if strings.TrimSpace(o.Test) == "" || strings.ContainsFunc(o.Test, unicode.IsControl) || strings.Contains(o.Test, "${{") {
-		return nil, fmt.Errorf("test command %q: want one line, with no ${{ }} expression", o.Test)
+	if err := CheckTest(o.Test); err != nil {
+		return nil, err
 	}
 
 	risk := slices.Clone(s.risk)
 	for _, g := range o.Risk {
-		// CODEOWNERS splits a line on spaces and starts a comment at #.
-		if strings.ContainsFunc(g, unicode.IsSpace) || strings.Contains(g, "#") {
-			return nil, fmt.Errorf("risk path %q: CODEOWNERS cannot hold a space or #", g)
+		if err := CheckRisk(g); err != nil {
+			return nil, err
 		}
 		if !slices.Contains(risk, g) {
 			risk = append(risk, g)

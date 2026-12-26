@@ -16,6 +16,7 @@ import (
 
 	"github.com/showmethebots/chuck/internal/doctor"
 	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/preset"
 	"github.com/showmethebots/chuck/internal/setupapp"
 )
 
@@ -70,14 +71,9 @@ func (p *Pages) readRepos(ctx context.Context, rd doctor.Reader, userID int64, o
 	survey := doctor.ReadAll(ctx, rd, opt)
 	var checks []memory.RepoCheck
 	for _, s := range survey.Repos {
-		c := memory.RepoCheck{Owner: s.Owner, Name: s.Name, Result: memory.CheckUnread}
-		if rep := s.Report; rep != nil {
-			b, err := json.Marshal(rep)
-			if err != nil {
-				return err
-			}
-			c.MergeGate, c.LoopState, c.Builders = s.MergeGate, rep.Loop, rep.Builders
-			c.Result, c.Report = overall(rep), string(b)
+		c, err := checkOf(s)
+		if err != nil {
+			return err
 		}
 		checks = append(checks, c)
 	}
@@ -90,6 +86,25 @@ func (p *Pages) readRepos(ctx context.Context, rd doctor.Reader, userID int64, o
 		return errors.Join(errRefreshUnfinished, survey.ListErr)
 	}
 	return nil
+}
+
+// checkOf is what is saved of one repo's reading.
+func checkOf(s doctor.Seen) (memory.RepoCheck, error) {
+	c := memory.RepoCheck{Owner: s.Owner, Name: s.Name, Result: memory.CheckUnread}
+	rep := s.Report
+	if rep == nil {
+		return c, nil
+	}
+	b, err := json.Marshal(rep)
+	if err != nil {
+		return c, err
+	}
+	c.MergeGate, c.LoopState, c.Builders = s.MergeGate, rep.Loop, rep.Builders
+	c.Result, c.Report = overall(rep), string(b)
+	if s.RootFiles != nil {
+		c.Stack = string(preset.Guess(s.RootFiles))
+	}
+	return c, nil
 }
 
 // overall is a report's one result.
@@ -128,6 +143,9 @@ type checkCells struct {
 	// there is no saved check.
 	Result    string
 	CheckedAt time.Time
+	// SetUp is a repo whose saved read shows a loop.json chuck accepts and
+	// a merge gate, so /repos offers it no Set up link.
+	SetUp bool
 }
 
 func cellsFor(c memory.RepoCheck) checkCells {
@@ -135,6 +153,7 @@ func cellsFor(c memory.RepoCheck) checkCells {
 	if c.Result == memory.CheckUnread {
 		return out
 	}
+	out.SetUp = c.LoopState == doctor.LoopParsed && c.MergeGate != ""
 	out.Gate = c.MergeGate
 	if out.Gate == "" {
 		out.Gate = "not set"

@@ -10,7 +10,9 @@ chuck-wide configuration, changed only by pull request.
   `loop.json` names it. `${VAR}` is the only
   substitution and resolves from the environment; `private_key`,
   `oauth_client_secret` and `setup_app.client_secret` may only be
-  references.
+  references. `code_owner` is the GitHub login or `org/team`, without the `@`,
+  that a repo's setup names in CODEOWNERS (#115); without it setup makes no
+  plan.
 - `loop.schema.json`: the JSON Schema for a consumer repo's
   `.claude/loop.json`, for editors and consumer CI. chuck's own validator
   in `internal/config` decides, and a test keeps the two agreeing.

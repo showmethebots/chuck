@@ -189,6 +189,11 @@ delete it rather than rewrite it.
   `chuck-setup`, finished only by the browser and session that pressed, and
   `setupapp.App.ApplyWeb` runs nothing unless GitHub names that person. The
   apply outlives a closed tab, not a stopping chuck, so the revoke still runs.
+  A repo apply from the dashboard (#142) writes only the plan the page
+  showed: the POST names that held plan and carries none of it, and
+  `repoadd.Apply` plans again and writes nothing unless the two are equal
+  (`TestSetupApplyOfAChangedRepo`). It commits only to `repoadd.HeadBranch`,
+  never the default branch, and never forces a ref.
   What an apply reads is saved for, and shown to, only the person whose
   sign-in read it, and a repo it could not read keeps no earlier result
   (`repo_checks`, #140).

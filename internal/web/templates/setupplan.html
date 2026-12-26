@@ -1,0 +1,33 @@
+{{define "main"}}
+<p><a href="/repos">All repos</a> · <a href="/repos/{{.Owner}}/{{.Name}}/setup">Settings</a></p>
+<h1>Plan for {{.Owner}}/{{.Name}}</h1>
+{{if .Shown.NotRevoked}}<p class="notice">GitHub did not confirm that the sign-in token was revoked. Revoke chuck-setup yourself at <a href="https://github.com/settings/apps/authorizations">github.com/settings/apps/authorizations</a>.</p>{{end}}
+{{if not .Plan}}<p class="notice">{{.Shown.Why}} There is no plan.</p>
+{{else}}
+{{if not .Plan.Changes}}<p class="clear">There is nothing to change: the repo is already set up with these settings.</p>
+{{else}}
+{{if .Superseded}}<p class="notice">Nothing was applied: a newer plan replaced the one you pressed Apply on. Read this one.</p>{{end}}
+<p class="brief">Nothing has been written to GitHub. Stack: <span class="mono">{{.Plan.Stack}}</span>.</p>
+<h2>Pull request</h2>
+{{if .Files}}<p>Title: <strong>{{.Plan.Title}}</strong>, into <span class="mono">{{.Plan.Branch}}</span></p>{{else}}<p>None: no file differs.</p>{{end}}
+{{range .Files}}
+<h3><span class="mono">{{.Path}}</span> ({{if .Exists}}changed{{else}}new file{{end}})</h3>
+<pre class="diff">{{range .Lines}}<span class="{{if eq .Op "+"}}add{{else if eq .Op "-"}}del{{else}}same{{end}}">{{.Op}} {{.Text}}</span>
+{{end}}</pre>
+{{end}}
+{{if .Plan.Pins}}<p class="brief">Apply also adds to <span class="mono">{{.LoopFile}}</span>, under <span class="mono">labels</span>, the ids GitHub gives these labels when they are made: {{range $i, $l := .Plan.Pins}}{{if $i}}, {{end}}<span class="mono">{{$l}}</span>{{end}}.</p>{{end}}
+<h2>Labels to make</h2>
+{{if .Plan.Labels}}<ul>{{range .Plan.Labels}}<li class="mono">{{.}}</li>{{end}}</ul>{{else}}<p>None.</p>{{end}}
+<h2>Settings</h2>
+<dl>
+<dt>merge-gate</dt><dd><span class="mono">{{or .Plan.GateBefore "not set"}}</span> → <span class="mono">{{.Plan.GateAfter}}</span></dd>
+<dt>Allow auto-merge</dt><dd>{{if .Plan.AutoMergeOn}}already on{{else}}will be turned on{{end}}</dd>
+</dl>
+{{if .CanApply}}<form class="act" method="post" action="/repos/{{.Owner}}/{{.Name}}/setup/apply">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="plan" value="{{.Shown.ID}}">
+<p class="brief">Apply signs you in to chuck-setup again, makes these changes as you, reads the repo with doctor, and revokes the sign-in.</p>
+<button type="submit">Apply</button>
+</form>{{end}}
+{{end}}
+{{end}}
+{{end}}

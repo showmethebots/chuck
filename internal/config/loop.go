@@ -120,6 +120,15 @@ var (
 // MaxEgress caps loop.json's egress list; the schema's maxItems agrees.
 const MaxEgress = 100
 
+// CheckGlob says why g cannot be a risk_paths entry.
+func CheckGlob(g string) error {
+	_, err := compileGlob(g)
+	return err
+}
+
+// IsModel reports whether m has the shape of a Claude model id.
+func IsModel(m string) bool { return modelRe.MatchString(m) }
+
 // ParseLoop decodes loop.json strictly and reports every problem at once.
 // A repo whose file fails here shows as "config invalid" and launches
 // nothing.

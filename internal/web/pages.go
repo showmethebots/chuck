@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/showmethebots/chuck/internal/doctor"
@@ -63,6 +64,7 @@ type PageStore interface {
 	SpendForMonth(ctx context.Context, t time.Time) ([]memory.Spend, error)
 	APIKeyExhaustedUntil(ctx context.Context) (time.Time, error)
 	SaveRepoChecks(ctx context.Context, userID int64, checks []memory.RepoCheck, finished bool, at time.Time) error
+	SaveRepoCheck(ctx context.Context, userID int64, c memory.RepoCheck, at time.Time) error
 	RepoChecks(ctx context.Context, userID int64) ([]memory.RepoCheck, error)
 	RepoCheck(ctx context.Context, userID int64, owner, name string) (memory.RepoCheck, error)
 }
@@ -95,6 +97,9 @@ type Pages struct {
 	tmpl map[string]*template.Template
 	// auth signs a person in again for an approval (stepup.go); Mount sets it.
 	auth *Auth
+	// plans holds each Set up plan in memory (#141).
+	plansMu sync.Mutex
+	plans   map[planKey]shownPlan
 }
 
 func (p *Pages) now() time.Time {
@@ -104,7 +109,7 @@ func (p *Pages) now() time.Time {
 	return time.Now()
 }
 
-var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend", "doctor"}
+var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend", "doctor", "setup", "setupplan", "setupresult"}
 
 // refresh is how often, in seconds, chuck.js reloads a page that shows
 // work in progress.
@@ -149,6 +154,9 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 	page("GET /{$}", p.home)
 	page("GET /repos", p.repos)
 	page("GET /repos/{owner}/{repo}/doctor", p.doctorPage)
+	page("GET /repos/{owner}/{repo}/setup", p.setupPage)
+	page("GET /repos/{owner}/{repo}/setup/plan", p.planPage)
+	page("GET /repos/{owner}/{repo}/setup/result", p.resultPage)
 	page("GET /r/{owner}/{repo}", p.repo)
 	page("GET /r/{owner}/{repo}/i/{n}", p.item)
 	page("GET /r/{owner}/{repo}/runs/{id}", p.run)
@@ -162,6 +170,8 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		p.auth = a
 		a.stepUp = p.approved
 		action("POST /repos/refresh", p.refreshRepos)
+		action("POST /repos/{owner}/{repo}/setup", p.showPlan)
+		action("POST /repos/{owner}/{repo}/setup/apply", p.applyPlan)
 		action("POST /r/{owner}/{repo}/intake", p.intake)
 		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
 		action("POST /r/{owner}/{repo}/i/{n}/answer", p.answer)
