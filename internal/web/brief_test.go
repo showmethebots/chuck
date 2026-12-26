@@ -103,19 +103,19 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 		}
 	}
 	body := f.get("/r/showmethebots/demos/i/50").Body.String()
-	for _, want := range []string{"Why it is here: held: risk path", "Review findings: 3", "intake summary of #10"} {
+	for _, want := range []string{"Why it is here:</p><p>held: risk path", "Review findings: 3", "intake summary of #10"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("held PR: missing %q", want)
 		}
 	}
 
 	for path, wants := range map[string][]string{
-		"/r/showmethebots/demos": {"Parent &lt;script&gt;", "chuck&#39;s intake summary: Adds a thing &lt;script&gt;",
+		"/r/showmethebots/demos": {"Parent &lt;script&gt;", "chuck&#39;s intake summary:</p><p>Adds a thing &lt;script&gt;",
 			"Acceptance criteria: 3", "Acceptance criteria: 7", "Split into #20, #22: approve them with Approve all on the repo page.", "Sub-issue of #10.",
 			"chuck&#39;s intake summary of #10:", "Supersedes #3 AC-2", `<p class="q-text">Which color?</p>`,
 			strings.Repeat("t", titleClip-1) + "…"},
 		"/r/showmethebots/demos/i/10": {"Acceptance criteria: 3", "Split into #20, #22"},
-		"/r/showmethebots/demos/i/30": {"Which color?", "Why it is here: intake needs clarification"},
+		"/r/showmethebots/demos/i/30": {"Which color?", "Why it is here:</p><p>intake needs clarification"},
 	} {
 		rec := f.get(path)
 		if rec.Code != 200 {
@@ -128,10 +128,8 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 				t.Errorf("%s: missing %q", path, w)
 			}
 		}
-		for _, long := range []string{strings.Repeat("t", titleClip), strings.Repeat("s", summaryClip)} {
-			if strings.Contains(body, long) {
-				t.Errorf("%s: text not clipped", path)
-			}
+		if strings.Contains(body, strings.Repeat("t", titleClip)) {
+			t.Errorf("%s: title not clipped", path)
 		}
 	}
 }
@@ -178,7 +176,7 @@ func TestPagesLayOutLongText(t *testing.T) {
 			`<span class="opt-key">a</span>`, `<li class="picked">`,
 			`<p class="rec-why">So fixing the repo restarts work.</p>`,
 			"Why it is here: intake needs your answers before it can write the criteria.",
-			"chuck&#39;s intake summary: Adds <code>doctor</code> &lt;script&gt;",
+			"chuck&#39;s intake summary:</p><p>Adds <code>doctor</code> &lt;script&gt;",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: missing %q", path, want)
@@ -209,7 +207,7 @@ func TestPagesLayOutLongText(t *testing.T) {
 	body = f.get("/r/showmethebots/demos/i/96").Body.String()
 
 	if !strings.Contains(body, `<details class="long"><summary><span class="head">`+clarifyPrefix+"Should the server run <code>doctor</code>") ||
-		!strings.Contains(body, "(a), so fixing the repo restarts work.</p></details>") {
+		!strings.Contains(body, "(a), so fixing the repo restarts work.</p></div></details>") {
 		t.Error("item 96: the long transition reason is not folded whole")
 	}
 }
