@@ -50,3 +50,31 @@ func (s *Store) LatestVerdicts(ctx context.Context, repoID int64, stage string) 
 	}
 	return out, rows.Err()
 }
+
+// LatestApprovedVerdicts returns, by item id, the newest finished run of
+// stage that chuck accepted (it moved the item to awaiting-approval), for
+// every item in a repo that has one. A plan intake reads again (#169) is
+// still known by its last accepted split while the new run has none.
+func (s *Store) LatestApprovedVerdicts(ctx context.Context, repoID int64, stage string) (map[int64]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT r.item_id, r.verdict_json
+		FROM runs r JOIN items i ON i.id = r.item_id
+		WHERE i.repo_id = ? AND r.stage = ? AND r.status = ?
+			AND EXISTS (SELECT 1 FROM transitions t WHERE t.item_id = r.item_id
+				AND t.input_kind = 'verdict' AND t.input_ref = CAST(r.id AS TEXT)
+				AND t.to_state = 'awaiting-approval')
+		ORDER BY r.id`, repoID, stage, RunFinished)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var v sql.NullString
+		if err := rows.Scan(&id, &v); err != nil {
+			return nil, err
+		}
+		out[id] = v.String
+	}
+	return out, rows.Err()
+}
