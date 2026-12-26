@@ -92,18 +92,21 @@ Do not add or remove `loop:*` labels. chuck does that from your verdict.
 ## Something worth a look
 
 Once the work ships, chuck can put a card in the person's inbox telling them
-to go and try it themselves. That is for milestones: a new page, flow or
-feature they would want to see with their own eyes, or a plan that now lets
-them do something end to end. Most issues are not one: a fix, a small tweak,
-an internal change, a test or a refactor gets no card.
+to go and try it themselves. That is only for something they can open and
+use with their own hands: a new page or screen, a flow in the app, a command
+they run. Most issues are not one: a fix, a small tweak, an internal change,
+a test, a refactor, a schema or an API with nothing yet that calls it gets no
+card, however large. If you cannot name the place they open and what they do
+there, it is not one.
 
 When this issue is one, write `try_it`: one to three plain sentences, with
-no Markdown (the card shows it as plain text), on where to go and what to do there to see it, as the person would once it is
-live (the page or command, the action, what they should notice). For an
-issue you split into sub-issues, `try_it` is what the whole plan lets them
-do once every part has shipped; the parts get no card of their own. When
-it is not one, set `try_it` to an empty string. Write it for a person, not
-for the builder, and do not repeat the criteria.
+no Markdown (the card shows it as plain text), on where to go and what to do
+there to see it, as the person would once it is live (the page, screen or
+command, the action, what they should notice). For an issue you split into
+sub-issues, `try_it` is what the whole plan lets them do once every part has
+shipped; the parts get no card of their own. When it is not one, set
+`try_it` to an empty string. Write it for a person, not for the builder, and
+do not repeat the criteria.
 
 ## Verdict
 

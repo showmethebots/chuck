@@ -36,17 +36,17 @@ type tryOut struct {
 	Parts    []memory.Item // a plan's sub-issues, in intake's order
 	PR       int           // the merged PR of a single issue, 0 if unknown
 	Finished time.Time     // when the last of it reached done, or for a plan finished
-	Text     string        // intake's try_it; "" only for a plan intaken before it existed
+	Text     string        // intake's try_it, never ""
 	Summary  string
 }
 
 // tryText is intake's try_it for an issue, and whether it asks for a card.
-// A verdict from before try_it existed (nil) asks for one only for a plan,
-// since a finished plan is a milestone whatever its intake said; an empty
-// one never does.
-func tryText(v loop.IntakeVerdict, plan bool) (string, bool) {
+// Only text does: a card says where to go and what to do there, and one
+// without that is noise, so a verdict from before try_it existed (nil), or
+// an empty one, asks for none, plan or not.
+func tryText(v loop.IntakeVerdict) (string, bool) {
 	if v.TryIt == nil {
-		return "", plan
+		return "", false
 	}
 	t := strings.TrimSpace(*v.TryIt)
 	return t, t != ""
@@ -73,24 +73,23 @@ func (b *briefer) tries(items []memory.Item, now time.Time, answered map[int64]m
 		if !ok {
 			continue
 		}
-		t := tryOut{Item: it, Summary: v.Summary}
+		text, want := tryText(v)
+		if !want {
+			continue
+		}
+		t := tryOut{Item: it, Summary: v.Summary, Text: text}
 		if parts := b.children(it); len(parts) > 0 {
-			text, want := tryText(v, true)
-			if !want {
-				continue
-			}
-			t.Text, t.Parts = text, parts
+			t.Parts = parts
 			finished, ok := planFinished(append([]memory.Item{it}, parts...))
 			if !ok {
 				continue
 			}
 			t.Finished = finished
 		} else {
-			text, want := tryText(v, false)
-			if !want || loop.State(it.State) != loop.StateDone {
+			if loop.State(it.State) != loop.StateDone {
 				continue
 			}
-			t.Text, t.Finished, t.PR = text, it.StateSince, prs[it.Number]
+			t.Finished, t.PR = it.StateSince, prs[it.Number]
 		}
 		if now.Sub(t.Finished) > tryWindow {
 			continue
@@ -131,9 +130,6 @@ func tryCard(rp memory.Repo, t tryOut, canAct bool) card {
 	c.Why = t.Text
 	if len(t.Parts) > 0 {
 		c.Ref = fmt.Sprintf("#%d, %d parts", it.Number, len(t.Parts))
-		if c.Why == "" {
-			c.Why = "Every part of this plan has finished. Its intake came before chuck wrote what to try, so the parts are under Details."
-		}
 		var shipped, closed int
 		for _, x := range append([]memory.Item{it}, t.Parts...) {
 			if x.ID == it.ID && x.CriteriaCount == 0 {
@@ -182,8 +178,8 @@ func followUp(rp memory.Repo, n int) string {
 // tryLater is the line a card waiting for approval shows about what chuck
 // will ask the person to try once it ships, or "".
 func tryLater(v loop.IntakeVerdict, plan bool) string {
-	text, want := tryText(v, plan)
-	if !want || text == "" {
+	text, want := tryText(v)
+	if !want {
 		return ""
 	}
 	if plan {
