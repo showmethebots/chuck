@@ -29,6 +29,11 @@ type IntakeVerdict struct {
 	SubIssues   []int        `json:"sub_issues"`
 	Supersedes  []Supersedes `json:"supersedes"`
 	Questions   []string     `json:"questions"`
+	// TryIt is what a person can go and try once the work ships (#179),
+	// for a plan once every part has: "" when intake judged nothing worth
+	// their own look, nil in a verdict from before the field existed. It
+	// is the worker's text, shown as text.
+	TryIt *string `json:"try_it,omitempty"`
 }
 
 // Supersedes is one "Supersedes: #N AC-n" line under a criterion.

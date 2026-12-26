@@ -6,7 +6,9 @@ package web
 // what its button does, and what chuck has to say about it, so a press
 // never needs another page first. Nothing here decides anything: every
 // button is one the item or repo page already offers, posted to the same
-// routes, and the transition table still judges each press.
+// routes, and the transition table still judges each press. The one
+// exception is a Try it card's (#179, tryit.go), which moves nothing in
+// the loop and only records that the person looked.
 
 import (
 	"context"
@@ -54,9 +56,12 @@ const (
 	kindPlan     = "Plan"
 	kindCriteria = "Criteria"
 	kindStart    = "Start"
+	// kindTry asks the person to look at shipped work (#179), after every
+	// decision.
+	kindTry = "Try it"
 )
 
-var kindOrder = map[string]int{kindMerge: 0, kindDeploy: 1, kindStuck: 2, kindStart: 3, kindPlan: 4, kindCriteria: 5}
+var kindOrder = map[string]int{kindMerge: 0, kindDeploy: 1, kindStuck: 2, kindStart: 3, kindPlan: 4, kindCriteria: 5, kindTry: 6}
 
 // card is one decision on the inbox. Every string is fixed text, chuck's
 // own numbers, or GitHub's or a worker's text clipped and rendered as
@@ -81,6 +86,9 @@ type card struct {
 	// Pick turns Asks into a form that answers them all (#163), in
 	// place of Answer.
 	Pick *pickForm
+	// FollowUp, on a Try it card (#179), opens a new GitHub issue that
+	// follows up the shipped work.
+	FollowUp string
 }
 
 // answerTo is the box that answers chuck's questions on an issue.
@@ -104,6 +112,9 @@ type answerBox struct {
 type cardButton struct {
 	button
 	Effect string
+	// Path is the route under the item it posts to: "act" when empty,
+	// "tried" for a Try it card's (#179).
+	Path string
 }
 
 // flowRow is one line of the Moving or Done tab: a link, no button.
@@ -335,6 +346,16 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 			}
 		}
 	}
+	// Shipped work worth a look (#179), in a repo that asks things of people.
+	if rp.Enabled {
+		answered, err := p.Store.Tryouts(ctx, rp.ID)
+		if err != nil {
+			return err
+		}
+		for _, t := range b.tries(items, p.now(), answered) {
+			box.Cards = append(box.Cards, tryCard(rp, t, canAct))
+		}
+	}
 	return nil
 }
 
@@ -425,6 +446,9 @@ func (p *Pages) planCard(rp memory.Repo, a approach, b *briefer) (c card, tidy *
 	}
 	if a.Summary != "" {
 		c.Detail = append(c.Detail, "chuck's summary:\n\n"+b.intake[parent.ID].Summary)
+	}
+	if l := tryLater(b.intake[parent.ID], true); l != "" {
+		c.Detail = append(c.Detail, l)
 	}
 	if a.ParentOnly {
 		c.Detail = append(c.Detail, fmt.Sprintf("#%d has no criteria of its own, so it is never built. Approving its parts here closes it.", parent.Number))
@@ -544,6 +568,11 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		}
 		if summary != "" {
 			c.Detail = append([]string{"chuck's summary:\n\n" + summary}, c.Detail...)
+		}
+		if hasIntake {
+			if l := tryLater(v, len(b.children(it)) > 0); l != "" {
+				c.Detail = append(c.Detail, l)
+			}
 		}
 		if canAct && len(b.children(it)) == 0 {
 			c.Answer = answerTo(fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you. chuck rewrites the criteria from it and asks you again.", it.Number))

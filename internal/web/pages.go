@@ -49,6 +49,8 @@ type PageStore interface {
 	ItemByID(ctx context.Context, id int64) (memory.Item, error)
 	ItemByNumber(ctx context.Context, repoID int64, kind string, number int) (memory.Item, error)
 	InsertAnswer(ctx context.Context, a memory.Answer, at time.Time) error
+	Tryouts(ctx context.Context, repoID int64) (map[int64]memory.Tryout, error)
+	RecordTryout(ctx context.Context, t memory.Tryout, at time.Time) (bool, error)
 	Transitions(ctx context.Context, itemID int64) ([]memory.Transition, error)
 	AllRunsForItem(ctx context.Context, itemID int64) ([]memory.Run, error)
 	OpenRuns(ctx context.Context) ([]memory.Run, error)
@@ -166,6 +168,7 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
 		action("POST /r/{owner}/{repo}/i/{n}/answer", p.answer)
 		action("POST /r/{owner}/{repo}/i/{n}/sendback", p.sendBack)
+		action("POST /r/{owner}/{repo}/i/{n}/tried", p.tried)
 		action("POST /r/{owner}/{repo}/runs/{id}/cancel", p.cancel)
 	}
 	static, _ := fs.Sub(staticFS, "static")

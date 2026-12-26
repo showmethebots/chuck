@@ -80,6 +80,22 @@ func TestParseVerdictDecodes(t *testing.T) {
 	}
 }
 
+// try_it (#179) is optional: a worker launched before it existed posts a
+// verdict without it, and that verdict still parses.
+func TestIntakeTryItIsOptional(t *testing.T) {
+	base := `{"outcome":"ready_for_approval","summary":"s","criteria_ids":["AC-1"],"sub_issues":[],"supersedes":[],"questions":[]`
+	v, err := ParseVerdict(config.StageIntake, []byte(base+`}`))
+	if err != nil || v.Intake.TryIt != nil {
+		t.Fatalf("without try_it: %+v, %v", v, err)
+	}
+	for _, try := range []string{"", "Open /repos and press Refresh."} {
+		v, err := ParseVerdict(config.StageIntake, []byte(base+`,"try_it":"`+try+`"}`))
+		if err != nil || v.Intake.TryIt == nil || *v.Intake.TryIt != try {
+			t.Errorf("try_it %q: %+v, %v", try, v, err)
+		}
+	}
+}
+
 func TestParseVerdictRejects(t *testing.T) {
 	sha := `"0123456789abcdef0123456789abcdef01234567"`
 	cases := []struct {
@@ -102,6 +118,8 @@ func TestParseVerdictRejects(t *testing.T) {
 		{"pass with no regressions", config.StageValidate, `{"outcome":"pass","summary":"","tested_sha":` + sha + `,"criteria":[{"id":"AC-1","result":"pass","evidence":[],"notes":""}],"regressions":[]}`, "no regressions"},
 		{"bad comment hash", config.StageReview, `{"outcome":"posted","summary":"","reviewed_sha":` + sha + `,"comment_url":"","comment_sha256":"ABC","findings_count":0,"skills_not_run":[]}`, "comment_sha256"},
 		{"javascript url", config.StageReview, `{"outcome":"posted","summary":"","reviewed_sha":` + sha + `,"comment_url":"javascript:alert(1)","comment_sha256":"","findings_count":0,"skills_not_run":[]}`, "comment_url"},
+		{"overlong try_it", config.StageIntake, `{"outcome":"ready_for_approval","summary":"","criteria_ids":["AC-1"],"sub_issues":[],"supersedes":[],"questions":[],"try_it":"` + strings.Repeat("x", 601) + `"}`, "try_it"},
+		{"try_it not text", config.StageIntake, `{"outcome":"ready_for_approval","summary":"","criteria_ids":["AC-1"],"sub_issues":[],"supersedes":[],"questions":[],"try_it":["x"]}`, "try_it"},
 		{"overlong summary", config.StageReview, `{"outcome":"posted","summary":"` + strings.Repeat("x", 2001) + `","reviewed_sha":` + sha + `,"comment_url":"","comment_sha256":"","findings_count":0,"skills_not_run":[]}`, "summary"},
 	}
 	for _, c := range cases {

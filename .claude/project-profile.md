@@ -206,7 +206,9 @@ stored; every failed login is logged). The session is the
 7 days sliding), stored only as its hash, and `/logout` revokes it. Every
 page sits behind that session, and every action is a POST that also
 checks the session's CSRF token and goes through `engine.Engine` as that
-user. Approve criteria, Send my answer, Send back with feedback and Approve
+user, but for I checked it and Skip on a Try it card (#179), which only
+record the press in `tryouts`, for an item that has that card right now,
+and touch nothing in the loop or on GitHub. Approve criteria, Send my answer, Send back with feedback and Approve
 merge are the presses that write to GitHub as the person (#104, #134, #154,
 #161): each sends the browser back through the
 same OAuth client, bound to the pressing session by the
