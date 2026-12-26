@@ -192,18 +192,29 @@ func get(ctx context.Context, rd doctor.Reader, path string, out any) error {
 	return nil
 }
 
+// Refusal is why Build gives no plan when no read failed: asking again
+// gives the same answer until the settings, the repo, chuck's config or the
+// person's access changes. Every other error of Build is a failed read.
+type Refusal struct{ why string }
+
+func (r *Refusal) Error() string { return r.why }
+
+func refuse(format string, args ...any) error {
+	return &Refusal{fmt.Sprintf(format, args...)}
+}
+
 // ErrNoRepo is a repo GitHub does not show to the person asking.
-var ErrNoRepo = errors.New("the repo does not exist, or you cannot see it through chuck-setup")
+var ErrNoRepo = refuse("the repo does not exist, or you cannot see it through chuck-setup")
 
 // Build reads owner/repo and returns what setting it up with s would
 // change. It returns no plan at all unless every read succeeds. s must
 // pass Check.
 func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo string, s Settings) (*Plan, error) {
 	if p := s.Check(c); len(p) > 0 {
-		return nil, errors.New("invalid settings")
+		return nil, refuse("invalid settings")
 	}
 	if c.CodeOwner == "" {
-		return nil, errors.New("chuck's config names no code_owner")
+		return nil, refuse("chuck's config names no code_owner")
 	}
 	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 	var r struct {
@@ -221,10 +232,10 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 		return nil, err
 	}
 	if r.AllowAutoMerge == nil {
-		return nil, errors.New("you cannot see this repo's settings: setting it up takes admin on it")
+		return nil, refuse("you cannot see this repo's settings: setting it up takes admin on it")
 	}
 	if r.Owner.Type == "User" {
-		return nil, errors.New("only an organization's repo has a merge-gate property to set")
+		return nil, refuse("only an organization's repo has a merge-gate property to set")
 	}
 	out := &Plan{
 		Owner: owner, Repo: repo, Branch: r.DefaultBranch, Stack: s.Stack,
@@ -275,7 +286,7 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 			break
 		}
 		if page == labelPages {
-			return nil, errors.New("the repo has more labels than chuck reads")
+			return nil, refuse("the repo has more labels than chuck reads")
 		}
 	}
 	pins := map[string]int64{}
@@ -300,8 +311,9 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 		Test: s.Test, Risk: s.Risk, Builder: s.Builder, IntakeModel: s.IntakeModel, Model: s.Model,
 		WIP: s.WIP, StaleHours: s.StaleHours, Labels: pins,
 	})
+	// Files reads nothing, so what it rejects is no failed read.
 	if err != nil {
-		return nil, err
+		return nil, refuse("%v", err)
 	}
 	for _, f := range files {
 		old, exists, err := readFile(ctx, rd, base, f.Path, r.DefaultBranch)
@@ -327,12 +339,17 @@ func readFile(ctx context.Context, rd doctor.Reader, base, path, branch string) 
 		if notFound(err) {
 			return "", false, nil
 		}
+		// A directory answers with its list.
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) && te.Value == "array" {
+			return "", false, refuse("%s is not a file chuck can read", path)
+		}
 		return "", false, err
 	}
 	// GitHub sends no content for a symlink out of the repo, a submodule or
 	// a file over 1 MB.
 	if f.Type != "file" || f.Encoding != "base64" {
-		return "", false, fmt.Errorf("%s is not a file chuck can read", path)
+		return "", false, refuse("%s is not a file chuck can read", path)
 	}
 	b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
 	if err != nil {

@@ -247,7 +247,10 @@ func (p *Pages) showPlan(w http.ResponseWriter, r *http.Request) {
 // got as far as reading.
 func noPlan(buildErr error) string {
 	var se *doctor.StatusError
+	var refused *repoadd.Refusal
 	switch {
+	case errors.As(buildErr, &refused):
+		return "chuck cannot plan this repo: " + clip(300, refused.Error()) + "."
 	case buildErr == nil:
 		return "GitHub did not sign you in as the person signed in to chuck, so nothing was read."
 	case errors.As(buildErr, &se):

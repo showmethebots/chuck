@@ -21,6 +21,8 @@ type setupFormFixture struct {
 	// reads and writes count what reached the fake repo.
 	reads, writes int
 	broken        bool
+	// userOwned makes the repo a person's, which gets no plan.
+	userOwned bool
 }
 
 func newSetupFormFixture(t *testing.T) *setupFormFixture {
@@ -46,6 +48,8 @@ func newSetupFormFixture(t *testing.T) *setupFormFixture {
 		switch {
 		case f.broken:
 			w.WriteHeader(http.StatusBadGateway)
+		case r.URL.Path == "/repos/acme/app" && f.userOwned:
+			_, _ = w.Write([]byte(`{"default_branch":"main","allow_auto_merge":false,"owner":{"type":"User"}}`))
 		case r.URL.Path == "/repos/acme/app":
 			_, _ = w.Write([]byte(`{"default_branch":"main","allow_auto_merge":false,"owner":{"type":"Organization"}}`))
 		case r.URL.Path == "/repos/acme/app/properties/values", r.URL.Path == "/repos/acme/app/labels":
@@ -210,6 +214,16 @@ func TestSetupPlanRefused(t *testing.T) {
 	}
 	if rec := f.get("/repos/acme/bad%20name/setup"); rec.Code != http.StatusNotFound {
 		t.Errorf("bad repo name: %d", rec.Code)
+	}
+}
+
+func TestSetupPlanSaysWhyARepoGetsNone(t *testing.T) {
+	f := newSetupFormFixture(t)
+	f.userOwned = true
+	body := f.show("code-p", humanID)
+	wants(t, body, "chuck cannot plan this repo: only an organization&#39;s repo has a merge-gate property to set.", "There is no plan.")
+	if strings.Contains(body, "could not be read") {
+		t.Error("GitHub answered, but the page says it could not be read")
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -153,9 +154,49 @@ func TestNoPartialPlan(t *testing.T) {
 	if _, err := Build(context.Background(), f, conf(), "acme", "app", Defaults()); !errors.Is(err, ErrNoRepo) {
 		t.Errorf("missing repo: %v", err)
 	}
-	f = newRepo()
-	f[base+"/contents/"+preset.CIFile+"?ref=main"] = map[string]any{"type": "symlink"}
-	if p, err := Build(context.Background(), f, conf(), "acme", "app", Defaults()); p != nil || err == nil {
-		t.Errorf("a symlink: plan %v, err %v", p, err)
+}
+
+// A refusal is told apart from a failed read, so the page never says GitHub
+// could not be read when it answered.
+func TestRefusals(t *testing.T) {
+	ciPath := base + "/contents/" + preset.CIFile + "?ref=main"
+	repo := func(branch, ownerType string, autoMerge any) map[string]any {
+		return map[string]any{"default_branch": branch, "allow_auto_merge": autoMerge, "owner": map[string]any{"type": ownerType}}
+	}
+	var labels []map[string]any
+	for i := range labelPage {
+		labels = append(labels, map[string]any{"id": i + 1, "name": fmt.Sprint("l", i)})
+	}
+	for name, breakIt := range map[string]func(fakeRepo){
+		"a missing repo": func(f fakeRepo) { delete(f, base) },
+		"no admin":       func(f fakeRepo) { f[base] = repo("main", "Organization", nil) },
+		"a user's repo":  func(f fakeRepo) { f[base] = repo("main", "User", true) },
+		"an odd branch":  func(f fakeRepo) { f[base] = repo("a b", "Organization", true) },
+		"a symlink":      func(f fakeRepo) { f[ciPath] = map[string]any{"type": "symlink"} },
+		"a directory":    func(f fakeRepo) { f[ciPath] = []map[string]any{{"name": "x"}} },
+		"too many labels": func(f fakeRepo) {
+			for page := 1; page <= labelPages; page++ {
+				f[fmt.Sprintf("%s/labels?per_page=%d&page=%d", base, labelPage, page)] = labels
+			}
+		},
+	} {
+		f := newRepo()
+		breakIt(f)
+		p, err := Build(context.Background(), f, conf(), "acme", "app", Defaults())
+		var refused *Refusal
+		if p != nil || !errors.As(err, &refused) {
+			t.Errorf("%s: plan %v, err %v", name, p, err)
+		}
+	}
+	c := conf()
+	c.CodeOwner = ""
+	var refused *Refusal
+	if _, err := Build(context.Background(), newRepo(), c, "acme", "app", Defaults()); !errors.As(err, &refused) {
+		t.Errorf("no code_owner: %v", err)
+	}
+	f := newRepo()
+	f[base] = &doctor.StatusError{Status: 502, Path: base}
+	if _, err := Build(context.Background(), f, conf(), "acme", "app", Defaults()); err == nil || errors.As(err, &refused) {
+		t.Errorf("a failed read: %v", err)
 	}
 }
