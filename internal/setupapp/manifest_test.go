@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-// The manifest asks for exactly the permissions #114 lists, and the page
-// that posts it carries the same manifest.
+// The manifest asks for exactly the permissions #114 lists, plus the reads
+// doctor makes from the Repos page (#140), and the page that posts it
+// carries the same manifest.
 func TestManifest(t *testing.T) {
 	raw, err := os.ReadFile("manifest.json")
 	if err != nil {
@@ -29,12 +30,15 @@ func TestManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
+		"actions":                        "read",
 		"administration":                 "write",
 		"contents":                       "write",
+		"environments":                   "read",
 		"issues":                         "write",
 		"metadata":                       "read",
 		"pull_requests":                  "write",
 		"repository_custom_properties":   "write",
+		"secrets":                        "read",
 		"workflows":                      "write",
 		"organization_administration":    "write",
 		"organization_custom_properties": "admin",

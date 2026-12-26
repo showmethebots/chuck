@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/doctor"
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
@@ -61,6 +62,9 @@ type PageStore interface {
 	LatestTransition(ctx context.Context, itemID int64) (memory.Transition, error)
 	SpendForMonth(ctx context.Context, t time.Time) ([]memory.Spend, error)
 	APIKeyExhaustedUntil(ctx context.Context) (time.Time, error)
+	SaveRepoChecks(ctx context.Context, userID int64, checks []memory.RepoCheck, finished bool, at time.Time) error
+	RepoChecks(ctx context.Context, userID int64) ([]memory.RepoCheck, error)
+	RepoCheck(ctx context.Context, userID int64, owner, name string) (memory.RepoCheck, error)
 }
 
 // Pages is the dashboard: every page the spec lists, each behind a
@@ -77,7 +81,10 @@ type Pages struct {
 	// IssueAuthors are the bots, besides humans, whose issues Approve all
 	// may take (config issue_authors, #113).
 	IssueAuthors []int64
-	Log          *slog.Logger
+	// Survey is what /repos' Refresh holds each repo to (#140). Its
+	// CodeOwner is whoever presses.
+	Survey doctor.SurveyOptions
+	Log    *slog.Logger
 	// MonthlyCapUSD and PerRepoCapUSD are spend.monthly_usd and
 	// spend.per_repo_monthly_usd, shown on /spend.
 	MonthlyCapUSD float64
@@ -97,7 +104,7 @@ func (p *Pages) now() time.Time {
 	return time.Now()
 }
 
-var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend"}
+var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend", "doctor"}
 
 // refresh is how often, in seconds, chuck.js reloads a page that shows
 // work in progress.
@@ -141,6 +148,7 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 	}
 	page("GET /{$}", p.home)
 	page("GET /repos", p.repos)
+	page("GET /repos/{owner}/{repo}/doctor", p.doctorPage)
 	page("GET /r/{owner}/{repo}", p.repo)
 	page("GET /r/{owner}/{repo}/i/{n}", p.item)
 	page("GET /r/{owner}/{repo}/runs/{id}", p.run)
@@ -153,6 +161,7 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		}
 		p.auth = a
 		a.stepUp = p.approved
+		action("POST /repos/refresh", p.refreshRepos)
 		action("POST /r/{owner}/{repo}/intake", p.intake)
 		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
 		action("POST /r/{owner}/{repo}/i/{n}/answer", p.answer)
@@ -203,7 +212,10 @@ func (p *Pages) fail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 type repoRow struct {
-	Repo                        memory.Repo
+	Repo memory.Repo
+	// Known is a repo chuck holds; the rest only a refresh has seen.
+	Known                       bool
+	Check                       checkCells
 	Active, Queued, Escalations int
 	// Unstaffed counts approved items waiting because the repo's
 	// loop.json names no builder: the sign the repo needs one.
@@ -217,8 +229,9 @@ type openRun struct {
 	Item memory.Item
 }
 
-// repos is every repo chuck knows, with its counts and spend, and what is
-// running now. The home page is the inbox (inbox.go).
+// repos is every repo chuck knows, with its counts and spend, every other
+// repo the person's last refresh saw (#140), and what is running now. It
+// reads nothing from GitHub. The home page is the inbox (inbox.go).
 func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	repos, err := p.Store.Repos(ctx)
@@ -231,6 +244,17 @@ func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, r, err)
 		return
 	}
+	sess, _ := SessionFrom(ctx)
+	checks, err := p.Store.RepoChecks(ctx, sess.UserID)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
+	checked := map[string]memory.RepoCheck{}
+	for _, c := range checks {
+		checked[strings.ToLower(c.Owner+"/"+c.Name)] = c
+	}
+	known := map[string]bool{}
 	byRepo := map[int64]memory.Repo{}
 	var rows, unstaffed []repoRow
 	for _, rp := range repos {
@@ -240,7 +264,12 @@ func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 			p.fail(w, r, err)
 			return
 		}
-		row := repoRow{Repo: rp}
+		row := repoRow{Repo: rp, Known: true}
+		key := strings.ToLower(rp.Owner + "/" + rp.Name)
+		known[key] = true
+		if c, ok := checked[key]; ok {
+			row.Check = cellsFor(c)
+		}
 		for _, it := range items {
 			switch {
 			case loop.State(it.State).Active():
@@ -263,6 +292,11 @@ func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 			unstaffed = append(unstaffed, row)
 		}
 	}
+	for _, c := range checks {
+		if !known[strings.ToLower(c.Owner+"/"+c.Name)] {
+			rows = append(rows, repoRow{Repo: memory.Repo{Owner: c.Owner, Name: c.Name}, Check: cellsFor(c)})
+		}
+	}
 	runs, err := p.Store.OpenRuns(ctx)
 	if err != nil {
 		p.fail(w, r, err)
@@ -278,7 +312,9 @@ func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 		open = append(open, openRun{Run: run, Item: it, Repo: byRepo[it.RepoID]})
 	}
 	p.render(w, r, "repos", "repos", map[string]any{"Repos": rows, "Unstaffed": unstaffed, "Running": open,
-		"CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused")})
+		"CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
+		"CanRefresh": p.canRefresh(), "RefreshFailed": r.URL.Query().Get("refresh") == "failed",
+		"NotRevoked": r.URL.Query().Get("revoke") == "failed"})
 }
 
 // repoFrom loads the {owner}/{repo} in the path.

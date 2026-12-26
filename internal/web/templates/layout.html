@@ -38,3 +38,4 @@ the end of a long one behind Show all. */}}
 {{else}}<div class="brief">{{template "prose" (prose .Text)}}</div>{{if .Holds}}<ul class="holds brief">{{range .Holds}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
 {{end}}{{end}}{{end}}
 {{define "long"}}{{with fold .}}{{if .Head}}<details class="long"><summary><span class="head">{{template "text" .Head}}</span><span class="all">Show all</span><span class="less">Show less</span></summary><div class="prose">{{template "blocks" (whole .Full).All}}</div></details>{{else}}{{template "text" .Full}}{{end}}{{end}}{{end}}
+{{define "when"}}{{.}}{{if ne . "just now"}} ago{{end}}{{end}}

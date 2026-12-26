@@ -1,6 +1,11 @@
 {{define "main"}}
 {{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
+{{if .RefreshFailed}}<p class="notice">The refresh did not finish. A repo that could not be read shows no result; press Refresh to try again.</p>{{end}}
+{{if .NotRevoked}}<p class="notice">GitHub did not confirm that the sign-in token was revoked. Revoke chuck-setup yourself at <a href="https://github.com/settings/apps/authorizations">github.com/settings/apps/authorizations</a>.</p>{{end}}
 <h1>Repos</h1>
+{{if .CanRefresh}}<form class="act" method="post" action="/repos/refresh"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Refresh</button></form>
+<p class="brief">Signs you in to chuck-setup, reads every repo it can see for you, and revokes the sign-in.</p>
+{{else}}<p class="brief">Setup is not configured, so chuck cannot check repos from here.</p>{{end}}
 {{if .Unstaffed}}
 <section class="card pop">
 <h2>Needs a builder</h2>
@@ -12,14 +17,16 @@
 {{end}}
 {{if .Repos}}
 <table>
-<thead><tr><th>Repo</th><th>Mode</th><th>loop.json</th><th>Active</th><th>Queued</th><th>Unstaffed</th><th>Escalations</th><th>Month spend</th></tr></thead>
+<thead><tr><th>Repo</th><th>Mode</th><th>loop.json</th><th>merge-gate</th><th>Builder</th><th>Doctor</th><th>Active</th><th>Queued</th><th>Unstaffed</th><th>Escalations</th><th>Month spend</th></tr></thead>
 <tbody>
 {{range .Repos}}
 <tr{{if or .Escalations .Unstaffed}} class="attention"{{end}}>
-  <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a></td>
-  <td>{{if .Repo.Enabled}}enabled{{else}}read-only{{end}}</td>
-  <td>{{if .Repo.ConfigSHA}}<span class="mono">{{short .Repo.ConfigSHA}}</span>, read {{ago .Repo.ConfigReadAt}} ago{{else}}never read{{end}}</td>
-  <td>{{.Active}}</td><td>{{.Queued}}</td><td>{{.Unstaffed}}</td><td>{{.Escalations}}</td><td>{{usd .SpendUSD}}</td>
+  <td>{{if .Known}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a>{{else}}{{.Repo.Owner}}/{{.Repo.Name}}{{end}}</td>
+  <td>{{if not .Known}}not in chuck{{else if .Repo.Enabled}}enabled{{else}}read-only{{end}}</td>
+  <td>{{if not .Known}}—{{else if .Repo.ConfigSHA}}<span class="mono">{{short .Repo.ConfigSHA}}</span>, read {{ago .Repo.ConfigReadAt}} ago{{else}}never read{{end}}</td>
+  <td>{{or .Check.Gate "—"}}</td><td>{{or .Check.Builder "—"}}</td>
+  <td>{{if not .Check.Result}}not checked yet{{else if eq .Check.Result "unread"}}could not be read, tried {{template "when" (ago .Check.CheckedAt)}}{{else}}<a href="/repos/{{.Repo.Owner}}/{{.Repo.Name}}/doctor">{{.Check.Result}}</a>, read {{template "when" (ago .Check.CheckedAt)}}{{end}}</td>
+  {{if .Known}}<td>{{.Active}}</td><td>{{.Queued}}</td><td>{{.Unstaffed}}</td><td>{{.Escalations}}</td><td>{{usd .SpendUSD}}</td>{{else}}<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>{{end}}
 </tr>
 {{end}}
 </tbody>

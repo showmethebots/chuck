@@ -74,6 +74,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/doctor"
 	"github.com/showmethebots/chuck/internal/engine"
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/memory"
@@ -337,6 +338,7 @@ func newDashboard(c *config.Chuck, getenv func(string) string, store *memory.Sto
 	pages := &web.Pages{
 		Store: store, Actions: eng, Issues: eng, Log: log, IssueAuthors: r.IssueAuthors,
 		MonthlyCapUSD: r.Spend.MonthlyUSD, PerRepoCapUSD: r.Spend.PerRepoMonthlyUSD,
+		Survey: doctor.SurveyOptions{Chuck: r, ChuckAppIDs: chuckAppIDs(r.Apps)},
 	}
 	// Resolved from c: Resolve's copy leaves setup_app out.
 	if sc, err := c.ResolveSetupApp(getenv); err != nil {
@@ -346,6 +348,18 @@ func newDashboard(c *config.Chuck, getenv func(string) string, store *memory.Sto
 	}
 	log.Info("dashboard on", "oauth_app", r.Apps[0].Owner)
 	return auth, pages
+}
+
+// chuckAppIDs is chuck's App id by the lowercased owner it serves, for
+// doctor's chuck-gated checks. newEngine has already refused a bad id.
+func chuckAppIDs(apps []config.App) map[string]int64 {
+	out := map[string]int64{}
+	for _, a := range apps {
+		if id, err := strconv.ParseInt(a.AppID, 10, 64); err == nil {
+			out[strings.ToLower(a.Owner)] = id
+		}
+	}
+	return out
 }
 
 // newLauncher picks the one launcher the environment names.

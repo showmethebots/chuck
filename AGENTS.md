@@ -189,6 +189,9 @@ delete it rather than rewrite it.
   `chuck-setup`, finished only by the browser and session that pressed, and
   `setupapp.App.ApplyWeb` runs nothing unless GitHub names that person. The
   apply outlives a closed tab, not a stopping chuck, so the revoke still runs.
+  What an apply reads is saved for, and shown to, only the person whose
+  sign-in read it, and a repo it could not read keeps no earlier result
+  (`repo_checks`, #140).
 - **Org setup never leaves a repo without a gate.** `orgsetup` saves what
   it replaces before its first write, then defines `merge-gate` (default
   `owner`), then makes the `chuck gate` ruleset, and only then retargets the

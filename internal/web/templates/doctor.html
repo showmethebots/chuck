@@ -1,0 +1,16 @@
+{{define "main"}}
+<p><a href="/repos">All repos</a></p>
+<h1>{{.Check.Owner}}/{{.Check.Name}}</h1>
+<p>doctor: <span class="mono">{{.Check.Result}}</span>, read {{template "when" (ago .Check.CheckedAt)}}</p>
+<table>
+<thead><tr><th>Check</th><th>Status</th><th>Detail</th><th>Who can fix</th></tr></thead>
+<tbody>
+{{range .Rows}}
+<tr{{if ne .Status "pass"}} class="attention"{{end}}>
+  <td>{{.Check}}</td><td class="mono">{{.Status}}</td><td class="detail">{{.Detail}}</td>
+  <td>{{if ne .Status "pass"}}{{.Fixer}}{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
