@@ -17,7 +17,7 @@
 {{end}}
 {{if .Repos}}
 <table>
-<thead><tr><th>Repo</th><th>Mode</th><th>loop.json</th><th>merge-gate</th><th>Builder</th><th>Doctor</th><th>Active</th><th>Queued</th><th>Unstaffed</th><th>Escalations</th><th>Month spend</th></tr></thead>
+<thead><tr><th>Repo</th><th>Mode</th><th>loop.json</th><th>merge-gate</th><th>Builder</th><th>Doctor</th><th>Set up</th><th>Active</th><th>Queued</th><th>Unstaffed</th><th>Escalations</th><th>Month spend</th></tr></thead>
 <tbody>
 {{range .Repos}}
 <tr{{if or .Escalations .Unstaffed}} class="attention"{{end}}>
@@ -26,6 +26,7 @@
   <td>{{if not .Known}}—{{else if .Repo.ConfigSHA}}<span class="mono">{{short .Repo.ConfigSHA}}</span>, read {{ago .Repo.ConfigReadAt}} ago{{else}}never read{{end}}</td>
   <td>{{or .Check.Gate "—"}}</td><td>{{or .Check.Builder "—"}}</td>
   <td>{{if not .Check.Result}}not checked yet{{else if eq .Check.Result "unread"}}could not be read, tried {{template "when" (ago .Check.CheckedAt)}}{{else}}<a href="/repos/{{.Repo.Owner}}/{{.Repo.Name}}/doctor">{{.Check.Result}}</a>, read {{template "when" (ago .Check.CheckedAt)}}{{end}}</td>
+  <td>{{if .Check.SetUp}}—{{else}}<a href="/repos/{{.Repo.Owner}}/{{.Repo.Name}}/setup">Set up</a>{{end}}</td>
   {{if .Known}}<td>{{.Active}}</td><td>{{.Queued}}</td><td>{{.Unstaffed}}</td><td>{{.Escalations}}</td><td>{{usd .SpendUSD}}</td>{{else}}<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>{{end}}
 </tr>
 {{end}}

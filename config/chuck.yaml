@@ -16,6 +16,9 @@ issue_authors:
   - 343315853 # chuck-showme-bot[bot], which opens the sub-issues intake splits off
   - 366027164 # smtb-claude[bot], which files issues for Clark
 
+# Who a repo's setup names in CODEOWNERS (#115).
+code_owner: cwinters8
+
 apps:
   - owner: showmethebots
     app_id: ${GITHUB_APP_ID}

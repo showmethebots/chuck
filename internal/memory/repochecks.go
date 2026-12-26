@@ -20,7 +20,10 @@ type RepoCheck struct {
 	// Result is "pass", "miss", "review" or CheckUnread.
 	Result string
 	// Report is doctor's report as JSON, empty when unread.
-	Report    string
+	Report string
+	// Stack is the stack preset guessed from the repo's root files, "" when
+	// they were not read.
+	Stack     string
 	CheckedAt time.Time
 }
 
@@ -33,7 +36,7 @@ func (s *Store) SaveRepoChecks(ctx context.Context, userID int64, checks []RepoC
 		args := []any{userID}
 		if !finished {
 			q = `UPDATE repo_checks SET merge_gate = '', loop_state = '', builders = '[]',
-				result = 'unread', report = '', checked_at = ? WHERE user_id = ?`
+				result = 'unread', report = '', stack = '', checked_at = ? WHERE user_id = ?`
 			args = []any{ts(at), userID}
 		}
 		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
@@ -45,9 +48,9 @@ func (s *Store) SaveRepoChecks(ctx context.Context, userID int64, checks []RepoC
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO repo_checks
-				(user_id, owner, name, merge_gate, loop_state, builders, result, report, checked_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				userID, c.Owner, c.Name, c.MergeGate, c.LoopState, string(builders), c.Result, c.Report, ts(at)); err != nil {
+				(user_id, owner, name, merge_gate, loop_state, builders, result, report, stack, checked_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				userID, c.Owner, c.Name, c.MergeGate, c.LoopState, string(builders), c.Result, c.Report, c.Stack, ts(at)); err != nil {
 				return err
 			}
 		}
@@ -55,7 +58,7 @@ func (s *Store) SaveRepoChecks(ctx context.Context, userID int64, checks []RepoC
 	})
 }
 
-const repoCheckColumns = `owner, name, merge_gate, loop_state, builders, result, report, checked_at`
+const repoCheckColumns = `owner, name, merge_gate, loop_state, builders, result, report, stack, checked_at`
 
 // RepoChecks lists what userID's refreshes saved, by owner and name.
 func (s *Store) RepoChecks(ctx context.Context, userID int64) ([]RepoCheck, error) {
@@ -89,7 +92,7 @@ func (s *Store) RepoCheck(ctx context.Context, userID int64, owner, name string)
 func scanRepoCheck(row interface{ Scan(...any) error }) (RepoCheck, error) {
 	var c RepoCheck
 	var builders, at string
-	if err := row.Scan(&c.Owner, &c.Name, &c.MergeGate, &c.LoopState, &builders, &c.Result, &c.Report, &at); err != nil {
+	if err := row.Scan(&c.Owner, &c.Name, &c.MergeGate, &c.LoopState, &builders, &c.Result, &c.Report, &c.Stack, &at); err != nil {
 		return RepoCheck{}, err
 	}
 	if err := json.Unmarshal([]byte(builders), &c.Builders); err != nil {

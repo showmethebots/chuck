@@ -1,0 +1,44 @@
+{{define "main"}}
+<p><a href="/repos">All repos</a></p>
+<h1>Set up {{.Owner}}/{{.Name}}</h1>
+<p class="brief">Show plan signs you in to chuck-setup, reads the repo, and revokes the sign-in. It changes nothing on GitHub.</p>
+{{if not .CanSetup}}<p class="notice">Setup is not configured, so chuck cannot plan from here.</p>{{end}}
+{{if .Problems}}<p class="notice">No plan yet. Fix the marked fields.</p>{{end}}
+<form class="setup" method="post" action="/repos/{{.Owner}}/{{.Name}}/setup">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="prefilled_stack" value="{{.F.PrefilledStack}}">
+<label>Stack
+<select name="stack">
+<option value=""{{if not .F.Stack}} selected{{end}}>guess from the repo's files</option>
+{{range .Stacks}}<option value="{{.}}"{{if eq (print .) $.F.Stack}} selected{{end}}>{{.}}</option>
+{{end}}</select></label>
+{{with index .Problems "stack"}}<p class="invalid">{{.}}</p>{{end}}
+<label>CI test command <input type="text" name="test" value="{{.F.Test}}" placeholder="the stack's" autocapitalize="off" spellcheck="false"></label>
+<p class="brief">Left as the stack's own command, it follows the stack you pick.</p>
+{{with index .Problems "test"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Builder
+<select name="builder">
+<option value=""{{if not .F.Builder}} selected{{end}}>none</option>
+{{range .Builders}}<option value="{{.}}"{{if eq . $.F.Builder}} selected{{end}}>{{.}}</option>
+{{end}}</select></label>
+{{with index .Problems "builder"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Who merges
+<select name="gate">
+<option value="chuck"{{if eq .F.Gate "chuck"}} selected{{end}}>chuck</option>
+<option value="owner"{{if eq .F.Gate "owner"}} selected{{end}}>owner</option>
+</select></label>
+{{with index .Problems "gate"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Extra risk paths, one per line <textarea name="risk" rows="3" autocapitalize="off" spellcheck="false">{{.F.Risk}}</textarea></label>
+{{with index .Problems "risk"}}<p class="invalid">{{.}}</p>{{end}}
+<label class="check"><input type="checkbox" name="deploy" value="on"{{if .F.Deploy}} checked{{end}}> Deploy and e2e</label>
+{{with index .Problems "deploy"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Intake model <input type="text" name="model_intake" value="{{.F.IntakeModel}}" autocapitalize="off" spellcheck="false"></label>
+{{with index .Problems "model_intake"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Default model <input type="text" name="model" value="{{.F.Model}}" autocapitalize="off" spellcheck="false"></label>
+{{with index .Problems "model"}}<p class="invalid">{{.}}</p>{{end}}
+<label>WIP limit <input type="text" name="wip" inputmode="numeric" value="{{.F.WIP}}"></label>
+{{with index .Problems "wip"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Stale hours <input type="text" name="stale" inputmode="numeric" value="{{.F.Stale}}"></label>
+{{with index .Problems "stale"}}<p class="invalid">{{.}}</p>{{end}}
+{{if .CanSetup}}<p><button type="submit">Show plan</button></p>{{end}}
+</form>
+{{end}}

@@ -41,7 +41,12 @@ type Chuck struct {
 	// SetupApp is nil when chuck.yaml has no setup_app section, and on
 	// Resolve's copy. ResolveSetupApp says whether the App is configured.
 	SetupApp *SetupApp `yaml:"setup_app"`
+	// CodeOwner is the GitHub login or org/team that a repo's setup names
+	// in CODEOWNERS (#115). Empty leaves setup unable to plan.
+	CodeOwner string `yaml:"code_owner"`
 }
+
+var codeOwnerRe = regexp.MustCompile(`^[A-Za-z0-9-]+(/[A-Za-z0-9_.-]+)?$`)
 
 // Human is a GitHub user chuck trusts: dashboard login, labels that start
 // or approve stages and merges. The numeric id is the
@@ -216,6 +221,9 @@ func (c *Chuck) validate() error {
 		checkValue(&p, at+".oauth_client_secret", a.OAuthClientSecret, true)
 	}
 
+	if c.CodeOwner != "" && !codeOwnerRe.MatchString(c.CodeOwner) {
+		p.add("code_owner: want a GitHub login or org/team without the at sign, got %q", c.CodeOwner)
+	}
 	c.validateBuilders(&p, seenHuman)
 	c.validateIssueAuthors(&p, seenHuman)
 	if c.SetupApp != nil {

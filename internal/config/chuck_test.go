@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -475,5 +476,24 @@ func TestBuilderSelfStart(t *testing.T) {
 	// A value that is not a boolean is refused, not read as true.
 	if _, err := ParseChuck([]byte(validChuck + validBuilders + "    self_start: sometimes\n")); err == nil {
 		t.Error("self_start: sometimes accepted")
+	}
+}
+
+func TestCodeOwner(t *testing.T) {
+	dir := "../../config"
+	b, err := os.ReadFile(filepath.Join(dir, "chuck.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for owner, ok := range map[string]bool{"cwinters8": true, "acme/platform": true, "": true, "\"@clark\"": false, "two words": false} {
+		tmp := t.TempDir()
+		doc := strings.Replace(string(b), "code_owner: cwinters8", "code_owner: "+owner, 1)
+		if err := os.WriteFile(filepath.Join(tmp, "chuck.yaml"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadChuck(tmp)
+		if ok != (err == nil) || !ok && !strings.Contains(err.Error(), "code_owner") {
+			t.Errorf("%q: %v", owner, err)
+		}
 	}
 }
