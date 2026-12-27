@@ -216,6 +216,7 @@ func (e *Engine) tickRepo(ctx context.Context, rc *repoCtx) {
 		}
 		delete(e.factErrors, it.ID)
 	}
+	e.sendBackConflicts(ctx, rc)
 
 	e.syncTitles(ctx, rc, items)
 
@@ -542,4 +543,47 @@ func (e *Engine) reconcileItem(ctx context.Context, rc *repoCtx, it memory.Item)
 		}
 	}
 	return nil
+}
+
+// sendBackConflicts reads each open PR the loop holds in review,
+// awaiting-merge or merging, and applies a tick with its full facts to one
+// GitHub says conflicts with its base, so the transition sends it back
+// (#172). No webhook fires when a PR becomes conflicted, so this runs on
+// every tick and after a merge into the default branch. A PR whose
+// mergeable is still unknown is left for the next tick, and a read that
+// fails is only logged: reconcileItem already escalates a PR chuck cannot
+// read.
+func (e *Engine) sendBackConflicts(ctx context.Context, rc *repoCtx) {
+	items, err := e.Store.Items(ctx, rc.row.ID)
+	if err != nil {
+		e.Log.Error("conflicts: list items", "repo", rc.loop.FullName, "err", err.Error())
+		return
+	}
+	for i := range items {
+		it := items[i]
+		if it.Kind != memory.KindPR {
+			continue
+		}
+		switch loop.State(it.State) {
+		case loop.StateReview, loop.StateAwaitingMerge, loop.StateMerging:
+		default:
+			continue
+		}
+		pr, err := rc.api.PullRequest(ctx, it.Number)
+		if err != nil {
+			e.Log.Warn("conflicts: read PR", "repo", rc.loop.FullName, "pr", it.Number, "err", err.Error())
+			continue
+		}
+		if pr.State != "open" || !pr.Conflicted() {
+			continue
+		}
+		res, err := e.input(ctx, rc, &it, loop.Input{Kind: loop.InputTick}, meta{kind: "tick", ref: "merge conflict", actor: "chuck"})
+		if err != nil {
+			e.Log.Error("conflicts: apply", "repo", rc.loop.FullName, "pr", it.Number, "err", err.Error())
+			continue
+		}
+		if len(res.Changes) > 0 {
+			e.Log.Info("sent back a PR that conflicts with its base", "repo", rc.loop.FullName, "pr", it.Number, "result", describe(res))
+		}
+	}
 }

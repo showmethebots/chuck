@@ -201,6 +201,8 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 		return ok(detail)
 	case loop.EffectNudge:
 		return e.nudgeBuilder(ctx, rc, ef, transitionID, idx)
+	case loop.EffectConflict:
+		return e.conflictComment(ctx, rc, ef, transitionID, idx)
 	case loop.EffectBuilderLabel:
 		// The label only shows the assignment; items.builder is the record.
 		// Adding a label the issue already has is a no-op, so a retry is safe.
@@ -332,6 +334,36 @@ func (e *Engine) nudgeBuilder(ctx context.Context, rc *repoCtx, ef loop.Effect, 
 		return failed(err)
 	}
 	return ok("nudged " + ef.Text)
+}
+
+// conflictComment tells a builder its PR conflicts with its base and was
+// sent back (#172). Like the nudge it names the builder:<name> label
+// rather than mentioning anyone. Every word is fixed or chuck's own: the
+// builder's name from config/chuck.yaml, the head as a short sha, and the
+// base branch only when it is a plain branch name. GitHub's error text is
+// never quoted.
+func (e *Engine) conflictComment(ctx context.Context, rc *repoCtx, ef loop.Effect, transitionID int64, idx int) outcome {
+	if ef.Text == "" {
+		return outcome{status: statusAbandoned, detail: "no builder to tell"}
+	}
+	marker := fmt.Sprintf("transition=%d effect=%d", transitionID, idx)
+	if posted, err := e.posted(ctx, rc, ef.Item.Number, marker); err != nil {
+		return failed(err)
+	} else if posted {
+		return ok("already posted")
+	}
+	base := "the base branch"
+	if b := loop.RefName(ef.BaseRef); b != loop.UnnamedRef {
+		base = "`" + b + "`"
+	}
+	body := fmt.Sprintf("`builder:%s` this pull request conflicts with its base branch %s at `%s`, so it cannot merge. "+
+		"chuck sent it back and withdrew its approval. Merge %s into this branch, resolve the conflicts, push, "+
+		"and mark the pull request ready for review again. The new head is reviewed again, and a risk path "+
+		"needs a person's approval again.", ef.Text, base, short(ef.SHA), base)
+	if _, err := rc.api.Comment(ctx, ef.Item.Number, body, marker); err != nil {
+		return failed(err)
+	}
+	return ok("told " + ef.Text + " of the conflict")
 }
 
 func (e *Engine) login(ctx context.Context, rc *repoCtx, id int64) (string, error) {

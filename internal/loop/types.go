@@ -345,6 +345,10 @@ type PRFacts struct {
 	// off, or another hold). A failure blocks approval: legacy sweep
 	// findings require review; withdrawal must first return to pending.
 	LoopStatus string
+	// Conflict is GitHub reporting that the PR conflicts with its base
+	// (mergeable false, mergeable_state dirty, github.PR.Conflicted).
+	// Unknown is false: GitHub may not have worked it out yet.
+	Conflict bool
 }
 
 // OpenRun is a run that has not ended.
@@ -392,6 +396,9 @@ const (
 	EffectBuilderLabel     EffectKind = "builder_label"    // add builder:<Text> to the issue
 	EffectConvertToDraft   EffectKind = "convert_to_draft" // so the builder's next ready for review is a fresh signal
 	EffectNudge            EffectKind = "nudge"            // comment naming the builder:<Text> label
+	// EffectConflict tells builder:<Text> its PR conflicts with its base
+	// (BaseRef) at SHA and must merge the base in (#172).
+	EffectConflict EffectKind = "conflict_comment"
 )
 
 // Status values for chuck/loop.

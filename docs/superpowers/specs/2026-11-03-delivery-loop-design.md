@@ -220,7 +220,8 @@ type Result struct {
     Changes []Change // item, new state, escalated_from, pending stage, reason; ID 0 creates the item
     Effects []Effect // state_label, mention, launch, set_status, enable_auto_merge,
                      // disable_auto_merge, convert_to_draft, dispatch_workflow,
-                     // destroy_machine, open_ratchet_issue
+                     // destroy_machine, open_ratchet_issue, builder_label,
+                     // nudge, conflict_comment
     Reason  string   // why nothing changed, when nothing did
 }
 func Transition(item *Item, repo Repo, cfg *config.Loop, in Input, now time.Time) Result
@@ -303,6 +304,7 @@ them. Every row below applies to every repo.
 | `pull_request.labeled loop:approve-prod` by a human, or dashboard Promote | `awaiting-prod-approval` | → `promoting`, dispatch deploy-prod |
 | `workflow_run deploy-prod` success | `promoting` | PR → `done`; issue → `done`; ratchet issue if `ratchet` is on and the issue is not itself a ratchet issue; start next ready |
 | `workflow_run deploy-prod` failure | `promoting` | → `needs-human` |
+| tick, or a merge into the default branch (#172), with GitHub reporting the PR conflicts with its base (`mergeable` false, `mergeable_state` `dirty`) | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge, destroy an open review run, and a `conflict_comment` naming the builder, the base and the head; from `merging`, fail `chuck/loop` on the approved commit; from `awaiting-merge` at the WIP limit, or with no builder, → `needs-human`. `mergeable` null (GitHub has not worked it out) and every other `mergeable_state` (`blocked`, `behind`, `unstable`, `clean`) change nothing |
 | tick | `building` or `changes-requested` older than `stale_hours`, `nudged_at` unset | stays; mention the builder, set `nudged_at` |
 | tick | `building` or `changes-requested`, `nudged_at` older than `stale_hours` | → `needs-human` |
 | tick | any other active state older than `stale_hours` | → `needs-human` |
@@ -557,6 +559,18 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   (another App, or a user not in `humans`) → `needs-human`, auto-merge
   off and no `chuck/loop` status on the new head, rather than waiting out
   `stale_hours`.
+- **A conflict goes back to the builder.** GitHub fires no event when a
+  PR starts to conflict with its base, and auto-merge then waits forever,
+  so chuck reads `mergeable` for each PR in `review`, `awaiting-merge` or
+  `merging` on every tick and after any merge into the default branch.
+  `mergeable` false with `mergeable_state` `dirty` sends the PR back as a
+  builder's push does (approval withdrawn, auto-merge off, draft), with
+  one comment telling `builder:<name>` to merge the base in, push and mark
+  it ready. The comment is fixed words, the builder's name, the head's
+  short sha and the base only when it is a plain branch name; it never
+  quotes GitHub. Unknown (null) waits for the next read. What comes back
+  is a new head, so it is reviewed again and a risk path needs a fresh
+  approval.
 - **A retarget is not a handoff either.** A review covers the diff
   against the base it saw, so a builder could open a PR from a branch
   that already holds unreviewed commits against another branch of its
@@ -603,7 +617,8 @@ who did something, by numeric GitHub id, never what a PR or comment says.
 
 The new effects are `convert_to_draft` (GraphQL
 `convertPullRequestToDraft`) and `disable_auto_merge` (GraphQL
-`disablePullRequestAutoMerge`), both safe to run twice.
+`disablePullRequestAutoMerge`), both safe to run twice. `conflict_comment`
+(#172) posts once per transition, by its marker, like a mention.
 
 ## The ratchet
 
