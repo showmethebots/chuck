@@ -43,14 +43,7 @@ func (s *Store) SaveRepoChecks(ctx context.Context, userID int64, checks []RepoC
 			return err
 		}
 		for _, c := range checks {
-			builders, err := json.Marshal(c.Builders)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO repo_checks
-				(user_id, owner, name, merge_gate, loop_state, builders, result, report, stack, checked_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				userID, c.Owner, c.Name, c.MergeGate, c.LoopState, string(builders), c.Result, c.Report, c.Stack, ts(at)); err != nil {
+			if err := saveRepoCheck(ctx, tx, userID, c, at); err != nil {
 				return err
 			}
 		}
@@ -101,4 +94,30 @@ func scanRepoCheck(row interface{ Scan(...any) error }) (RepoCheck, error) {
 	var err error
 	c.CheckedAt, err = parseTS(at)
 	return c, err
+}
+
+// SaveRepoCheck saves userID's reading of one repo, leaving the rest as the
+// last refresh saved them (#142).
+func (s *Store) SaveRepoCheck(ctx context.Context, userID int64, c RepoCheck, at time.Time) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		// The stored key is the name as GitHub spelled it; one read by another
+		// spelling replaces it.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM repo_checks
+			WHERE user_id = ? AND lower(owner) = lower(?) AND lower(name) = lower(?)`, userID, c.Owner, c.Name); err != nil {
+			return err
+		}
+		return saveRepoCheck(ctx, tx, userID, c, at)
+	})
+}
+
+func saveRepoCheck(ctx context.Context, tx *sql.Tx, userID int64, c RepoCheck, at time.Time) error {
+	builders, err := json.Marshal(c.Builders)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO repo_checks
+		(user_id, owner, name, merge_gate, loop_state, builders, result, report, stack, checked_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		userID, c.Owner, c.Name, c.MergeGate, c.LoopState, string(builders), c.Result, c.Report, c.Stack, ts(at))
+	return err
 }

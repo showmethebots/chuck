@@ -1,0 +1,47 @@
+{{define "main"}}
+<p><a href="/repos">All repos</a> · <a href="/repos/{{.Owner}}/{{.Name}}/setup">Settings</a></p>
+<h1>Apply to {{.Owner}}/{{.Name}}</h1>
+{{if .NotRevoked}}<p class="notice">GitHub did not confirm that the sign-in token was revoked. Revoke chuck-setup yourself: open <a href="https://github.com/settings/apps/authorizations">github.com/settings/apps/authorizations</a> and press Revoke beside chuck-setup.</p>{{end}}
+{{if .A.Why}}<p class="notice">Nothing was applied: the repo is unchanged. {{.A.Why}}</p>
+{{else}}
+{{if .A.Failed}}<p class="notice">The apply stopped part way. Plan and apply again to finish the rest.</p>
+{{else}}<p class="clear">The plan was applied.</p>{{end}}
+<h2>Steps</h2>
+<table>
+<thead><tr><th>Step</th><th>State</th><th>Why</th></tr></thead>
+<tbody>
+{{range .A.Result.Steps}}
+<tr{{if ne .State "done"}} class="attention"{{end}}><td>{{.Name}}</td><td class="mono">{{.State}}</td><td class="detail">{{.Why}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{if .A.Result.PR}}<h2>Setup pull request</h2>
+<p><a href="{{.A.Result.PR}}">{{.A.Result.PR}}</a></p>
+<p class="brief">Its files land when you merge it.</p>{{end}}
+<h2>doctor, read after the apply</h2>
+{{if .A.Rows}}
+<table>
+<thead><tr><th>Check</th><th>Status</th><th>Detail</th><th>Who can fix</th></tr></thead>
+<tbody>
+{{range .A.Rows}}
+<tr{{if ne .Status "pass"}} class="attention"{{end}}>
+  <td>{{.Check}}</td><td class="mono">{{.Status}}</td><td class="detail">{{.Detail}}</td>
+  <td>{{if ne .Status "pass"}}{{.Fixer}}{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="notice">The repo could not be read after the apply. Refresh on the Repos page reads it again.</p>{{end}}
+{{end}}
+{{if or .A.Why .A.Failed}}
+<form class="act" method="post" action="/repos/{{.Owner}}/{{.Name}}/setup">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="stack" value="{{.F.Stack}}"><input type="hidden" name="prefilled_stack" value="{{.F.PrefilledStack}}">
+<input type="hidden" name="test" value="{{.F.Test}}"><input type="hidden" name="builder" value="{{.F.Builder}}">
+<input type="hidden" name="gate" value="{{.F.Gate}}"><input type="hidden" name="risk" value="{{.F.Risk}}">
+<input type="hidden" name="model_intake" value="{{.F.IntakeModel}}"><input type="hidden" name="model" value="{{.F.Model}}">
+<input type="hidden" name="wip" value="{{.F.WIP}}"><input type="hidden" name="stale" value="{{.F.Stale}}">
+<button type="submit">Show a new plan</button>
+</form>
+{{end}}
+{{end}}

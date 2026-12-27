@@ -70,6 +70,14 @@ func (s Survey) Finished() bool {
 	return true
 }
 
+// ReadOne surveys one repo of an organization, as ReadAll surveys each. rd
+// must read with the person's user access token. It only reads.
+func ReadOne(ctx context.Context, rd Reader, owner, name string, opt SurveyOptions) Seen {
+	l := listedRepo{Name: name}
+	l.Owner.Login, l.Owner.Type = owner, "Organization"
+	return readRepo(ctx, rd, l, opt)
+}
+
 type listedRepo struct {
 	Name  string `json:"name"`
 	Owner struct {

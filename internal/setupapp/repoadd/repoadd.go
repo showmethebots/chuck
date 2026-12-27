@@ -1,9 +1,10 @@
-// Package repoadd plans the setup of an existing repo for chuck (#115): the
-// one engine behind the dashboard's Set up form (#141) and `chuck repo add`.
-// The settings, their defaults and their validation live here only.
+// Package repoadd plans and applies the setup of an existing repo for chuck
+// (#115): the one engine behind the dashboard's Set up form (#141, #142) and
+// `chuck repo add`. The settings, their defaults and their validation live
+// here only.
 //
 // A plan reads GitHub through a doctor.Reader, which can only GET, so
-// planning cannot change anything.
+// planning cannot change anything. Only Apply takes a Writer.
 package repoadd
 
 import (
@@ -148,6 +149,14 @@ type Plan struct {
 	// AutoMergeOn says Allow auto-merge is on already.
 	AutoMergeOn bool
 	Title       string
+	// Pins are the labels among Labels whose ids Apply adds to loop.json
+	// once it has made them: GitHub gives a label its id only then.
+	Pins []string
+
+	// settings and options are what Build planned from, which Apply plans
+	// and renders with again.
+	settings Settings
+	options  preset.Options
 }
 
 // Changes reports whether an apply would change anything.
@@ -237,10 +246,15 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 	if r.Owner.Type == "User" {
 		return nil, refuse("only an organization's repo has a merge-gate property to set")
 	}
+	// Apply commits to HeadBranch, which must never be the default branch.
+	if strings.EqualFold(r.DefaultBranch, HeadBranch) {
+		return nil, refuse("the default branch is %s, which the setup pull request needs for its own", HeadBranch)
+	}
 	out := &Plan{
 		Owner: owner, Repo: repo, Branch: r.DefaultBranch, Stack: s.Stack,
-		GateAfter: s.Gate, AutoMergeOn: *r.AllowAutoMerge, Title: PRTitle,
+		GateAfter: s.Gate, AutoMergeOn: *r.AllowAutoMerge, Title: PRTitle, settings: s,
 	}
+	out.settings.Risk = slices.Clone(s.Risk)
 
 	if out.Stack == "" {
 		var root []struct {
@@ -291,13 +305,17 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 	}
 	pins := map[string]int64{}
 	for _, name := range labelNames(s.Builder) {
+		// loop.json pins the labels the builder counts.
+		pinned := s.Builder != "" && (name == "builder:"+s.Builder || strings.HasPrefix(name, "priority:"))
 		id, ok := have[name]
 		if !ok {
 			out.Labels = append(out.Labels, name)
+			if pinned {
+				out.Pins = append(out.Pins, name)
+			}
 			continue
 		}
-		// loop.json pins the labels the builder counts.
-		if s.Builder != "" && (name == "builder:"+s.Builder || strings.HasPrefix(name, "priority:")) {
+		if pinned {
 			pins[name] = id
 		}
 	}
@@ -306,11 +324,12 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 	if s.Gate == GateOwner {
 		gate = doctor.GateOwner
 	}
-	files, err := preset.Files(preset.Options{
+	out.options = preset.Options{
 		Stack: out.Stack, DefaultBranch: r.DefaultBranch, CodeOwner: c.CodeOwner, Gate: gate,
-		Test: s.Test, Risk: s.Risk, Builder: s.Builder, IntakeModel: s.IntakeModel, Model: s.Model,
+		Test: s.Test, Risk: out.settings.Risk, Builder: s.Builder, IntakeModel: s.IntakeModel, Model: s.Model,
 		WIP: s.WIP, StaleHours: s.StaleHours, Labels: pins,
-	})
+	}
+	files, err := preset.Files(out.options)
 	// Files reads nothing, so what it rejects is no failed read.
 	if err != nil {
 		return nil, refuse("%v", err)
