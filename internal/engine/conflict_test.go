@@ -79,7 +79,8 @@ func TestConflictInMergingGoesBackToTheBuilder(t *testing.T) {
 	if len(cs) != 1 {
 		t.Fatalf("conflict comments %d; want 1", len(cs))
 	}
-	if !strings.Contains(cs[0], "`main` at `1111111`") || !strings.Contains(cs[0], "mark the pull request ready for review again") {
+	if !strings.Contains(cs[0], "`main` at `1111111`") || !strings.Contains(cs[0], "mark the pull request ready for review again") ||
+		!strings.Contains(cs[0], "withdrew its approval") {
 		t.Errorf("comment %q", cs[0])
 	}
 
@@ -199,6 +200,12 @@ func TestConflictInReviewEndsTheRun(t *testing.T) {
 	}
 	if !p.Draft {
 		t.Error("not a draft")
+	}
+	// Nothing was approved in review, so the comment says no approval
+	// was withdrawn.
+	if cs := conflictComments(fx, 13); len(cs) != 1 || strings.Contains(cs[0], "approval was") ||
+		strings.Contains(cs[0], "withdrew") || !strings.Contains(cs[0], "chuck sent it back.") {
+		t.Errorf("review send-back comments %q", cs)
 	}
 	if !containsRun(fx.lnch.destroyed, run.ID) {
 		t.Errorf("destroyed %v; want run %d", fx.lnch.destroyed, run.ID)

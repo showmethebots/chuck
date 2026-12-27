@@ -397,7 +397,9 @@ const (
 	EffectConvertToDraft   EffectKind = "convert_to_draft" // so the builder's next ready for review is a fresh signal
 	EffectNudge            EffectKind = "nudge"            // comment naming the builder:<Text> label
 	// EffectConflict tells builder:<Text> its PR conflicts with its base
-	// (BaseRef) at SHA and must merge the base in (#172).
+	// (BaseRef) at SHA and must merge the base in (#172). State is the
+	// state the PR left, so the comment says an approval was withdrawn
+	// only when it left merging.
 	EffectConflict EffectKind = "conflict_comment"
 )
 

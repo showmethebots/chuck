@@ -93,7 +93,7 @@ func TestConflictEffectCarriesItsFacts(t *testing.T) {
 	if got == nil {
 		t.Fatalf("no conflict comment in %+v", res.Effects)
 	}
-	if got.Text != "tinker" || got.SHA != head || got.BaseRef != "main" || got.Item != (Key{KindPR, 13}) {
+	if got.Text != "tinker" || got.SHA != head || got.BaseRef != "main" || got.Item != (Key{KindPR, 13}) || got.State != StateMerging {
 		t.Errorf("conflict effect = %+v", *got)
 	}
 

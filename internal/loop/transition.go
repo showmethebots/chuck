@@ -1411,7 +1411,8 @@ func (t *txn) conflicted(it Item) bool {
 	}
 	t.changesRequested(it, reason+"; "+it.Builder+" merges "+base+" in and marks the PR ready")
 	if t.res.Changes[len(t.res.Changes)-1].To == StateChangesRequested {
-		t.effect(Effect{Kind: EffectConflict, Item: it.Key(), SHA: pr.HeadSHA, BaseRef: pr.BaseRef, Text: it.Builder})
+		// State is the state it left: only merging had an approval to withdraw.
+		t.effect(Effect{Kind: EffectConflict, Item: it.Key(), State: it.State, SHA: pr.HeadSHA, BaseRef: pr.BaseRef, Text: it.Builder})
 	}
 	return true
 }

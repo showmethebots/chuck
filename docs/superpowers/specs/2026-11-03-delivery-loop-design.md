@@ -564,9 +564,10 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   so chuck reads `mergeable` for each PR in `review`, `awaiting-merge` or
   `merging` on every tick and after any merge into the default branch.
   `mergeable` false with `mergeable_state` `dirty` sends the PR back as a
-  builder's push does (approval withdrawn, auto-merge off, draft), with
-  one comment telling `builder:<name>` to merge the base in, push and mark
-  it ready. The comment is fixed words, the builder's name, the head's
+  builder's push does (auto-merge off, draft, and from `merging` the
+  approval withdrawn), with one comment telling `builder:<name>` to merge
+  the base in, push and mark it ready; the comment says an approval was
+  withdrawn only when the PR left `merging`. The comment is fixed words, the builder's name, the head's
   short sha and the base only when it is a plain branch name; it never
   quotes GitHub. Unknown (null) waits for the next read. What comes back
   is a new head, so it is reviewed again and a risk path needs a fresh

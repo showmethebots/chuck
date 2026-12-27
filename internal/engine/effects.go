@@ -356,10 +356,14 @@ func (e *Engine) conflictComment(ctx context.Context, rc *repoCtx, ef loop.Effec
 	if b := loop.RefName(ef.BaseRef); b != loop.UnnamedRef {
 		base = "`" + b + "`"
 	}
+	back := "chuck sent it back"
+	if ef.State == loop.StateMerging {
+		back = "chuck sent it back and withdrew its approval"
+	}
 	body := fmt.Sprintf("`builder:%s` this pull request conflicts with its base branch %s at `%s`, so it cannot merge. "+
-		"chuck sent it back and withdrew its approval. Merge %s into this branch, resolve the conflicts, push, "+
+		"%s. Merge %s into this branch, resolve the conflicts, push, "+
 		"and mark the pull request ready for review again. The new head is reviewed again, and a risk path "+
-		"needs a person's approval again.", ef.Text, base, short(ef.SHA), base)
+		"needs a person's approval.", ef.Text, base, short(ef.SHA), back, base)
 	if _, err := rc.api.Comment(ctx, ef.Item.Number, body, marker); err != nil {
 		return failed(err)
 	}
