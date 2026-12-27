@@ -128,7 +128,11 @@ type PR struct {
 	User      User      `json:"user"`
 	Draft     bool      `json:"draft"`
 	AutoMerge *struct{} `json:"auto_merge"` // null when auto-merge is off
-	Head      struct {
+	// Mergeable is null while GitHub is still working it out (it computes
+	// it lazily, after a read), so nil means unknown, never a conflict.
+	Mergeable      *bool  `json:"mergeable"`
+	MergeableState string `json:"mergeable_state"`
+	Head           struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
 		// Repo is nil when the head repository was deleted.
@@ -138,6 +142,14 @@ type PR struct {
 		Ref  string   `json:"ref"`
 		Repo *RepoRef `json:"repo"`
 	} `json:"base"`
+}
+
+// Conflicted reports whether GitHub says the PR cannot merge because it
+// conflicts with its base: mergeable false and mergeable_state "dirty".
+// Unknown (null) is not a conflict, and neither is blocked, behind or
+// unstable, which a merge of the base would not fix.
+func (pr PR) Conflicted() bool {
+	return pr.Mergeable != nil && !*pr.Mergeable && pr.MergeableState == "dirty"
 }
 
 // RepoRef is the repository a PR's head or base lives in.
