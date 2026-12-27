@@ -19,6 +19,7 @@
         }
       }
     },
-    "questions": { "type": "array", "items": { "type": "string", "maxLength": 1000 } }
+    "questions": { "type": "array", "items": { "type": "string", "maxLength": 1000 } },
+    "try_it": { "type": "string", "maxLength": 600 }
   }
 }
