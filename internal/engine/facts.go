@@ -271,6 +271,7 @@ func (e *Engine) prFactsOf(ctx context.Context, rc *repoCtx, pr github.PR, issue
 		Number: pr.Number, Open: pr.State == "open", Merged: pr.Merged, Draft: pr.Draft,
 		HeadSHA: pr.Head.SHA, HeadRef: pr.Head.Ref, BaseRef: pr.Base.Ref, MergeSHA: pr.MergeSHA, AuthorID: pr.User.ID,
 		ClosesIssue: issue > 0 && loop.ClosesIssue(pr.Body, issue),
+		Conflict:    pr.Conflicted(),
 		SameRepo: pr.Head.Repo != nil && pr.Base.Repo != nil && pr.Head.Repo.ID > 0 &&
 			pr.Head.Repo.ID == pr.Base.Repo.ID,
 	}

@@ -68,7 +68,11 @@ delete it rather than rewrite it.
   the PR merged on that exact head, so the success stays) withdraws that
   success on the original SHA and disables auto-merge. Re-queue opens a fresh approval gate, not a merge.
   A builder's push or base change not already covered by the accepted
-  revision sends the PR back to draft. Only a human push below the round
+  revision sends the PR back to draft, and so does GitHub reporting the
+  PR in `review`, `awaiting-merge` or `merging` as conflicting with its
+  base (`mergeable` false, `mergeable_state` `dirty`; null is unknown,
+  never a conflict), read on every tick and after a merge into the
+  default branch (#172). Only a human push below the round
   limit can start another round without a ready handoff. A review with
   findings sets no status, so the builder fixes them and marks the PR
   ready for the next review; one whose comment is clean for the head, or

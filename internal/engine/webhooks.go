@@ -194,6 +194,12 @@ func (e *Engine) handleWebhook(ctx context.Context, w memory.Webhook) (string, e
 		return "", retry(err)
 	}
 
+	if w.Event == "pull_request" && w.Action == "closed" && p.PullRequest != nil && p.PullRequest.Merged &&
+		p.PullRequest.Base.Ref == rc.row.DefaultBranch {
+		// The default branch moved: a PR the loop holds may conflict
+		// with it now. GitHub may not know yet; the tick reads it again.
+		defer e.sendBackConflicts(ctx, rc)
+	}
 	in, kind, number, err := e.mapWebhook(ctx, rc, w.Event, p)
 	if err != nil {
 		return "", retry(err)

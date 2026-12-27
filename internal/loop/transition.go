@@ -1367,6 +1367,9 @@ func (t *txn) tick() {
 		t.move(it, StateNeedsHuman, why, false)
 		return
 	}
+	if t.conflicted(it) {
+		return
+	}
 	stale := time.Duration(t.cfg.Limits.StaleHours) * time.Hour
 	if waitsOnBuilder(it) && stale > 0 {
 		t.builderStale(it, stale)
@@ -1377,6 +1380,61 @@ func (t *txn) tick() {
 		return
 	}
 	t.skip("nothing to do")
+}
+
+// conflicted sends back a PR that GitHub says conflicts with its base
+// (#172): no merge can land it, and only a new head can fix it, so it
+// goes to its builder the way a push does, with its approval withdrawn
+// and auto-merge off, or to a human when it has no builder. It reports
+// whether it did. Unknown is not a conflict: the next tick reads it again.
+func (t *txn) conflicted(it Item) bool {
+	pr := t.f.PR
+	if it.Kind != KindPR || pr == nil || !pr.Open || !pr.Conflict || pr.Number != it.Number {
+		return false
+	}
+	switch it.State {
+	case StateReview, StateAwaitingMerge, StateMerging:
+	default:
+		return false
+	}
+	if it.State != StateMerging { // leaving merging withdraws approval and disables auto-merge
+		t.effect(Effect{Kind: EffectDisableAutoMerge, Item: it.Key()})
+	}
+	if it.State == StateReview && t.f.OpenRun != nil {
+		t.effect(Effect{Kind: EffectDestroyMachine, Item: it.Key(), RunID: t.f.OpenRun.ID})
+	}
+	base := RefName(pr.BaseRef)
+	reason := fmt.Sprintf("conflicts with its base branch %s at %s", base, short(pr.HeadSHA))
+	if it.Builder == "" {
+		t.move(it, StateNeedsHuman, reason+"; no builder is assigned to merge "+base+" in", false)
+		return true
+	}
+	t.changesRequested(it, reason+"; "+it.Builder+" merges "+base+" in and marks the PR ready")
+	if t.res.Changes[len(t.res.Changes)-1].To == StateChangesRequested {
+		// State is the state it left: only merging had an approval to withdraw.
+		t.effect(Effect{Kind: EffectConflict, Item: it.Key(), State: it.State, SHA: pr.HeadSHA, BaseRef: pr.BaseRef, Text: it.Builder})
+	}
+	return true
+}
+
+// UnnamedRef is what RefName gives for a branch name it will not repeat.
+const UnnamedRef = "(its base branch)"
+
+// RefName is a branch name for a reason or a comment: as it is when it is
+// made only of characters a plain branch name uses, otherwise UnnamedRef,
+// so no GitHub text can shape what chuck writes.
+func RefName(ref string) string {
+	if ref == "" || len(ref) > 100 {
+		return UnnamedRef
+	}
+	for _, r := range ref {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-', r == '/':
+		default:
+			return UnnamedRef
+		}
+	}
+	return ref
 }
 
 // retired is why an item sits where the loop no longer goes, or "": a
