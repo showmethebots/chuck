@@ -8,7 +8,7 @@ do before".
 (#196) shows what each pull request would need under it, and that is all.
 Today's gate still decides: `risk_paths` in `.claude/loop.json`, and Clark's
 code-owner review on every pull request here. Clark signs version 1 by
-approving the pull request that adds this file. The file's git history is its
+approving the pull request that brings this file to `main`. The file's git history is its
 version history.
 
 **What "ships" means here.** A merge to `main` deploys production at once, and
@@ -27,7 +27,8 @@ the known gaps. Builders read it and never edit it.
   short-lived Fly Machine in a second app, `chuck-workers`, on its own network.
   `chuck-worker` runs there, and the Machine is destroyed at the end.
 - Plain Go code decides every step (`internal/loop`). A model only reports.
-- Builders are separate GitHub Apps. They write code; chuck never does.
+- Builders are separate GitHub Apps. They write code. chuck never does, though its own
+  token could (Powers).
 - People use a dashboard rendered by the server, signed in with GitHub, or the
   `chuck` command line.
 - One public host, `chuck.fly.dev`.
@@ -39,10 +40,15 @@ people, and covers what the check cannot see. A power is judged by its effect,
 whatever file, flag or setting makes it: if a change lets chuck do something
 this list does not name, it is a decision for Clark.
 
-- **GitHub, as chuck's App.** Labels, comments, issues, the `chuck/loop`
-  status, draft and auto-merge settings, merges, and starting a repo's deploy
-  workflow (`github.ChuckPermissions`). It merges only a head its own gate
-  passed. It never holds administration, workflows or secrets.
+- **GitHub, as chuck's App.** It uses its token for labels, comments, issues,
+  the `chuck/loop` status, draft and auto-merge settings, merges, and starting
+  a repo's deploy workflow. It merges only a head its own gate passed. The
+  token holds more than that (`github.ChuckPermissions`): write on contents,
+  issues, pull requests, statuses and actions, and read on checks and metadata.
+  GitHub asks for contents write to merge, and it could also push code. What
+  stops that is chuck's code, not GitHub: nothing in chuck calls those
+  endpoints. A call that writes a file, a branch, a tag or a release with it is
+  a decision. It never holds administration, workflows or secrets.
 - **GitHub, for a worker.** One repo, one stage, minted per run
   (`github.StagePermissions`): intake may write issues, review may comment on
   the pull request, validate only reads. Nothing sets a status or writes code.
@@ -52,10 +58,15 @@ this list does not name, it is a decision for Clark.
     on a held pull request, approve the exact commit that was reviewed.
   - Through `chuck-setup`: set an org's gates (`merge-gate` and its rulesets)
     and set up a repo (labels, Allow auto-merge, `merge-gate`, one pull
-    request).
+    request). It also reads every repo that person's sign-in can see, to say
+    which are ready, and keeps the result for that person alone. The App may
+    read the names of secrets, never their values, and environments, and may
+    write administration, contents, issues, pull requests, workflows and org
+    properties (`internal/setupapp/manifest.json`).
   - **Planned, and granted here** (#144, #145, #143): create a new repo as that
-    person, set its labels and gate, and push its one first commit. Never into
-    a repo that already has commits, and never by loosening an org ruleset.
+    person, private unless they ask for a public one, set its labels and gate,
+    and push its one first commit. Never into a repo that already has commits,
+    and never by loosening an org ruleset.
 - **Claude.** Messages and token counting at `api.anthropic.com`, with chuck's
   own key or subscription token, inside the spend caps. A worker reaches Claude
   only through chuck.
@@ -77,8 +88,11 @@ this list does not name, it is a decision for Clark.
   nobody gave.
 - **Secrets.** The names in `env`, plus the bucket credentials Litestream
   reads, and one set of throwaway test credentials per repo
-  (`LOOP_ENV_<OWNER>_<REPO>`). A new secret is a decision, and so is giving an
-  existing one to a new place.
+  (`LOOP_ENV_<OWNER>_<REPO>`). GitHub Actions holds two more, in the
+  `production` environment, and only `ci.yml`'s `deploy` job on `main` reads
+  them: `FLY_API_TOKEN`, which can replace chuck itself, and
+  `FLY_WORKERS_DEPLOY_TOKEN`, which can replace the worker image. A new secret
+  is a decision, and so is giving an existing one to a new place.
 - **Sending.** Nothing but GitHub comments and issues. No email, chat, push,
   webhook or payment.
 - **Starting programs.** The daemon starts none, except a local worker in
@@ -93,8 +107,12 @@ this list does not name, it is a decision for Clark.
   folder, cgo and `go:linkname` are decisions.
 - **Images and CI.** The two images hold Litestream, Claude Code, Playwright
   with Chromium, git, curl, gh, Go and Node. CI runs chuck's own code,
-  `actions/checkout`, `actions/setup-go`, `golangci-lint`, `govulncheck`,
-  `flyctl` and, for the vendored skills, `npm@11` and `agent-skills`. A pin may
+  `actions/checkout`, `actions/setup-go`, `golangci-lint`, `govulncheck`
+  and `flyctl`, with read access to the repo. One weekly job
+  (`hook-ranges.yml`) may also write issues: it opens or updates one when
+  GitHub's webhook addresses change. `make skills-sync` and `make skills-check`
+  fetch `agent-skills` through `npm@11`, on a person's or an agent's machine,
+  never in CI. A pin may
   move without a decision only up, to a release of the same project at least 14
   days old. Any other change to an image, or to a job that names a secret or an
   environment, is a decision. So is anything new that runs in CI or an agent
@@ -184,23 +202,28 @@ kernel:
   - "internal/worker/**"
   - "internal/web/*.go"
   - "internal/web/static/*.js"
+  - "internal/web/templates/**"
   - "docs/superpowers/specs/**"
+  - "docs/superpowers/plans/**"
+  - "docs/phase-*-human-steps.md"
 ```
 
 **The kernel is most of chuck, on purpose.** In the repos chuck delivers, the
 kernel is the few files that decide what merges. Here that is the product. The
 list is the code that decides a merge, knows who a person is, holds a secret,
-confines a worker or gates another repo, and the design spec that says how.
-What is left outside is the pages' HTML and CSS, the other docs, the end-to-end
-tests and migrations that only add. The way to free more is to move display
-code out of the packages above, not to shorten the list.
+confines a worker or gates another repo; the page templates, since they hold
+the approve forms and the words a person reads before pressing; and the docs
+that say how chuck is designed or give a person commands to run on production.
+What is left outside is the pages' CSS and images, the other docs, the
+end-to-end tests and migrations that only add. The way to free more is to move
+display code out of the packages above, not to shorten the list.
 
 ## Rules
 
 From `AGENTS.md`, which keeps the reasons and the detail; where the two differ,
 the stricter one holds until Clark settles it. Each rule names the tests that
-hold it today. Those tests sit beside the code and a builder can edit them
-(Known gaps).
+hold it today, and says which part of it nothing tests. Those tests sit beside the
+code and a builder can edit them (Known gaps).
 
 What merges
 
@@ -218,23 +241,29 @@ What merges
 4. An approval does not outlive what it was given on: a push, a retarget or a
    close withdraws it.
    Held by: `TestReviewInvalidation`, `TestRetryChecksBaseBeforeSuccessAndMerge`,
-   `TestMergeNotRetriedWhenHeadMoved`.
+   `TestMergeNotRetriedWhenHeadMoved`, `TestWithdrawalSurvivesSupersedingClose`
+   (a close that follows a retarget; nothing tests a close alone).
 5. `internal/loop` does no I/O, and never reads the powers report.
    Held by: `TestPackageImportsNoIO`, `TestLoopNeverImportsPowers`.
 6. State is saved before any effect, and every effect is safe to run twice.
    Held by: `TestCommitWritesStateAndTransitionTogether`,
-   `TestEffectFailureKeepsStateAndTickRetries`.
+   `TestEffectFailureKeepsStateAndTickRetries` (saving first, and one retry;
+   nothing tests that every effect is safe twice).
 
 Who may do what
 
-7. A label, push or approval counts only from a person in `humans`, by numeric
-   GitHub id. A builder's handoff counts only for the issue chuck gave it.
-   Held by: `TestLabelsNeedAHumanAndTheRightState`,
-   `TestHandoffNotTakenFromOthers`.
+7. A label or an approval counts only from a person in `humans`, by numeric
+   GitHub id, and only their push can start another review by itself. A
+   builder's handoff counts only for the issue chuck gave it or, for a builder
+   Clark set to `self_start`, an open issue that is not in the loop yet.
+   Held by: `TestLabelsNeedAHumanAndTheRightState`, `TestReviewInvalidation`,
+   `TestHandoffRefusals`, `TestHandoffNotTakenFromOthers`,
+   `TestSelfStartRefusals`.
 8. chuck never pushes to a builder's branch, and no worker token can write code
    or set a status.
    Held by: `TestNoWorkerTokenCarriesStatusesAndValidateIsReadOnly`,
-   `TestWorkerTokenCarriesExactlyTheStageSet`.
+   `TestWorkerTokenCarriesExactlyTheStageSet` (the workers' half; nothing
+   tests that chuck's own token is never used to push).
 9. What a person does on the dashboard on GitHub is done with their own fresh
    sign-in, and refused when GitHub names someone else.
    Held by: `TestApproveLabelsAsThePersonThenApproves`,
@@ -251,7 +280,8 @@ Who may do what
 13. Every page but sign-in needs a session, and every press needs its form
     token.
     Held by: `TestPagesNeedALogin`, `TestActionsNeedCSRF`,
-    `TestRemovedHumanLosesTheSession`.
+    `TestSetupNeedsCSRF`, `TestRemovedHumanLosesTheSession` (the routes they
+    list; nothing catches a new route added without the check).
 14. A webhook is checked for its sender, then its signature, before anything
     acts on it. An empty secret refuses all of them.
     Held by: `TestWebhookChecksTheSenderBeforeReading`,
@@ -263,10 +293,12 @@ Workers
 15. A worker's Machine gets three variables and none of chuck's secrets.
     Held by: `TestMachineEnvIsOnlyTheRunVariables`.
 16. Everything a worker starts runs confined and never as root. A run that
-    cannot be confined starts nothing.
-    Held by: `TestConfineRootEndToEnd`,
-    `TestConfinedRunStartsEveryCommandThroughStart`,
-    `TestConfineFailurePostsErrorWithoutRunning`.
+    cannot be confined starts nothing. Only a `chuck-worker` not started as
+    root (a test, a laptop) runs unconfined, and its log says so.
+    Held by: `TestConfinedRunStartsEveryCommandThroughStart`,
+    `TestConfineFailurePostsErrorWithoutRunning`, and `TestConfineRootEndToEnd`,
+    the only one that proves the real thing. It needs root, so CI skips it: it
+    holds only when a person runs it.
 17. A run's token works only for that run, and only while it runs.
     Held by: `TestWrongTokenIsRefusedEverywhere`,
     `TestVerdictOnlyOnceAndOnlyWhileRunning`.
@@ -284,7 +316,8 @@ Text nobody vouched for
 20. No prompt carries a comment. Issue text goes in fenced as data, and after
     approval the criteria are the issue as it was approved.
     Held by: `TestUntrustedTextStaysFenced`, `TestPromptCarriesTheApprovedIssue`,
-    `TestTickReplayRefusesAnEditedBody`.
+    `TestTickReplayRefusesAnEditedBody` (nothing tests that no comment gets
+    in).
 21. Only answers chuck recorded from a signed-in person count as answers.
     Held by: `TestIntakeIsGivenTheRecordedAnswers`.
 22. Evidence is served by what its bytes are, never by what a worker said they
@@ -292,7 +325,7 @@ Text nobody vouched for
     Held by: `TestEvidenceIsServedBySniffedType`,
     `TestEvidenceRouteServesBySniffedType`.
 23. Pages run no inline script and load nothing from another host.
-    Held by: `TestPageSetsCSPAndNosniff`.
+    Held by: `TestPageSetsCSPAndNosniff`, `TestPageCSPAllowsOnlyChuckItself`.
 
 State and secrets
 
@@ -300,7 +333,9 @@ State and secrets
     shipped is never edited.
     Held by: `TestOpenUsesWAL` (the WAL half; nothing tests the rest).
 25. Run tokens and sessions are stored only as hashes.
-    Held by: no test.
+    Held by: `TestMachineEnvIsOnlyTheRunVariables`,
+    `TestVerdictOnlyOnceAndOnlyWhileRunning` (run tokens; nothing tests
+    sessions).
 26. Config is strict, reports every mistake at once, and never holds or prints
     a secret.
     Held by: `TestParseChuckUnknownField`, `TestParseChuckReportsEveryProblem`,
