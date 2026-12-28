@@ -5,6 +5,7 @@
   <dt>Month to date</dt><dd>{{usd .Total}}</dd>
   <dt>Monthly cap</dt><dd>{{if .MonthlyCap}}{{usd .MonthlyCap}}{{else}}none set{{end}}</dd>
   <dt>Per-repo cap</dt><dd>{{if .PerRepoCap}}{{usd .PerRepoCap}}{{else}}none set{{end}}</dd>
+  <dt>Warden (OpenAI), apart from the above</dt><dd>{{usd .Warden}}{{if .WardenCap}} of {{usd .WardenCap}}{{end}}</dd>
   <dt>API key</dt><dd>{{if .ExhaustedUntil.IsZero}}available{{else}}exhausted{{end}}</dd>
 </dl>
 {{if .Rows}}

@@ -328,10 +328,10 @@ func (f *fakeGitHub) ReadFile(_ context.Context, path, ref string) (github.Blob,
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if b, ok := f.blobs[path+"@"+ref]; ok {
+		return b, nil
+	}
 	if path != github.LoopConfigPath {
-		if b, ok := f.blobs[path+"@"+ref]; ok {
-			return b, nil
-		}
 		return github.Blob{}, fmt.Errorf("%s at %s: %w", path, ref, github.ErrNotFound)
 	}
 	if ref != "main" {

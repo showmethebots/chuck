@@ -126,6 +126,7 @@ type PR struct {
 	State     string    `json:"state"`
 	Merged    bool      `json:"merged"`
 	MergeSHA  string    `json:"merge_commit_sha"`
+	MergedAt  time.Time `json:"merged_at"` // zero until it merges
 	Body      string    `json:"body"`
 	User      User      `json:"user"`
 	Draft     bool      `json:"draft"`

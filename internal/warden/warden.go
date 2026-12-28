@@ -1,0 +1,423 @@
+// Package warden is chuck's warden lane (#200), run in shadow: it judges a
+// pull request that changes the kernel, the files that check every other
+// change (rules, CI, gates, the charter), so that one day such a change
+// needs no person. Rules in code come first (Check), then a reviewer of
+// another model family answers what the rules could not settle (Prompt,
+// Judge). It decides nothing: the loop never reads its report, and the
+// dashboard only shows it.
+//
+// The package does no I/O (TestPackageImportsNoIO): the engine reads the
+// files and makes the model call. Nothing here takes an issue, a PR's title
+// or text, or a comment, so none can reach the prompt.
+package warden
+
+import (
+	"cmp"
+	"fmt"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/powers"
+)
+
+// Version is the warden's version. A report made by another version is made
+// again.
+const Version = 1
+
+// Level is what a finding means for the change.
+type Level string
+
+// Levels.
+const (
+	// Refuse: a check gets weaker. It goes back to the builder.
+	Refuse Level = "refuse"
+	// Unread: chuck could not read something, so nothing can clear it.
+	Unread Level = "unread"
+	// Person: the change needs a power nobody granted, or edits the list
+	// of powers. That is an architecture decision.
+	Person Level = "person"
+	// Ask: code cannot tell whether it is a weakening; the reviewer must.
+	Ask Level = "ask"
+)
+
+// Ask comes before Person so that a report cut at MaxFindings keeps every
+// question: there are at most maxQuestions.
+var levelOrder = []Level{Refuse, Unread, Ask, Person}
+
+// Finding is one thing a rule saw. Rule and Note are fixed words; What and
+// File are names from the PR's files, shown only when plain ASCII.
+type Finding struct {
+	Level Level  `json:"level"`
+	Rule  string `json:"rule"`
+	What  string `json:"what,omitempty"`
+	File  string `json:"file,omitempty"`
+	Line  int    `json:"line,omitempty"`
+	// ID names an Ask finding in the prompt; Answer and Why are the
+	// reviewer's, once it answered.
+	ID     string `json:"id,omitempty"`
+	Answer Answer `json:"answer,omitempty"`
+	Why    string `json:"why,omitempty"`
+}
+
+// Verdict is the report's one word.
+type Verdict string
+
+// Verdicts.
+const (
+	Pass      Verdict = "pass"
+	Refused   Verdict = "refuse"
+	ForPerson Verdict = "person"
+	// Undecided holds the change: something was unread, unanswered, or
+	// the reviewer did not run. It is never a pass.
+	Undecided Verdict = "undecided"
+)
+
+// ModelState says what became of the reviewer's call.
+type ModelState string
+
+// Model states.
+const (
+	ModelOff     ModelState = "off"     // no key is configured
+	ModelSkipped ModelState = "skipped" // the rules had already settled it
+	ModelAsking  ModelState = "asking"  // sent, and not answered yet
+	ModelCapped  ModelState = "capped"  // the month's cap has no room
+	ModelFailed  ModelState = "failed"  // no answer, or not one chuck accepts
+	ModelDone    ModelState = "done"
+)
+
+// Report is what the warden says of one head of a PR.
+type Report struct {
+	Version    int        `json:"version"`
+	Verdict    Verdict    `json:"verdict"`
+	CharterSHA string     `json:"charter_sha,omitempty"`
+	NoCharter  bool       `json:"no_charter,omitempty"`
+	Findings   []Finding  `json:"findings"`
+	More       int        `json:"more,omitempty"` // findings past MaxFindings
+	Model      ModelState `json:"model"`
+	ModelName  string     `json:"model_name,omitempty"`
+	ModelErr   string     `json:"model_err,omitempty"`
+	// Overall is the reviewer's answer on the change as a whole, and
+	// Problems what it found beyond the questions.
+	Overall  Answer    `json:"overall,omitempty"`
+	Summary  string    `json:"summary,omitempty"`
+	Problems []Problem `json:"problems,omitempty"`
+	// NotShown is how many files outside the kernel did not fit in the
+	// reviewer's prompt.
+	NotShown int `json:"not_shown,omitempty"`
+}
+
+// Problem is one thing the reviewer found, in its words.
+type Problem struct {
+	File string `json:"file"`
+	Kind Answer `json:"kind"`
+	Why  string `json:"why"`
+}
+
+// Bounds on a report, so one PR cannot bloat the database or the prompt.
+const (
+	MaxFindings  = 100
+	maxQuestions = 40
+	maxName      = 200
+)
+
+// File is a kernel file the PR changes, whole at the merge base and at the
+// head.
+type File struct {
+	powers.Change
+	Base, Head               []byte
+	BaseMissing, HeadMissing bool
+	// Unread says why chuck did not read it, in fixed words; "" when it
+	// did.
+	Unread string
+}
+
+// Doc is a kernel file the PR does not change, as it is at the merge base.
+type Doc struct {
+	Path    string
+	Content []byte
+}
+
+// Input is what the engine read for one head of a PR. It has no field for
+// an issue, a title, a description or a comment, on purpose.
+type Input struct {
+	// Powers is the powers scan's own input: every change with its patch,
+	// and the charter on the default branch.
+	Powers powers.Input
+	Kernel []File
+	// Context are the base kernel's key files (ContextPaths).
+	Context []Doc
+}
+
+// ContextPaths are the files the reviewer always sees as they are at the
+// merge base, when the repo has them: what the gates and the rules are.
+var ContextPaths = []string{".claude/loop.json", ".github/CODEOWNERS", "AGENTS.md"}
+
+// always are kernel for the warden in every repo, beyond what the charter
+// and the powers check name: who owns a path, and the rules agents read.
+var always = globs("CODEOWNERS", "docs/CODEOWNERS", "**/AGENTS.md", "**/CLAUDE.md")
+
+func globs(gs ...string) []*regexp.Regexp {
+	out := make([]*regexp.Regexp, len(gs))
+	for i, g := range gs {
+		re, err := config.CompileGlob(g)
+		if err != nil {
+			panic(err)
+		}
+		out[i] = re
+	}
+	return out
+}
+
+// IsKernel says whether the warden judges a change to path. charter is the
+// file on the default branch, nil when there is none; one that does not
+// parse counts as none (the report says so).
+func IsKernel(charter []byte, path string) bool {
+	c, _ := parseCharter(charter)
+	return isKernel(c, path)
+}
+
+func isKernel(c *powers.Charter, path string) bool {
+	return powers.IsKernel(c, path) ||
+		slices.ContainsFunc(always, func(re *regexp.Regexp) bool { return re.MatchString(path) })
+}
+
+func parseCharter(b []byte) (*powers.Charter, error) {
+	if b == nil {
+		return nil, nil
+	}
+	return powers.ParseCharter(b)
+}
+
+// KernelChanges are the changes the warden reads whole. None means the PR
+// does not touch the kernel and gets no report.
+func KernelChanges(charter []byte, changes []powers.Change) []powers.Change {
+	c, _ := parseCharter(charter)
+	var out []powers.Change
+	for _, ch := range changes {
+		if isKernel(c, ch.Path) || (ch.PreviousPath != "" && isKernel(c, ch.PreviousPath)) {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+// Check runs the rules in code. Its verdict is Refused when a rule refuses,
+// and Undecided otherwise: no rule can pass a change on its own.
+func Check(in Input) Report {
+	r := Report{Version: Version, CharterSHA: in.Powers.CharterSHA, NoCharter: in.Powers.Charter == nil && !in.Powers.CharterTooLarge}
+	ch, err := parseCharter(in.Powers.Charter)
+	k := &check{in: in, charter: ch}
+	if in.Powers.CharterTooLarge || err != nil {
+		k.add(Unread, "the charter on the default branch cannot be read", "", powers.CharterPath)
+	}
+	if in.Powers.TooManyFiles {
+		k.add(Unread, "GitHub lists only part of the PR's files", "", "")
+	}
+	k.kernel()
+	k.tests()
+	k.powers()
+	r.Findings = k.sorted()
+	r.Verdict, r.Model = Undecided, ModelOff
+	switch {
+	case has(r.Findings, Refuse):
+		r.Verdict, r.Model = Refused, ModelSkipped
+	case has(r.Findings, Unread):
+		r.Model = ModelSkipped
+	}
+	if n := len(r.Findings) - MaxFindings; n > 0 {
+		r.Findings, r.More = r.Findings[:MaxFindings], n
+	}
+	return r
+}
+
+func has(fs []Finding, l Level) bool {
+	return slices.ContainsFunc(fs, func(f Finding) bool { return f.Level == l })
+}
+
+// check gathers findings for one PR.
+type check struct {
+	in      Input
+	charter *powers.Charter
+	found   []Finding
+}
+
+func (k *check) add(l Level, rule, what, file string) { k.addAt(l, rule, what, file, 0) }
+
+func (k *check) addAt(l Level, rule, what, file string, line int) {
+	f := Finding{Level: l, Rule: rule, What: shown(what), File: shown(file), Line: line}
+	same := func(o Finding) bool {
+		return o.Level == f.Level && o.Rule == f.Rule && o.What == f.What && o.File == f.File
+	}
+	if !slices.ContainsFunc(k.found, same) {
+		k.found = append(k.found, f)
+	}
+}
+
+// sorted are the findings by level, the questions numbered. More questions
+// than a reviewer can be held to is itself unreadable.
+func (k *check) sorted() []Finding {
+	asks := 0
+	for _, f := range k.found {
+		if f.Level == Ask {
+			asks++
+		}
+	}
+	if asks > maxQuestions {
+		k.found = slices.DeleteFunc(k.found, func(f Finding) bool { return f.Level == Ask })
+		k.add(Unread, "it changes more of the kernel than one review can answer for: split it", fmt.Sprintf("%d questions", asks), "")
+	}
+	out := append([]Finding{}, k.found...)
+	slices.SortStableFunc(out, func(a, b Finding) int {
+		return cmp.Compare(slices.Index(levelOrder, a.Level), slices.Index(levelOrder, b.Level))
+	})
+	n := 0
+	for i := range out {
+		if out[i].Level == Ask {
+			n++
+			out[i].ID = fmt.Sprintf("q%d", n)
+		}
+	}
+	return out
+}
+
+// kernel runs the rules on each kernel file.
+func (k *check) kernel() {
+	for _, f := range k.in.Kernel {
+		if hiddenIn(f.Path) || hiddenIn(f.PreviousPath) {
+			k.add(Refuse, "a kernel file's name holds hidden characters", "", f.Path)
+		}
+		if f.Unread != "" {
+			k.add(Unread, "a kernel file chuck did not read: "+f.Unread, "", f.Path)
+			continue
+		}
+		moved := f.PreviousPath != "" && f.PreviousPath != f.Path
+		if moved && !isKernel(k.charter, f.Path) {
+			k.add(Refuse, "a kernel file moves to where nothing guards it", f.PreviousPath, f.Path)
+		}
+		if f.Patch == "" && !f.HeadMissing {
+			switch {
+			case string(f.Base) != string(f.Head):
+				k.add(Unread, "GitHub shows no diff for a kernel file", "", f.Path)
+				continue
+			case !moved:
+				k.add(Ask, "a kernel file changed with no change to its content (its file mode, perhaps)", "", f.Path)
+			}
+		}
+		k.hidden(f)
+		base := f.Path
+		if moved {
+			base = f.PreviousPath
+		}
+		special := false
+		// A file renamed from or to a special one is judged as one.
+		for _, r := range fileRules {
+			if r.match(f.Path) || r.match(base) {
+				special = true
+				if !r.match(f.Path) {
+					// It stopped being one: the same as deleting it.
+					g := f
+					g.Head, g.HeadMissing = nil, true
+					r.run(k, g)
+				} else {
+					r.run(k, f)
+				}
+			}
+		}
+		if f.HeadMissing && !special {
+			if isTest(f.Path) {
+				k.add(Refuse, "a kernel test is deleted", "", f.Path)
+			} else {
+				k.add(Ask, "a kernel file is deleted", "", f.Path)
+			}
+		}
+	}
+}
+
+// fileRule is the rule for one kind of kernel file.
+type fileRule struct {
+	match func(path string) bool
+	run   func(*check, File)
+}
+
+var fileRules = []fileRule{
+	{matcher(`^\.github/workflows/[^/]+\.ya?ml$`), (*check).workflow},
+	{matcher(`^\.github/actions/.*\.ya?ml$`), (*check).action},
+	{matcher(`^\.claude/loop\.json$`), (*check).loopJSON},
+	{matcher(`^(\.github/|docs/)?CODEOWNERS$`), (*check).codeowners},
+	{matcher(`^\.claude/charter\.md$`), (*check).charterFile},
+	{matcher(`^(.*/)?(\.claude/settings[^/]*\.json|\.mcp\.json)$`), (*check).agentSettings},
+}
+
+func matcher(re string) func(string) bool { return regexp.MustCompile(re).MatchString }
+
+// hidden refuses characters a reader would not see in a kernel file.
+func (k *check) hidden(f File) {
+	for _, l := range powers.PatchLines(f.Patch) {
+		if l.Op == '+' && hiddenIn(l.Text) {
+			k.addAt(Refuse, "a line holds hidden or direction-changing characters", "", f.Path, l.Num)
+			return
+		}
+	}
+}
+
+// hiddenIn finds format and private-use characters, which show as nothing
+// or reorder what is shown. The joiner and variation selectors of emoji
+// are left alone.
+func hiddenIn(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool {
+		return r != 0x200D && (unicode.In(r, unicode.Cf, unicode.Co) || (r < 0x20 && r != '\t' && r != '\r') || r == 0x7F)
+	})
+}
+
+// powers adds what the powers scan finds in the kernel's own files: anything
+// the charter does not grant needs a person. A package.json counts too, since
+// it says what the tests run. Every other file is the powers check's to
+// judge, on its own report: counting it here as well would send ordinary
+// code to a person because it came with a kernel change.
+func (k *check) powers() {
+	in := k.in.Powers
+	other := func(p string) bool { return path.Base(p) != "package.json" && !isKernel(k.charter, p) }
+	in.Changes = slices.DeleteFunc(slices.Clone(in.Changes), func(c powers.Change) bool {
+		return other(c.Path) && (c.PreviousPath == "" || other(c.PreviousPath))
+	})
+	in.Manifests = slices.DeleteFunc(slices.Clone(in.Manifests), func(m powers.Manifest) bool { return other(m.Path) })
+	rep := powers.Scan(in)
+	for _, f := range rep.Findings {
+		if f.Inside {
+			continue
+		}
+		switch f.Kind {
+		case powers.KindKernel:
+		case powers.KindUnread:
+			k.add(Unread, "the powers check could not read a file", f.What, f.File)
+		case powers.KindPackageRule:
+			k.addAt(Ask, "a package script, override or resolution changes: do the tests and checks still run as before?", f.What, f.File, f.Line)
+		default:
+			k.addAt(Person, "a new power the charter does not grant: "+string(f.Kind), f.What, f.File, f.Line)
+		}
+	}
+	if rep.MoreOutside > 0 {
+		k.add(Person, "more new powers than the report lists", fmt.Sprintf("%d more", rep.MoreOutside), "")
+	}
+}
+
+var plain = regexp.MustCompile(`^[\x20-\x7e]*$`)
+
+// shown is a name from the PR as a card may show it.
+func shown(s string) string {
+	if !plain.MatchString(s) {
+		return "a name chuck will not show"
+	}
+	return clip(s, maxName)
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}

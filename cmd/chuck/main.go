@@ -40,6 +40,9 @@
 //	CLAUDE_CODE_OAUTH_TOKEN    the proxy's fallback when the key is unset, out of credit or at a
 //	                           spend limit; never given to a worker. With neither, every
 //	                           launch escalates
+//	OPENAI_API_KEY             turns on the warden's reviewer (#200), the model warden.model in
+//	                           config/chuck.yaml names; never given to a worker. Without it the
+//	                           warden holds every kernel change it judges, in shadow
 //
 // config/chuck.yaml names the rest as ${VAR} references, and the loop is on
 // only when all of them outside setup_app are set. docs/phase-0-human-steps.md sets them in
@@ -80,6 +83,7 @@ import (
 	"github.com/showmethebots/chuck/internal/engine"
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/openai"
 	"github.com/showmethebots/chuck/internal/web"
 	"github.com/showmethebots/chuck/internal/worker"
 )
@@ -227,7 +231,7 @@ func runServer(ctx context.Context, log *slog.Logger, getenv func(string) string
 		return err
 	}
 	if eng != nil {
-		srv.Background = append(srv.Background, eng.Run)
+		srv.Background = append(srv.Background, eng.Run, eng.RunWarden)
 		srv.Integrations = append(srv.Integrations, "loop")
 	}
 	srv.Auth, srv.Pages = newDashboard(chuckCfg, getenv, store, eng, log)
@@ -290,6 +294,14 @@ func newEngine(c *config.Chuck, getenv func(string) string, store *memory.Store,
 		Store: store, GitHub: src, Humans: humans, Builders: r.Builders, Log: log,
 		Tick: r.Tick.Std(), Retention: r.WebhookRetention.Std(),
 	}
+	// The warden (#200) runs either way: with no key its reviewer is off,
+	// and it says so rather than pass anything.
+	if key := getenv("OPENAI_API_KEY"); key != "" && r.Warden != nil {
+		eng.Reviewer, eng.Warden = &openai.Client{Key: key}, r.Warden
+		log.Info("warden's reviewer on", "model", r.Warden.Model, "monthly_usd", r.Warden.MonthlyUSD)
+	} else {
+		log.Info("warden's reviewer off: set OPENAI_API_KEY and the warden section of config/chuck.yaml")
+	}
 	l, err := newLauncher(r, getenv)
 	if err != nil {
 		return nil, nil, err
@@ -340,7 +352,8 @@ func newDashboard(c *config.Chuck, getenv func(string) string, store *memory.Sto
 	pages := &web.Pages{
 		Store: store, Actions: eng, Issues: eng, Log: log, IssueAuthors: r.IssueAuthors,
 		MonthlyCapUSD: r.Spend.MonthlyUSD, PerRepoCapUSD: r.Spend.PerRepoMonthlyUSD,
-		Survey: doctor.SurveyOptions{Chuck: r, ChuckAppIDs: chuckAppIDs(r.Apps)},
+		WardenCapUSD: wardenCap(r.Warden),
+		Survey:       doctor.SurveyOptions{Chuck: r, ChuckAppIDs: chuckAppIDs(r.Apps)},
 	}
 	// Resolved from c: Resolve's copy leaves setup_app out.
 	if sc, err := c.ResolveSetupApp(getenv); err != nil {
@@ -350,6 +363,14 @@ func newDashboard(c *config.Chuck, getenv func(string) string, store *memory.Sto
 	}
 	log.Info("dashboard on", "oauth_app", r.Apps[0].Owner)
 	return auth, pages
+}
+
+// wardenCap is the warden's monthly cap, 0 when it has no settings.
+func wardenCap(w *config.Warden) float64 {
+	if w == nil {
+		return 0
+	}
+	return w.MonthlyUSD
 }
 
 // chuckAppIDs is chuck's App id by the lowercased owner it serves, for

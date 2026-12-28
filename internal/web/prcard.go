@@ -49,6 +49,9 @@ type prView struct {
 	Desc   string
 	// Powers is the powers check's newest report (#196); nil before one.
 	Powers *powersView
+	// Warden is the warden's newest report (#200); nil when the PR does
+	// not change the kernel, or before one.
+	Warden *wardenView
 }
 
 // checkRow is one criterion or regression a validate run reported.
@@ -62,7 +65,7 @@ type checkRow struct {
 
 // Empty is a view with nothing to show.
 func (v prView) Empty() bool {
-	return v.Builds == 0 && v.Size == "" && v.Review == "" && v.Checked == "" && v.Desc == "" && v.Powers == nil
+	return v.Builds == 0 && v.Size == "" && v.Review == "" && v.Checked == "" && v.Desc == "" && v.Powers == nil && v.Warden == nil
 }
 
 // criterionLine is a checklist line of an issue body: its id and its text.

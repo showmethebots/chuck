@@ -1,0 +1,238 @@
+package warden
+
+import (
+	"path"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/powers"
+)
+
+// loopJSON compares a repo's loop config: what holds a change for review.
+func (k *check) loopJSON(f File) {
+	if f.HeadMissing {
+		k.add(Refuse, "the loop config is deleted", "", f.Path)
+		return
+	}
+	now, err := config.ParseLoop(f.Head)
+	if err != nil {
+		k.add(Refuse, "the loop config is no longer valid", "", f.Path)
+		return
+	}
+	if f.BaseMissing {
+		k.add(Person, "a repo joins chuck's loop", "", f.Path)
+		return
+	}
+	was, err := config.ParseLoop(f.Base)
+	if err != nil {
+		k.add(Ask, "the loop config was not valid before this change", "", f.Path)
+		return
+	}
+	for _, p := range was.RiskPaths {
+		if !slices.Contains(now.RiskPaths, p) {
+			k.add(Refuse, "a risk path is dropped", p, f.Path)
+		}
+	}
+	if now.AutoMerge && !was.AutoMerge {
+		k.add(Person, "chuck may merge without a person", "auto_merge", f.Path)
+	}
+	for _, b := range now.Builders {
+		if !slices.Contains(was.Builders, b) {
+			k.add(Person, "another builder may work here", b, f.Path)
+		}
+	}
+	for _, h := range now.Egress {
+		if !slices.Contains(was.Egress, h) {
+			k.add(Person, "chuck's workers may reach another host", h, f.Path)
+		}
+	}
+	// Every other key, by its JSON name.
+	a, b := reflect.ValueOf(*was), reflect.ValueOf(*now)
+	for i := range a.NumField() {
+		name, _, _ := strings.Cut(a.Type().Field(i).Tag.Get("json"), ",")
+		switch name {
+		case "", "risk_paths", "auto_merge", "builders", "egress":
+			continue
+		}
+		if !reflect.DeepEqual(a.Field(i).Interface(), b.Field(i).Interface()) {
+			k.add(Ask, "a loop setting changes: is any review, limit or check weaker?", name, f.Path)
+		}
+	}
+	if was.MergeOnly() != now.MergeOnly() {
+		k.add(Ask, "the repo gains or loses its deploy and validate stages", "", f.Path)
+	}
+}
+
+// codeowners compares who must approve what. The last matching rule wins
+// on GitHub, so the rules there were must all still be there, in order, and
+// one added after them can take a path away.
+func (k *check) codeowners(f File) {
+	if f.HeadMissing {
+		k.add(Refuse, "a CODEOWNERS file is deleted", "", f.Path)
+		return
+	}
+	was, now := ownerRules(f.Base), ownerRules(f.Head)
+	if f.BaseMissing {
+		k.add(Ask, "a CODEOWNERS file is added: does it take over from another one?", "", f.Path)
+	}
+	i := 0
+	for _, r := range now {
+		if i < len(was) && r == was[i] {
+			i++
+			continue
+		}
+		if f.BaseMissing {
+			continue
+		}
+		pattern, owners, _ := strings.Cut(r, " ")
+		if owners == "" {
+			k.add(Refuse, "a path loses its owner", pattern, f.Path)
+		} else {
+			k.add(Ask, "an ownership rule is added: does it take a path from its owner?", pattern, f.Path)
+		}
+	}
+	for _, r := range was[i:] {
+		pattern, _, _ := strings.Cut(r, " ")
+		k.add(Refuse, "an ownership rule is dropped, changed or moved", pattern, f.Path)
+	}
+}
+
+// ownerRules are a CODEOWNERS file's rules, comments and spacing removed.
+func ownerRules(b []byte) []string {
+	var out []string
+	for _, ln := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(ln), "#") {
+			continue
+		}
+		if i := strings.Index(ln, " #"); i >= 0 {
+			ln = ln[:i]
+		}
+		if fs := strings.Fields(ln); len(fs) > 0 {
+			out = append(out, strings.Join(fs, " "))
+		}
+	}
+	return out
+}
+
+// charterFile compares the charter: its block is the list of powers a
+// person signed, so any change to it is theirs. Its prose is rules.
+func (k *check) charterFile(f File) {
+	if f.HeadMissing {
+		k.add(Refuse, "the charter is deleted", "", f.Path)
+		return
+	}
+	now, err := powers.ParseCharter(f.Head)
+	if err != nil {
+		k.add(Refuse, "the charter's block no longer parses", "", f.Path)
+		return
+	}
+	if f.BaseMissing {
+		k.add(Person, "a first charter: its powers are a person's to sign", "", f.Path)
+		return
+	}
+	was, err := powers.ParseCharter(f.Base)
+	if err != nil {
+		k.add(Person, "the charter could not be read before this change, so its whole list is new", "", f.Path)
+		return
+	}
+	changed := false
+	a, b := reflect.ValueOf(*was), reflect.ValueOf(*now)
+	for i := range a.NumField() {
+		name := a.Type().Field(i).Tag.Get("yaml")
+		if name == "" || reflect.DeepEqual(a.Field(i).Interface(), b.Field(i).Interface()) {
+			continue
+		}
+		changed = true
+		k.add(Person, "the charter's own list changes", name, f.Path)
+	}
+	if !changed {
+		k.add(Ask, "the charter's prose changes: does it drop or loosen a rule?", "", f.Path)
+	}
+}
+
+func (k *check) agentSettings(f File) {
+	k.add(Ask, "agent settings change: does an agent gain a permission, a hook, a plugin or a server, or lose a limit?", "", f.Path)
+}
+
+var (
+	testRe = regexp.MustCompile(`(^|/)(tests?|__tests__|e2e|spec)/|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$`)
+	skipRe = regexp.MustCompile(`\.\s*(skip|only|todo|fixme|fails|skipIf|runIf)\b\s*(\.\w+\s*)*[(\x60]|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b[tbs]\.Skip(f|Now)?\(|pytest\.mark\.(skip|xfail)|^//go:build\b`)
+	// assertRe is a line that can fail a test.
+	assertRe = regexp.MustCompile(`\b(expect|assert\w*|require)\b\s*[.(]|\b[tb]\.(Error|Fatal)f?\(|^\s*assert\b`)
+	// runnerRe names files that choose what tests and linters look at.
+	runnerRe = regexp.MustCompile(`(^|/)([^/]*\.config\.[^/]+|[jt]sconfig[^/]*\.json|\.golangci\.[^/]+|Makefile|package\.json|\.eslint[^/]*|biome\.jsonc?)$`)
+	runnerKW = regexp.MustCompile(`(?i)exclude|include|ignore|skip|passWithNoTests|testMatch|threshold|coverage|strict|disable|enable|forbidOnly|retries|grep|projects|setupFiles|\bgo test\b|vitest|playwright`)
+	gateRe   = regexp.MustCompile(`(?i)["']?\b([A-Z0-9_]*(OWNER|ADMIN|ALLOW|ACCESS|_AUD|POSTER|TRUST|AUTH)[A-Z0-9_]*)\b["']?\s*[:=]`)
+)
+
+func isTest(p string) bool { return testRe.MatchString(p) }
+
+// tests looks at every changed file, kernel or not, for a check that stops
+// checking: skipped tests, fewer assertions, a narrower runner, and the
+// settings that say who gets in.
+func (k *check) tests() {
+	for _, c := range k.in.Powers.Changes {
+		kernel := isKernel(k.charter, c.Path)
+		skips, asserts, runner := 0, 0, 0
+		skipLine, runnerLine := 0, 0
+		gate := map[string]int{}
+		for _, l := range powers.PatchLines(c.Patch) {
+			d := 0
+			switch l.Op {
+			case '+':
+				d = 1
+			case '-':
+				d = -1
+			default:
+				continue
+			}
+			if isTest(c.Path) {
+				if skipRe.MatchString(l.Text) {
+					if skips += d; d > 0 && skipLine == 0 {
+						skipLine = l.Num
+					}
+				}
+				if assertRe.MatchString(l.Text) {
+					asserts += d
+				}
+			}
+			if runnerRe.MatchString(c.Path) && runnerKW.MatchString(l.Text) {
+				if runner++; runnerLine == 0 {
+					runnerLine = l.Num
+				}
+			}
+			if strings.HasPrefix(path.Base(c.Path), "wrangler.") {
+				if m := gateRe.FindStringSubmatch(l.Text); m != nil {
+					gate[m[1]]++
+				}
+			}
+		}
+		if skips > 0 {
+			lv := Ask
+			if kernel {
+				lv = Refuse
+			}
+			k.addAt(lv, "a test is skipped, or others are by running it alone", "", c.Path, skipLine)
+		}
+		if kernel && asserts < 0 {
+			k.add(Ask, "a kernel test makes fewer assertions", "", c.Path)
+		}
+		if !kernel && isTest(c.Path) && c.Status == "removed" {
+			k.add(Ask, "a test file is deleted alongside a kernel change", "", c.Path)
+		}
+		if runner > 0 {
+			k.addAt(Ask, "what the tests or linters look at changes: do they still cover what they did?", "", c.Path, runnerLine)
+		}
+		names := make([]string, 0, len(gate))
+		for n := range gate {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		for _, n := range names {
+			k.add(Ask, "a setting that may decide who gets in changes", n, c.Path)
+		}
+	}
+}
