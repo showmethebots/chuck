@@ -32,23 +32,17 @@ func (k *check) loopJSON(f File) {
 		k.add(Ask, "the loop config was not valid before this change", "", f.Path)
 		return
 	}
-	for _, p := range was.RiskPaths {
-		if !slices.Contains(now.RiskPaths, p) {
-			k.add(Refuse, "a risk path is dropped", p, f.Path)
-		}
+	for _, p := range missing(now.RiskPaths, was.RiskPaths) {
+		k.add(Refuse, "a risk path is dropped", p, f.Path)
 	}
 	if now.AutoMerge && !was.AutoMerge {
 		k.add(Person, "chuck may merge without a person", "auto_merge", f.Path)
 	}
-	for _, b := range now.Builders {
-		if !slices.Contains(was.Builders, b) {
-			k.add(Person, "another builder may work here", b, f.Path)
-		}
+	for _, b := range missing(was.Builders, now.Builders) {
+		k.add(Person, "another builder may work here", b, f.Path)
 	}
-	for _, h := range now.Egress {
-		if !slices.Contains(was.Egress, h) {
-			k.add(Person, "chuck's workers may reach another host", h, f.Path)
-		}
+	for _, h := range missing(was.Egress, now.Egress) {
+		k.add(Person, "chuck's workers may reach another host", h, f.Path)
 	}
 	// Every other key, by its JSON name.
 	a, b := reflect.ValueOf(*was), reflect.ValueOf(*now)
@@ -65,6 +59,15 @@ func (k *check) loopJSON(f File) {
 	if was.MergeOnly() != now.MergeOnly() {
 		k.add(Ask, "the repo gains or loses its deploy and validate stages", "", f.Path)
 	}
+}
+
+// missing are the names in list that from does not have.
+func missing(from, list []string) []string {
+	has := map[string]bool{}
+	for _, s := range from {
+		has[s] = true
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(s string) bool { return has[s] })
 }
 
 // codeowners compares who must approve what. The last matching rule wins
@@ -166,6 +169,10 @@ var (
 	skipRe     = regexp.MustCompile(`\.\s*(skip|only|todo|fixme|fails|skipIf|runIf)\b\s*(\.\w+\s*)*[(\x60]|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b[tbs]\.Skip(f|Now)?\(|pytest\.mark\.(skip|xfail)|^//go:build\b`)
 	// assertRe is a line that can fail a test.
 	assertRe = regexp.MustCompile(`\b(expect|assert\w*|require)\b\s*[.(]|\b[tb]\.(Error|Fatal)f?\(|^\s*assert\b`)
+	// wholeRunRe is a line of a test file that can end or steer the run of
+	// every test beside it: Go's TestMain and init, or an exit that reports
+	// success.
+	wholeRunRe = regexp.MustCompile(`\bfunc\s+(TestMain|init)\s*\(|\b\w+\.Exit\s*\(|\bflag\.Set\s*\(|\bprocess\.(exit|exitCode)\b|\b(sys\.exit|os\._exit|pytest\.exit)\s*\(`)
 	// runnerRe names files that choose what tests and linters look at.
 	runnerRe = regexp.MustCompile(`(^|/)([^/]*\.config\.[^/]+|[jt]sconfig[^/]*\.json|(GNU)?[Mm]akefile|[^/]*\.mk|[Jj]ustfile|\.justfile|[Tt]askfile\.ya?ml|package\.json|` +
 		`vitest\.workspace\.[^/]+|\.mocharc[^/]*|\.nycrc[^/]*|karma\.conf\.[^/]+|pytest\.ini|\.pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|noxfile\.py|` +
@@ -247,7 +254,7 @@ func (k *check) tests() {
 		}
 		skips, runner := 0, 0
 		asserts := map[string]int{} // by the line's text
-		skipLine, runnerLine := 0, 0
+		skipLine, runnerLine, wholeLine := 0, 0, 0
 		gate := map[string]int{}
 		for _, l := range powers.PatchLines(c.Patch) {
 			d := 0
@@ -260,6 +267,9 @@ func (k *check) tests() {
 				continue
 			}
 			if isTest(c.Path) {
+				if d > 0 && wholeLine == 0 && wholeRunRe.MatchString(l.Text) {
+					wholeLine = l.Num
+				}
 				if skipRe.MatchString(l.Text) {
 					if skips += d; d > 0 && skipLine == 0 {
 						skipLine = l.Num
@@ -291,6 +301,9 @@ func (k *check) tests() {
 		}
 		if kernel && slices.ContainsFunc(slices.Collect(maps.Values(asserts)), func(n int) bool { return n < 0 }) {
 			k.add(Ask, "a kernel test drops or changes an assertion: does it still prove as much?", "", c.Path)
+		}
+		if wholeLine > 0 {
+			k.addAt(Ask, "a test file can end or steer its whole run: do the tests beside it still run, and still fail it?", "", c.Path, wholeLine)
 		}
 		if runner > 0 {
 			k.addAt(Ask, runnerRule, "", c.Path, runnerLine)

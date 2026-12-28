@@ -1208,14 +1208,14 @@ saved, and one whose new head leaves the kernel alone shows no report.
    new workflow secret, a builder, an egress host, `auto_merge`, or any
    change to the charter's block).
    *Unread*: chuck could not read or parse something (a workflow with a key
-   that is not a string counts), GitHub shows no diff
-   for a kernel file, a test or a runner's settings, or there are more than
-   40 questions or 60 kernel files.
+   that is not a string, or with over 10,000 values or 256 KB of text, counts),
+   GitHub shows no diff for a kernel file, a test or a runner's settings, or
+   there are more than 40 questions or 60 kernel files.
    *Ask*: everything code can see but not judge (any workflow or job key
    that changed, a new workflow, action, job, step or trigger, an outsider's
    text or a computed value handed on to where it may run, a loop setting, an
    added ownership rule, the charter's prose, agent settings, what a test
-   runner looks at, a test that is renamed, a setting that says who gets in).
+   runner looks at, a test that is renamed or can end its whole run, a setting that says who gets in).
    One more question always names every changed kernel file and asks whether
    any of them, read whole, drops or softens a check: a question about one
    line never stands in for the rest of its file.

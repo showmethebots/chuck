@@ -22,12 +22,16 @@ type flow struct {
 	has   bool
 	jobs  map[string]map[string]any
 	tree  map[string]any
+	// secrets are all it reads.
+	secrets []string
 }
 
 // parseYAML reads one YAML document as a map; duplicate keys, a second
 // document or anything but a map is an error. So is a key that is not a
 // string, anywhere: GitHub reads it as one, and the rules would miss the
-// whole map it is in.
+// whole map it is in. So is a file with more in it than any real one, its
+// aliases written out: the rules compare parts with parts, and must not keep
+// chuck's one CPU busy.
 func parseYAML(b []byte) (map[string]any, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	var m map[string]any
@@ -38,25 +42,41 @@ func parseYAML(b []byte) (map[string]any, error) {
 	if err := dec.Decode(&more); !errors.Is(err, io.EOF) {
 		return nil, errors.New("more than one document")
 	}
-	if !stringKeys(m) {
-		return nil, errors.New("a key that is not a string")
+	values, size := 0, 0
+	if !readable(m, &values, &size) {
+		return nil, errors.New("too much in it, or a key that is not a string")
 	}
 	return m, nil
 }
 
-func stringKeys(v any) bool {
+// Bounds on a workflow or an action: how many values it holds, and how much
+// text.
+const (
+	maxValues = 10_000
+	maxText   = 256 << 10
+)
+
+// readable says whether a YAML tree has only string keys and stays within
+// those bounds; values and size count what it has seen.
+func readable(v any, values, size *int) bool {
+	if *values++; *values > maxValues || *size > maxText {
+		return false
+	}
 	switch t := v.(type) {
-	case nil, string, bool, int, int64, uint64, float64, time.Time:
+	case nil, bool, int, int64, uint64, float64, time.Time:
 		return true
+	case string:
+		*size += len(t)
+		return *size <= maxText
 	case map[string]any:
-		for _, e := range t {
-			if !stringKeys(e) {
+		for k, e := range t {
+			if *size += len(k); !readable(e, values, size) {
 				return false
 			}
 		}
 		return true
 	case []any:
-		return !slices.ContainsFunc(t, func(e any) bool { return !stringKeys(e) })
+		return !slices.ContainsFunc(t, func(e any) bool { return !readable(e, values, size) })
 	}
 	return false
 }
@@ -66,7 +86,7 @@ func parseFlow(b []byte) (*flow, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &flow{tree: m, on: map[string]any{}, jobs: map[string]map[string]any{}}
+	f := &flow{tree: m, secrets: secretNames(m), on: map[string]any{}, jobs: map[string]map[string]any{}}
 	switch on := m["on"].(type) {
 	case string:
 		f.on[on] = nil
@@ -142,6 +162,7 @@ func (k *check) workflow(f File) {
 		}
 		k.job(f.Path, id, base.jobs[id], head.jobs[id])
 	}
+	had, now := sharedSecrets(base), sharedSecrets(head)
 	for _, id := range slices.Sorted(maps.Keys(head.jobs)) {
 		if base.jobs[id] == nil && !isNew {
 			k.add(Ask, "a new job: does it take the name of a check a merge waits for, or do more than the rules allow?", id, f.Path)
@@ -149,7 +170,7 @@ func (k *check) workflow(f File) {
 				k.add(Ask, "a new job may fail without failing the run", id, f.Path)
 			}
 		}
-		k.reach(f.Path, id, base, head)
+		k.reach(f.Path, id, base, head, had, now)
 	}
 	k.commands(f.Path, base.tree, head.tree)
 }
@@ -344,9 +365,9 @@ func (k *check) job(path, id string, was, now map[string]any) {
 // those that have a rule of their own.
 func changedKeys(was, now map[string]any, except ...string) []string {
 	var out []string
-	for _, m := range []map[string]any{was, now} {
+	for i, m := range []map[string]any{was, now} {
 		for key := range m {
-			if !slices.Contains(except, key) && !slices.Contains(out, key) &&
+			if !slices.Contains(except, key) && (i == 0 || !hasKey(was, key)) &&
 				(hasKey(was, key) != hasKey(now, key) || canon(was[key]) != canon(now[key])) {
 				out = append(out, key)
 			}
@@ -359,23 +380,26 @@ func changedKeys(was, now map[string]any, except ...string) []string {
 // reach asks what one job can newly get at: an environment, whose secrets
 // come with it, or a secret only another job of the file read. A secret the
 // whole file did not read is a person's call, in commands.
-func (k *check) reach(path, id string, base, head *flow) {
+// had and has are what every job of the file reads, before and after.
+func (k *check) reach(path, id string, base, head *flow, had, has []string) {
 	was, now := base.jobs[id], head.jobs[id]
 	if hasKey(now, "environment") && !hasKey(was, "environment") {
 		k.add(Ask, "a job gains an environment, and its secrets", id, path)
 	}
-	shared := func(f *flow) map[string]any {
-		out := maps.Clone(f.tree)
-		delete(out, "jobs")
-		return out
-	}
-	all := secretNames(base.tree)
-	had := append(secretNames(shared(base)), secretNames(was)...)
-	for _, s := range append(secretNames(shared(head)), secretNames(now)...) {
-		if slices.Contains(all, s) && !slices.Contains(had, s) {
+	before := slices.Concat(had, secretNames(was))
+	for _, s := range slices.Concat(has, secretNames(now)) {
+		if slices.Contains(base.secrets, s) && !slices.Contains(before, s) {
 			k.add(Ask, "a job reads a secret that only another job read", id+": "+s, path)
 		}
 	}
+}
+
+// sharedSecrets are the secrets a workflow reads outside its jobs, so in all
+// of them.
+func sharedSecrets(f *flow) []string {
+	out := maps.Clone(f.tree)
+	delete(out, "jobs")
+	return secretNames(out)
 }
 
 // images are the containers a workflow's jobs, or a composite action, run.
@@ -438,7 +462,7 @@ func (k *check) commands(path string, base, head map[string]any) {
 			k.add(Person, "a workflow reads a secret it did not", s, path)
 		}
 	}
-	baseTaint, headTaint := taintedEnv(base), taintedEnv(head)
+	baseTaint, headTaint := taint(base), taint(head)
 	for _, p := range added(outsiderText(shell(base), baseTaint), outsiderText(shell(head), headTaint)) {
 		k.add(Refuse, "text an outsider writes goes into a shell command", p, path)
 	}
@@ -466,32 +490,36 @@ func shell(tree map[string]any) (out []string) {
 	return
 }
 
-// passed are the strings of a YAML tree that no shell runs, but for
-// conditions and concurrency groups, which GitHub only compares.
+// passed are the strings of a YAML tree that no shell runs, keys included,
+// but for the conditions of jobs and steps and the names of concurrency
+// groups, which GitHub only compares.
 func passed(tree map[string]any) (out []string) {
-	var walk func(parent string, v any)
-	walk = func(parent string, v any) {
+	var walk func(at []string, v any)
+	walk = func(at []string, v any) {
 		switch t := v.(type) {
 		case string:
 			out = append(out, t)
 		case []any:
 			for _, e := range t {
-				walk(parent, e)
+				walk(at, e)
 			}
 		case map[string]any:
+			inJob := len(at) >= 2 && at[0] == "jobs"
+			step := inJob && len(at) == 3 && at[2] == "steps" || slices.Equal(at, []string{"runs", "steps"})
+			group := slices.Equal(at, []string{"concurrency"}) || inJob && len(at) == 3 && at[2] == "concurrency"
 			for key, e := range t {
+				out = append(out, key)
 				_, isText := e.(string)
-				free := parent == "with" || parent == "env" // keys an author picks
 				switch {
 				case isText && slices.ContainsFunc(shellKeys, func(s string) bool { return strings.EqualFold(s, key) }):
-				case key == "if" && !free, key == "group" && parent == "concurrency":
+				case isText && key == "if" && (step || inJob && len(at) == 2), isText && key == "group" && group:
 				default:
-					walk(key, e)
+					walk(append(at[:len(at):len(at)], key), e)
 				}
 			}
 		}
 	}
-	walk("", tree)
+	walk(nil, tree)
 	return
 }
 

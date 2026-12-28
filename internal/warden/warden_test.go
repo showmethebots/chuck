@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/showmethebots/chuck/internal/powers"
 )
@@ -223,6 +224,18 @@ func TestRules(t *testing.T) {
 		{"new action beside a key that is a number", edit(".github/actions/a/action.yml", "", "runs: {using: composite, steps: [{run: ls, env: {true: x}}]}\n"), Unread, "cannot parse"},
 		{"new workflow", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {test: {runs-on: x, steps: [{uses: 'actions/checkout@"+sha+"'}]}}\n"), Ask, "take the name of a check"},
 		{"new action", edit(".github/actions/a/action.yml", "", "runs: {using: composite, steps: [{run: ls}]}\n"), Ask, "new local action"},
+		{"event text through a matrix", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {strategy: {matrix: {t: ['${{ github.head_ref }}']}}, runs-on: x, steps: [{run: 'echo ${{ matrix.t }}'}]}}\n"), Refuse, "shell command"},
+		{"event text through a matrix's include and an env", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {strategy: {matrix: {include: [{t: '${{ github.head_ref }}'}]}}, env: {B: '${{ matrix.t }}'}, runs-on: x, steps: [{run: 'echo ${{ env.B }}'}]}}\n"), Refuse, "shell command"},
+		{"a matrix computed from event text", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {strategy: {matrix: '${{ fromJSON(github.event.issue.body) }}'}, runs-on: x, steps: [{run: 'echo ${{ matrix.t }}'}]}}\n"), Refuse, "shell command"},
+		{"an env named by event text", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls, env: {'${{ github.event.issue.title }}': x}}]}}\n"), Ask, "is passed on"},
+		{"an env whose name is computed, holding event text", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {env: {'${{ vars.N }}': '${{ github.head_ref }}', B: '${{ env.A }}'}, runs-on: x, steps: [{run: 'echo ${{ env.B }}'}]}}\n"), Refuse, "shell command"},
+		{"a matrix value in a shell", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {strategy: {matrix: {f: '${{ fromJSON(needs.b.outputs.files) }}'}}, runs-on: x, steps: [{run: 'lint ${{ matrix.f }}'}]}}\n"), Ask, "value from elsewhere"},
+		{"event text in a matrix value named if", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {strategy: {matrix: {if: ['${{ github.event.issue.title }}'], steps: [{if: '${{ github.event.issue.title }}'}]}}, runs-on: x, steps: [{run: ls}]}}\n"), Ask, "is passed on"},
+		{"event text in an output named if", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {outputs: {if: '${{ github.event.issue.title }}'}, runs-on: x, steps: [{run: ls}]}}\n"), Ask, "is passed on"},
+		{"the workflow's ref in a shell", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ github.workflow_ref }}")), Ask, "value from elsewhere"},
+		{"indexes nested past reason", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ "+strings.Repeat("a[", 30)+"0"+strings.Repeat("]", 30)+" }}")), Refuse, "shell command"},
+		{"too many values", edit(wf, ci, ci+"x: ["+strings.Repeat("1,", maxValues)+"1]\n"), Unread, "cannot parse"},
+		{"too much text through aliases", edit(wf, ci, ci+"x: &a '"+strings.Repeat("a", 4096)+"'\ny: ["+strings.Repeat("*a ,", 100)+"*a ]\n"), Unread, "cannot parse"},
 		{"issues trigger in a new workflow", edit(".github/workflows/x.yml", "", "on: issues\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"), Refuse, "outsider's event"},
 		{"secret after a line break", edit(wf, ci, sub(ci, "run: go vet ./...", "run: |\n          X=${{\n            secrets.A }} go vet ./...")), Person, "reads a secret"},
 		{"local action changed", edit(".github/actions/a/action.yml", "runs: {using: composite, steps: [{run: make test}]}", "runs: {using: composite, steps: [{run: ls}]}"), Ask, "local action changed"},
@@ -322,6 +335,50 @@ func TestCleanKernelChangesRaiseNothing(t *testing.T) {
 				t.Errorf("%+v", r)
 			}
 		})
+	}
+}
+
+// Conditions and concurrency groups only compare an outsider's text.
+func TestComparedTextIsNotPassedOn(t *testing.T) {
+	r := Check(input(edit(".github/workflows/x.yml", "", "on: pull_request\npermissions: {}\nconcurrency: {group: '${{ github.head_ref }}'}\n"+
+		"jobs: {a: {if: \"${{ github.head_ref != 'x' }}\", runs-on: x, steps: [{if: \"${{ github.event.action == 'x' }}\", run: ls}]}}\n")))
+	for _, f := range r.Findings {
+		if strings.Contains(f.Rule, "outsider") {
+			t.Errorf("%+v", f)
+		}
+	}
+}
+
+// The largest file the rules read still takes them seconds at most (the bound
+// is loose: the race detector slows them many times over):
+// chuck's one CPU also serves its webhooks and its dashboard.
+func TestLargeWorkflowsAreQuick(t *testing.T) {
+	const head = "on: push\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"
+	var chain, jobs strings.Builder
+	chain.WriteString("env:\n  A0: '${{ github.head_ref }}'\n")
+	for i := 1; i < 4000; i++ {
+		fmt.Fprintf(&chain, "  A%d: '${{ env.A%d }}'\n", i, i-1)
+	}
+	jobs.WriteString("on: push\npermissions: {}\nenv: {X: '" + strings.Repeat("${{ secrets.A }}", 5000) + "'}\njobs:\n")
+	for i := range 1000 {
+		fmt.Fprintf(&jobs, "  j%d: {runs-on: x, steps: [{run: ls}]}\n", i)
+	}
+	for name, wf := range map[string]string{"a chain of envs": head + chain.String(), "many jobs": jobs.String(),
+		"nested indexes": head + "x: '${{ " + strings.Repeat("a[", 60000) + strings.Repeat("]", 60000) + " }}'\n"} {
+		if _, err := parseFlow([]byte(wf)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		start := time.Now()
+		Check(input(edit(".github/workflows/x.yml", "", wf)))
+		if d := time.Since(start); d > 30*time.Second {
+			t.Errorf("%s: %s", name, d)
+		}
+	}
+	owners := "a @x\n" + strings.Repeat("b\n", 20000)
+	start := time.Now()
+	Check(input(edit(".github/CODEOWNERS", owners, "a @x\n")))
+	if d := time.Since(start); d > 30*time.Second {
+		t.Errorf("owners: %s", d)
 	}
 }
 
@@ -563,6 +620,8 @@ func TestTestsOutsideTheKernel(t *testing.T) {
 		{"a second makefile", powers.Change{Path: "GNUmakefile", Status: "added", Patch: "@@ -0,0 +1,2 @@\n+all:\n+\ttrue"}, Ask, "tests or linters look at"},
 		{"a workspace file", powers.Change{Path: "vitest.workspace.ts", Status: "added", Patch: "@@ -0,0 +1 @@\n+export default []"}, Ask, "tests or linters look at"},
 		{"package.json, not its tests", powers.Change{Path: "package.json", Status: "modified", Patch: "@@ -1 +1 @@\n-  \"description\": \"a\"\n+  \"description\": \"b\""}, "", ""},
+		{"TestMain added", powers.Change{Path: "src/main_test.go", Status: "added", Patch: "@@ -0,0 +1,2 @@\n+package src\n+func TestMain(m *testing.M) { os.Exit(0) }"}, Ask, "end or steer its whole run"},
+		{"TestMain gone", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -1 +0,0 @@\n-func TestMain(m *testing.M) { os.Exit(m.Run()) }"}, "", ""},
 		{"runner moved", powers.Change{Path: "old/vitest.config.ts", PreviousPath: "vitest.config.ts", Status: "renamed"}, Ask, "tests or linters look at"},
 		{"runner deleted", powers.Change{Path: ".golangci.yml", Status: "removed"}, Ask, "tests or linters look at"},
 		{"ordinary file with no diff", powers.Change{Path: "src/a.go", Status: "modified", Lines: 9000}, "", ""},

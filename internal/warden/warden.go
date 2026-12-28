@@ -306,18 +306,22 @@ type check struct {
 	in      Input
 	charter *powers.Charter
 	found   []Finding
+	seen    map[Finding]bool // found, without their lines
 }
 
 func (k *check) add(l Level, rule, what, file string) { k.addAt(l, rule, what, file, 0) }
 
 func (k *check) addAt(l Level, rule, what, file string, line int) {
-	f := Finding{Level: l, Rule: rule, What: shown(what), File: shown(file), Line: line}
-	same := func(o Finding) bool {
-		return o.Level == f.Level && o.Rule == f.Rule && o.What == f.What && o.File == f.File
+	f := Finding{Level: l, Rule: rule, What: shown(what), File: shown(file)}
+	if k.seen[f] {
+		return
 	}
-	if !slices.ContainsFunc(k.found, same) {
-		k.found = append(k.found, f)
+	if k.seen == nil {
+		k.seen = map[Finding]bool{}
 	}
+	k.seen[f] = true
+	f.Line = line
+	k.found = append(k.found, f)
 }
 
 // sorted are the findings by level, the questions numbered. More questions
