@@ -141,6 +141,8 @@ func TestWardenDoesNotJudgeAgainWhatStoppedIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	fx.wardenOnce(48 * time.Hour)
+	fx.gh.blobs[powers.CharterPath+"@main"] = github.Blob{SHA: "c1", Content: []byte(testCharter)}
+	fx.wardenOnce(time.Hour) // nor with a new charter: the files are the same
 	if _, r := wardenOf(t, fx); r.Model != warden.ModelJudging || len(rev.asked) != 0 {
 		t.Errorf("%+v", r)
 	}

@@ -176,6 +176,9 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 	if err != nil {
 		return err
 	}
+	if had && prev.Version == warden.Version && warden.ModelState(prev.ModelState) == warden.ModelJudging && prev.CheckedAt.Before(e.started) {
+		return nil // an earlier chuck stopped in the middle of it
+	}
 	same := had && prev.BaseRef == pr.Base.Ref && prev.CharterSHA == ch.sha && prev.Version == warden.Version
 	if same && !e.wardenAgain(prev) {
 		return nil
@@ -230,11 +233,10 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 }
 
 // wardenAgain says whether a head's report is worth making again: its
-// review did not happen, and now it might. One that was never finished is,
-// unless chuck itself stopped in the middle of it.
+// review did not happen, and now it might.
 func (e *Engine) wardenAgain(prev memory.Warden) bool {
 	if warden.ModelState(prev.ModelState) == warden.ModelJudging {
-		return !prev.CheckedAt.Before(e.started) && prev.Calls < wardenCalls
+		return prev.Calls < wardenCalls
 	}
 	if e.Reviewer == nil || e.Warden == nil {
 		return false

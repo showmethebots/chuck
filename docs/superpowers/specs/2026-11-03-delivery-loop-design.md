@@ -1210,7 +1210,8 @@ saved, and one whose new head leaves the kernel alone shows no report.
    *Unread*: chuck could not read or parse something (a workflow with a key
    that is not a string, or over 20,000 keys and values, 256 KB of text or
    20 levels with its aliases written out, counts, and so does any file with
-   rules of its own over 256 KB, or a change's kernel files past 8 MB),
+   rules of its own over 256 KB, files moved into the kernel past 256 KB
+   together, a change's kernel files past 8 MB, or its diffs past 2 MB),
    GitHub shows no diff for a kernel file, a test or a runner's settings, or
    there are more than 40 questions or 60 kernel files.
    *Ask*: everything code can see but not judge (any workflow or job key

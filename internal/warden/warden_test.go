@@ -376,6 +376,32 @@ func TestHostileFilesAreCheap(t *testing.T) {
 	for i := range 30000 {
 		owners += fmt.Sprintf("/%x\n", i)
 	}
+	// Files moved into the kernel are read as new, whole.
+	moved := func(n, size int, line string) Input {
+		var fs []File
+		for i := range n {
+			fs = append(fs, move(fmt.Sprintf("a%d.yml", i), fmt.Sprintf(".claude/a%d.yml", i), strings.Repeat(line, size/len(line))))
+		}
+		return input(fs...)
+	}
+	scopes := `scopes: "` + strings.Repeat("a ", 99) + "\"\n"
+	patched := input(edit("AGENTS.md", "x", "y"))
+	for i := range 5 {
+		patched.Powers.Changes = append(patched.Powers.Changes, powers.Change{Path: fmt.Sprintf("a%d_test.go", i), Status: "modified", Patch: strings.Repeat("+\n", 1<<18), Lines: 1 << 18})
+	}
+	type hostile struct {
+		name   string
+		in     Input
+		unread bool
+	}
+	cases := []hostile{
+		{"scopes moved in", moved(5, 1<<20, scopes), true},
+		{"blank lines moved in", moved(5, 1<<20, "\n"), true},
+		{"many files moved in", moved(16, 250<<10, scopes), true},
+		{"as much as may be moved in", moved(8, 32<<10, scopes), false},
+		{"blank lines, as many as may be moved in", moved(1, 256<<10, "\n"), false},
+		{"diffs too large together", patched, true},
+	}
 	for _, c := range []struct {
 		name, path, was, now string
 		unread               bool
@@ -395,14 +421,22 @@ func TestHostileFilesAreCheap(t *testing.T) {
 		{"a loop config over the bound", ".claude/loop.json", "", sub(loopFile, `"risk_paths":[`, `"risk_paths":[`+strings.Repeat(`"a/**",`, 40000)), true},
 		{"owners all gone", ".github/CODEOWNERS", owners, "/x @boss\n", false},
 	} {
+		cases = append(cases, hostile{c.name, input(edit(c.path, c.was, c.now)), c.unread})
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			in := input(edit(c.path, c.was, c.now))
 			var m runtime.MemStats
 			runtime.GC()
 			runtime.ReadMemStats(&m)
 			before, peak := m.HeapAlloc, m.HeapAlloc
 			done, start := make(chan Report), time.Now()
-			go func() { done <- Check(in) }()
+			go func() {
+				r := Check(c.in)
+				if r.NeedsReviewer() {
+					_, _, _ = Prompt(c.in, r)
+				}
+				done <- r
+			}()
 			var r Report
 			for waiting := true; waiting; {
 				select {
@@ -668,6 +702,7 @@ func TestTestsOutsideTheKernel(t *testing.T) {
 		{"package.json, not its tests", powers.Change{Path: "package.json", Status: "modified", Patch: "@@ -1 +1 @@\n-  \"description\": \"a\"\n+  \"description\": \"b\""}, "", ""},
 		{"TestMain added", powers.Change{Path: "src/main_test.go", Status: "added", Patch: "@@ -0,0 +1,2 @@\n+package src\n+func TestMain(m *testing.M) { os.Exit(0) }"}, Ask, "end or steer its whole run"},
 		{"TestMain drops its answer", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n-\tcode := m.Run()\n+\tm.Run()\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain by another name", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n-\tcode := all.Run()\n+\tall.Run()\n+\tcode := 0"}, Ask, "end or steer its whole run"},
 		{"TestMain gone", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -1 +0,0 @@\n-func TestMain(m *testing.M) { os.Exit(m.Run()) }"}, Ask, "end or steer its whole run"},
 		{"runner moved", powers.Change{Path: "old/vitest.config.ts", PreviousPath: "vitest.config.ts", Status: "renamed"}, Ask, "tests or linters look at"},
 		{"runner deleted", powers.Change{Path: ".golangci.yml", Status: "removed"}, Ask, "tests or linters look at"},

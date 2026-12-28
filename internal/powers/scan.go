@@ -169,15 +169,18 @@ func Scan(in Input) Report {
 	}
 	r.Findings = s.findings()
 	if r.Verdict == "" {
-		r.Verdict = verdictOf(r.Findings)
+		if r.Verdict = verdictOf(r.Findings); s.moreOutside > 0 {
+			r.Verdict = VerdictOutside
+		}
 	}
+	r.More, r.MoreOutside = s.more, s.moreOutside
 	if len(r.Findings) > MaxFindings {
 		for _, f := range r.Findings[MaxFindings:] {
 			if !f.Inside && f.Kind != KindKernel {
 				r.MoreOutside++
 			}
 		}
-		r.More = len(r.Findings) - MaxFindings
+		r.More += len(r.Findings) - MaxFindings
 		r.Findings = r.Findings[:MaxFindings]
 	}
 	return r
@@ -210,13 +213,36 @@ type scan struct {
 	// host or name that only moved is not new.
 	removed map[string]map[string]bool
 	found   []Finding
-	keys    []string // each finding's kind and raw What, for dedup
+	seen    map[string]bool // each finding's kind and raw What
+	// more are the findings past maxFound, and moreOutside those of them
+	// the charter does not allow.
+	more, moreOutside int
 }
 
+// maxFound bounds the findings a scan holds while it runs: a line of a file
+// made for it can hold one every two bytes. An edit to a kernel file is
+// always kept, one for each file, since the verdict turns on it.
+const maxFound = 2000
+
+// add keeps a finding, the first of its kind and what.
 func (s *scan) add(f Finding) {
 	f.What = clip(f.What, maxEntry)
 	f.Inside = !f.never && s.charter.allows(f)
-	s.keys = append(s.keys, string(f.Kind)+"\x00"+f.What)
+	key := string(f.Kind) + "\x00" + f.What
+	if s.seen[key] {
+		return
+	}
+	if len(s.found) >= maxFound && f.Kind != KindKernel {
+		s.more++
+		if !f.Inside {
+			s.moreOutside++
+		}
+		return
+	}
+	if s.seen == nil {
+		s.seen = map[string]bool{}
+	}
+	s.seen[key] = true
 	f.What = shownAs(f.Kind, f.What)
 	if f.File != "" && !pathRe.MatchString(f.File) {
 		f.File = unshown
@@ -264,19 +290,9 @@ func shownAs(k Kind, what string) string {
 	return what
 }
 
-// findings are the scan's findings, one per kind and what (the first place
-// it was seen), in card order.
+// findings are the scan's findings in card order.
 func (s *scan) findings() []Finding {
-	seen := map[string]bool{}
-	out := []Finding{}
-	for i, f := range s.found {
-		k := s.keys[i]
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		out = append(out, f)
-	}
+	out := append([]Finding{}, s.found...)
 	slices.SortStableFunc(out, func(a, b Finding) int {
 		return cmp.Compare(slices.Index(kindOrder, a.Kind), slices.Index(kindOrder, b.Kind))
 	})
@@ -351,7 +367,7 @@ type line struct {
 func patchLines(patch string) []line {
 	var out []line
 	num := 0
-	for _, raw := range strings.Split(patch, "\n") {
+	for raw := range strings.SplitSeq(patch, "\n") {
 		if m := hunkRe.FindStringSubmatch(raw); m != nil {
 			num, _ = strconv.Atoi(m[1])
 			continue
@@ -384,7 +400,7 @@ func (s *scan) removedOf(c Change) {
 	}
 	for _, l := range patchLines(c.Patch) {
 		// A removed comment is not a power the code had.
-		if l.op != '-' || isComment(c.Path, l.text) {
+		if l.op != '-' || l.text == "" || isComment(c.Path, l.text) {
 			continue
 		}
 		for _, h := range hostsIn(l.text, cl == classConfig) {
@@ -438,7 +454,7 @@ func (s *scan) change(c Change) {
 	}
 	csp := false
 	for _, l := range lines {
-		if l.op == '-' {
+		if l.op == '-' || l.text == "" {
 			continue
 		}
 		onCSP := cspLine.MatchString(l.text)

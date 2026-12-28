@@ -223,12 +223,18 @@ func touches(c *powers.Charter, ch powers.Change) bool {
 // file moved in, a copy, a note renamed to a workflow) read as a new one:
 // no base, and a diff that is all of it. Compared with its old self it
 // would look unchanged, though nothing ever judged it as what it now is.
+// Past maxArrivals together the rest are unread.
 func arrivals(in Input, c *powers.Charter) Input {
-	patch := map[string]string{}
+	patch, size := map[string]string{}, 0
 	in.Kernel = slices.Clone(in.Kernel)
 	for i, f := range in.Kernel {
 		if f.PreviousPath == "" || f.Unread != "" || !isKernel(c, f.Path) ||
 			f.Status != "copied" && isKernel(c, f.PreviousPath) && kindOf(f.PreviousPath) == kindOf(f.Path) {
+			continue
+		}
+		if size += len(f.Head); size > maxArrivals {
+			f.Unread, f.Base, f.Head = "too much is moved into the kernel at once", nil, nil
+			in.Kernel[i] = f
 			continue
 		}
 		f.Base, f.BaseMissing, f.Patch = nil, true, wholePatch(f.Head)
@@ -248,6 +254,13 @@ func arrivals(in Input, c *powers.Charter) Input {
 	}
 	return in
 }
+
+// maxArrivals bounds the files arrivals writes out as diffs, in bytes. More
+// would not fit in one review anyway (MaxPrompt).
+const maxArrivals = 256 << 10
+
+// maxPatches bounds the diffs one check reads, in bytes.
+const maxPatches = 2 << 20
 
 // kindOf is which rules judge a kernel file: its place in fileRules, or
 // one past them for a file with none.
@@ -275,7 +288,13 @@ func wholePatch(b []byte) string {
 func Check(in Input) Report {
 	r := Report{Version: Version, CharterSHA: in.Powers.CharterSHA, NoCharter: in.Powers.Charter == nil && !in.Powers.CharterTooLarge}
 	ch, err := parseCharter(in.Powers.Charter)
-	k := &check{in: arrivals(in, ch), charter: ch}
+	k := &check{in: in, charter: ch}
+	if size := 0; slices.ContainsFunc(in.Powers.Changes, func(c powers.Change) bool { size += len(c.Patch); return size > maxPatches }) {
+		k.add(Unread, "the change's diffs are too large together", "", "")
+		r.Findings, r.Verdict, r.Model = k.sorted(), Undecided, ModelSkipped
+		return r
+	}
+	k.in = arrivals(in, ch)
 	if in.Powers.CharterTooLarge || err != nil {
 		k.add(Unread, "the charter on the default branch cannot be read", "", powers.CharterPath)
 	}
@@ -322,16 +341,16 @@ const maxPerLevel = 500
 func (k *check) add(l Level, rule, what, file string) { k.addAt(l, rule, what, file, 0) }
 
 func (k *check) addAt(l Level, rule, what, file string, line int) {
+	if k.count[l] == maxPerLevel {
+		k.more++
+		return
+	}
 	f := Finding{Level: l, Rule: rule, What: shown(what), File: shown(file)}
 	if k.seen[f] {
 		return
 	}
 	if k.seen == nil {
 		k.seen, k.count = map[Finding]bool{}, map[Level]int{}
-	}
-	if k.count[l] == maxPerLevel {
-		k.more++
-		return
 	}
 	k.count[l]++
 	k.seen[f] = true

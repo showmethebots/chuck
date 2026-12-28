@@ -174,7 +174,13 @@ func (k *check) workflow(f File) {
 		}
 		k.job(f.Path, id, base.jobs[id], head.jobs[id])
 	}
-	had, now := sharedSecrets(base), sharedSecrets(head)
+	// The secrets another job of the file read already, and of those the
+	// ones every job now reads.
+	others := setOf(base.secrets)
+	for _, s := range sharedSecrets(base) {
+		delete(others, s)
+	}
+	gained := slices.DeleteFunc(sharedSecrets(head), func(s string) bool { return !others[s] })
 	for _, id := range slices.Sorted(maps.Keys(head.jobs)) {
 		if base.jobs[id] == nil && !isNew {
 			k.add(Ask, "a new job: does it take the name of a check a merge waits for, or do more than the rules allow?", id, f.Path)
@@ -182,7 +188,7 @@ func (k *check) workflow(f File) {
 				k.add(Ask, "a new job may fail without failing the run", id, f.Path)
 			}
 		}
-		k.reach(f.Path, id, base, head, had, now)
+		k.reach(f.Path, id, base, head, others, gained)
 	}
 	k.commands(f.Path, base.tree, head.tree)
 }
@@ -392,18 +398,27 @@ func changedKeys(was, now map[string]any, except ...string) []string {
 // reach asks what one job can newly get at: an environment, whose secrets
 // come with it, or a secret only another job of the file read. A secret the
 // whole file did not read is a person's call, in commands.
-// had and has are what every job of the file reads, before and after.
-func (k *check) reach(path, id string, base, head *flow, had, has []string) {
+// others are the secrets some job but not every one read before, and gained
+// those of them every job reads now.
+func (k *check) reach(path, id string, base, head *flow, others map[string]bool, gained []string) {
 	was, now := base.jobs[id], head.jobs[id]
 	if hasKey(now, "environment") && !hasKey(was, "environment") {
 		k.add(Ask, "a job gains an environment, and its secrets", id, path)
 	}
-	before := slices.Concat(had, secretNames(was))
-	for _, s := range slices.Concat(has, secretNames(now)) {
-		if slices.Contains(base.secrets, s) && !slices.Contains(before, s) {
+	before := setOf(secretNames(was))
+	for _, s := range slices.Concat(gained, secretNames(now)) {
+		if others[s] && !before[s] {
 			k.add(Ask, "a job reads a secret that only another job read", id+": "+s, path)
 		}
 	}
+}
+
+func setOf(ss []string) map[string]bool {
+	out := make(map[string]bool, len(ss))
+	for _, s := range ss {
+		out[s] = true
+	}
+	return out
 }
 
 // sharedSecrets are the secrets a workflow reads outside its jobs, so in all

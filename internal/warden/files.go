@@ -173,9 +173,9 @@ var (
 	// every test beside it: Go's TestMain and init, or an exit that reports
 	// success.
 	wholeRunRe = regexp.MustCompile(`\bfunc\s+(TestMain|init)\s*\(|\b\w+\.Exit\s*\(|\bflag\.Set\s*\(|\bprocess\.(exit|exitCode)\b|\b(sys\.exit|os\._exit|pytest\.exit)\s*\(`)
-	// goRunRe is where a TestMain runs the tests: a change to that line can
-	// drop what they said.
-	goRunRe = regexp.MustCompile(`\bm\.Run\s*\(`)
+	// goRunRe is where a TestMain runs the tests, whatever it calls them: a
+	// change to that line can drop what they said.
+	goRunRe = regexp.MustCompile(`\b\w+\.Run\s*\(\s*\)`)
 	// runnerRe names files that choose what tests and linters look at.
 	runnerRe = regexp.MustCompile(`(^|/)([^/]*\.config\.[^/]+|[jt]sconfig[^/]*\.json|(GNU)?[Mm]akefile|[^/]*\.mk|[Jj]ustfile|\.justfile|[Tt]askfile\.ya?ml|package\.json|` +
 		`vitest\.workspace\.[^/]+|\.mocharc[^/]*|\.nycrc[^/]*|karma\.conf\.[^/]+|pytest\.ini|\.pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|noxfile\.py|` +
@@ -244,11 +244,11 @@ func (k *check) tests() {
 		}
 	}()
 	for _, c := range k.in.Powers.Changes {
-		kernel := isKernel(k.charter, c.Path)
+		kernel, test, runs, name := isKernel(k.charter, c.Path), isTest(c.Path), runnerRe.MatchString(c.Path), path.Base(c.Path)
 		k.moved(c)
-		if c.Patch == "" && c.Status != "removed" && !kernel && (isTest(c.Path) || runnerRe.MatchString(c.Path)) {
+		if c.Patch == "" && c.Status != "removed" && !kernel && (test || runs) {
 			switch {
-			case c.Status == "added" && !runnerRe.MatchString(c.Path): // it replaces no check
+			case c.Status == "added" && !runs: // it replaces no check
 			case c.Lines > 0:
 				k.add(Unread, "GitHub shows no diff for a test, or for what the tests look at", "", c.Path)
 			case c.Status != "renamed":
@@ -269,7 +269,10 @@ func (k *check) tests() {
 			default:
 				continue
 			}
-			if isTest(c.Path) {
+			if l.Text == "" {
+				continue
+			}
+			if test {
 				if !whole && (d > 0 && wholeRunRe.MatchString(l.Text) || goRunRe.MatchString(l.Text)) {
 					whole, wholeLine = true, l.Num
 				}
@@ -284,12 +287,12 @@ func (k *check) tests() {
 			}
 			// Most of a package.json is not about tests; the rest of these
 			// files are about little else.
-			if runnerRe.MatchString(c.Path) && (path.Base(c.Path) != "package.json" || runnerKW.MatchString(l.Text)) {
+			if runs && (name != "package.json" || runnerKW.MatchString(l.Text)) {
 				if runner++; runnerLine == 0 {
 					runnerLine = l.Num
 				}
 			}
-			if strings.HasPrefix(path.Base(c.Path), "wrangler.") {
+			if strings.HasPrefix(name, "wrangler.") {
 				if m := gateRe.FindStringSubmatch(l.Text); m != nil {
 					gate[m[1]]++
 				}

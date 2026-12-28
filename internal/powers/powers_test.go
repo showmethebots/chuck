@@ -634,3 +634,18 @@ func TestFindingsAreCapped(t *testing.T) {
 		t.Errorf("%d findings, %d more (%d outside), %s", len(r.Findings), r.More, r.MoreOutside, r.Verdict)
 	}
 }
+
+// What a scan holds while it runs is bounded, and what is past the bound
+// still counts: a file can hold a finding every two bytes.
+func TestScanHoldsOnlySoMany(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("@@ -0,0 +1,2 @@\n")
+	for i := range 5000 {
+		fmt.Fprintf(&b, "+scopes: \"%s s%d\"\n", strings.Repeat("same ", 3), i)
+	}
+	r := Scan(Input{Charter: docket(t), Changes: []Change{
+		{Path: "src/a.ts", Status: "added", Patch: b.String()}, {Path: ".github/x", Status: "added", Patch: "+x"}}})
+	if r.Verdict != VerdictOutside || len(r.Findings) != MaxFindings || r.More != 5002-MaxFindings {
+		t.Errorf("%s: %d findings, %d more", r.Verdict, len(r.Findings), r.More)
+	}
+}
