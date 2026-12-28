@@ -120,16 +120,12 @@ func IsManifest(p string) bool {
 func Scan(in Input) Report {
 	r := Report{Version: Version, CharterSHA: in.CharterSHA}
 	var ch *Charter
-	switch {
-	case in.Charter == nil:
+	if in.Charter == nil {
 		r.Verdict = VerdictNoCharter
-	default:
-		c, err := ParseCharter(in.Charter)
-		if err != nil {
-			r.Verdict, r.CharterErr = VerdictBadCharter, clip(err.Error(), 600)
-		} else {
-			ch, r.MinAgeDays = c, c.MinAgeDays
-		}
+	} else if c, err := ParseCharter(in.Charter); err != nil {
+		r.Verdict, r.CharterErr = VerdictBadCharter, clip(err.Error(), 600)
+	} else {
+		ch, r.MinAgeDays = c, c.MinAgeDays
 	}
 	s := &scan{charter: ch, plainVars: map[string]bool{}, removed: map[string]map[string]bool{}}
 	for _, m := range in.Manifests {

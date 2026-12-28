@@ -212,7 +212,7 @@ func (s *scan) wranglerTOMLVars(lines []line) {
 			section = m[1]
 			continue
 		}
-		if l.op == '-' || !(section == "vars" || strings.HasSuffix(section, ".vars")) {
+		if l.op == '-' || (section != "vars" && !strings.HasSuffix(section, ".vars")) {
 			continue
 		}
 		if m := tomlKey.FindStringSubmatch(l.text); m != nil {
