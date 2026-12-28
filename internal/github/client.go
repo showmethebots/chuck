@@ -192,6 +192,8 @@ type File struct {
 	// Patch is the file's unified diff, "" when GitHub shows none (a
 	// binary file, or one too large). Only the powers check reads it.
 	Patch string `json:"patch"`
+	// Changes counts the lines added and removed, also with no Patch.
+	Changes int `json:"changes"`
 }
 
 // ErrTooManyFiles is a PR whose file list GitHub truncates at 3000.

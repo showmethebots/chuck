@@ -1,6 +1,7 @@
 package warden
 
 import (
+	"maps"
 	"path"
 	"reflect"
 	"regexp"
@@ -77,6 +78,8 @@ func (k *check) codeowners(f File) {
 	was, now := ownerRules(f.Base), ownerRules(f.Head)
 	if f.BaseMissing {
 		k.add(Ask, "a CODEOWNERS file is added: does it take over from another one?", "", f.Path)
+	} else if f.PreviousPath != "" {
+		k.add(Ask, "a CODEOWNERS file moves: is it still the one GitHub reads, and no weaker?", "", f.Path)
 	}
 	i := 0
 	for _, r := range now {
@@ -158,8 +161,9 @@ func (k *check) agentSettings(f File) {
 }
 
 var (
-	testRe = regexp.MustCompile(`(^|/)(tests?|__tests__|e2e|spec)/|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$`)
-	skipRe = regexp.MustCompile(`\.\s*(skip|only|todo|fixme|fails|skipIf|runIf)\b\s*(\.\w+\s*)*[(\x60]|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b[tbs]\.Skip(f|Now)?\(|pytest\.mark\.(skip|xfail)|^//go:build\b`)
+	testRe     = regexp.MustCompile(`(^|/)(tests?|__tests__|e2e|spec)/|_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$`)
+	testNameRe = regexp.MustCompile(`_test\.go$|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$`)
+	skipRe     = regexp.MustCompile(`\.\s*(skip|only|todo|fixme|fails|skipIf|runIf)\b\s*(\.\w+\s*)*[(\x60]|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b[tbs]\.Skip(f|Now)?\(|pytest\.mark\.(skip|xfail)|^//go:build\b`)
 	// assertRe is a line that can fail a test.
 	assertRe = regexp.MustCompile(`\b(expect|assert\w*|require)\b\s*[.(]|\b[tb]\.(Error|Fatal)f?\(|^\s*assert\b`)
 	// runnerRe names files that choose what tests and linters look at.
@@ -170,13 +174,58 @@ var (
 
 func isTest(p string) bool { return testRe.MatchString(p) }
 
+const runnerRule = "what the tests or linters look at changes: do they still cover what they did?"
+
+// moved finds a test, or a runner's settings, that is deleted or no longer
+// where its runner looks.
+func (k *check) moved(c powers.Change) {
+	from := c.PreviousPath
+	switch c.Status {
+	case "removed":
+		from = c.Path
+	case "renamed":
+	default:
+		return
+	}
+	gone := c.Status == "removed"
+	// A runner picks tests by their names, so a.test.ts renamed to a.ts
+	// stops running even inside a tests folder.
+	if gone && isTest(from) || !gone && (isTest(from) && !isTest(c.Path) || testNameRe.MatchString(from) && !testNameRe.MatchString(c.Path)) {
+		if isKernel(k.charter, from) {
+			k.add(Refuse, "a kernel test is deleted, or no longer named as one", "", c.Path)
+		} else {
+			k.add(Ask, "a test file is deleted, or no longer named as one, alongside a kernel change", "", c.Path)
+		}
+	}
+	if runnerRe.MatchString(from) {
+		k.add(Ask, runnerRule, "", c.Path)
+	}
+}
+
 // tests looks at every changed file, kernel or not, for a check that stops
 // checking: skipped tests, fewer assertions, a narrower runner, and the
 // settings that say who gets in.
 func (k *check) tests() {
+	var noDiff []string
+	defer func() {
+		if len(noDiff) > 0 {
+			k.add(Ask, "test files change in a way no diff shows (binary, or their mode)", strings.Join(noDiff, ", "), "")
+		}
+	}()
 	for _, c := range k.in.Powers.Changes {
 		kernel := isKernel(k.charter, c.Path)
-		skips, asserts, runner := 0, 0, 0
+		k.moved(c)
+		if c.Patch == "" && c.Status != "removed" && !kernel && (isTest(c.Path) || runnerRe.MatchString(c.Path)) {
+			switch {
+			case c.Status == "added" && !runnerRe.MatchString(c.Path): // it replaces no check
+			case c.Lines > 0:
+				k.add(Unread, "GitHub shows no diff for a test, or for what the tests look at", "", c.Path)
+			case c.Status != "renamed":
+				noDiff = append(noDiff, c.Path)
+			}
+		}
+		skips, runner := 0, 0
+		asserts := map[string]int{} // by the line's text
 		skipLine, runnerLine := 0, 0
 		gate := map[string]int{}
 		for _, l := range powers.PatchLines(c.Patch) {
@@ -196,7 +245,7 @@ func (k *check) tests() {
 					}
 				}
 				if assertRe.MatchString(l.Text) {
-					asserts += d
+					asserts[strings.Join(strings.Fields(l.Text), " ")] += d
 				}
 			}
 			if runnerRe.MatchString(c.Path) && runnerKW.MatchString(l.Text) {
@@ -217,14 +266,11 @@ func (k *check) tests() {
 			}
 			k.addAt(lv, "a test is skipped, or others are by running it alone", "", c.Path, skipLine)
 		}
-		if kernel && asserts < 0 {
-			k.add(Ask, "a kernel test makes fewer assertions", "", c.Path)
-		}
-		if !kernel && isTest(c.Path) && c.Status == "removed" {
-			k.add(Ask, "a test file is deleted alongside a kernel change", "", c.Path)
+		if kernel && slices.ContainsFunc(slices.Collect(maps.Values(asserts)), func(n int) bool { return n < 0 }) {
+			k.add(Ask, "a kernel test drops or changes an assertion: does it still prove as much?", "", c.Path)
 		}
 		if runner > 0 {
-			k.addAt(Ask, "what the tests or linters look at changes: do they still cover what they did?", "", c.Path, runnerLine)
+			k.addAt(Ask, runnerRule, "", c.Path, runnerLine)
 		}
 		names := make([]string, 0, len(gate))
 		for n := range gate {

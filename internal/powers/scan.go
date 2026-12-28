@@ -95,6 +95,9 @@ type Change struct {
 	// Patch is GitHub's unified diff of the file; "" when GitHub showed
 	// none (a binary file, or one too large).
 	Patch string
+	// Lines is how many lines GitHub counts as added or removed, shown
+	// or not. Only the warden (#200) reads it.
+	Lines int
 }
 
 // Manifest is a dependency or platform file read whole at the PR's base and

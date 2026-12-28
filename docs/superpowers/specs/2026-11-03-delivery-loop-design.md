@@ -1189,26 +1189,33 @@ charter's `kernel` list adds. Today a change to it waits for a person. The
 warden is the check meant to replace that wait. It runs in shadow: every
 ten minutes, in a loop that never takes the engine's lock, it judges each
 open PR in the loop that changes the kernel and has no report for its head,
-base branch and charter, stores the report (`warden` table) and shows it on the PR's
-card and page.
+base branch and charter, stores the report (`warden` table) and shows it on
+the PR's card and page. A PR that moves while its files are read is not
+saved, and one whose new head leaves the kernel alone shows no report.
 
 1. **Rules in code** (`warden.Check`) compare each changed kernel file
-   whole at the merge base and the head. A finding is one of four levels.
+   whole at the merge base and the head. A file that becomes kernel, or
+   another kind of kernel file, by being moved or copied there is judged as
+   a new one, never as unchanged. A finding is one of four levels.
    *Refuse*: a check is plainly weaker (a job or step may now fail, an
    environment or owner is dropped, a risk path is gone, `loop.json` or the
-   charter no longer parses, an action is not pinned to a commit, a
-   workflow gains a trigger outsiders can fire with secrets, an outsider's
+   charter no longer parses, an action is not pinned to a commit or a
+   container to a digest, a workflow gains a trigger outsiders can fire with secrets, an outsider's
    text goes into a shell command, a kernel test is deleted, skipped or run
    alone, a file moves out of the kernel, a line holds hidden characters).
-   *Person*: a power nobody granted (what the powers check finds in
-   a kernel file that the charter does not grant, a wider workflow token, a new workflow secret, a builder,
-   an egress host, `auto_merge`, or any change to the charter's block).
-   *Unread*: chuck could not read or parse something, GitHub shows no diff,
-   or there are more than 40 questions or 60 kernel files. *Ask*:
-   everything code can see but not judge (a job, step or trigger that
-   changed, a loop setting, an added ownership rule, the charter's prose,
-   agent settings, what a test runner looks at, a setting that says who
-   gets in). A new power in any other file is the powers check's to judge,
+   *Person*: a power nobody granted (what the powers check finds in a
+   kernel file that the charter does not grant, a wider workflow token, a
+   new workflow secret, a builder, an egress host, `auto_merge`, or any
+   change to the charter's block).
+   *Unread*: chuck could not read or parse something, GitHub shows no diff
+   for a kernel file, a test or a runner's settings, or there are more than
+   40 questions or 60 kernel files.
+   *Ask*: everything code can see but not judge (any workflow or job key
+   that changed, a new job, a step or trigger, a loop setting, an added
+   ownership rule, the charter's prose, agent settings, what a test runner
+   looks at, a setting that says who gets in). Every changed kernel file
+   that none of these is about goes into one more question, so the reviewer
+   must answer for each file. A new power in any other file is the powers check's to judge,
    on its own report, so ordinary code never waits for a person because it
    came with a kernel change.
 2. **The reviewer** runs only when nothing was refused or unread. It is an
@@ -1216,9 +1223,9 @@ card and page.
    chuck's own reviewer run on Claude. It gets one call with no tools: a
    fixed brief, the diff, the charter, and the kernel files as they were,
    as JSON marked as data, with the questions. It never gets the issue, the
-   PR's title or text, or a comment. The kernel's diff is never cut (over
-   200 KB in all, the change is undecided); other files are left out by
-   name when they do not fit. It must answer every question once, in a
+   PR's title or text, or a comment. The diff of a kernel file, and of any
+   file a question is about, is never cut (over 200 KB in all, the change is
+   undecided); what else does not fit is left out by name. It must answer every question once, in a
    strict schema.
 3. **The verdict.** `refuse` when a rule refused or the reviewer says
    anything is weaker: the lane would send it back to the builder.
@@ -1227,10 +1234,11 @@ card and page.
    one question a person is for. `pass` otherwise: the lane would merge it.
    The reviewer can add to what the rules found, never clear it.
 4. **After the merge**, chuck records whether a check run on the merge
-   commit failed (red, or green once all have passed half an hour later):
-   the change the lane would have reverted. It reverts nothing.
+   commit failed (red; green once all have passed half an hour later;
+   unknown when one was cancelled or never finished): red is the change the lane would have reverted. It reverts nothing.
 
-A call is recorded at the most it can cost before it is sent and corrected
+A call is recorded at the most it can cost (a token for every byte sent and
+the whole output allowance) before it is sent, and corrected
 from the usage OpenAI reports, under `warden.monthly_usd`. A failed one is
 tried again after an hour, at most three paid calls for a head. Without
 `OPENAI_API_KEY` the reviewer is off and every verdict that needs it is

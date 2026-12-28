@@ -19,7 +19,7 @@ CREATE TABLE warden (
 	checked_at  TEXT NOT NULL,
 	-- What followed: '' while it is open or its checks still run, else
 	-- green, red, closed (never merged), unjudged (merged at another
-	-- head) or unknown (no check ever finished).
+	-- head) or unknown (its checks did not all finish and pass).
 	after_state TEXT NOT NULL DEFAULT '',
 	merge_sha   TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (item_id, head_sha)

@@ -75,20 +75,13 @@ func hasKey(m map[string]any, k string) bool { _, ok := m[k]; return ok }
 
 // outsideTriggers run the default branch's workflow, with its secrets, on
 // an event someone outside it can cause.
-var outsideTriggers = map[string]bool{"pull_request_target": true, "workflow_run": true,
-	"issue_comment": true, "repository_dispatch": true}
+var outsideTriggers = map[string]bool{"pull_request_target": true, "workflow_run": true, "repository_dispatch": true,
+	"issues": true, "issue_comment": true, "discussion": true, "discussion_comment": true, "fork": true, "watch": true, "gollum": true}
 
 var (
-	// exprRe is a GitHub expression; secretRe a use of the secrets context
-	// in one: by name, by index, or whole.
-	exprRe   = regexp.MustCompile(`(?s)\$\{\{.*?\}\}`)
-	secretRe = regexp.MustCompile(`(?i)\bsecrets\s*(?:\.\s*([A-Za-z_][A-Za-z0-9_-]*)|.)`)
-	// eventText is text whoever opens or comments on a PR writes. In a
-	// run step it is a shell command of theirs.
-	eventText = regexp.MustCompile(`github\s*\.\s*(head_ref|event\s*\.\s*(client_payload|inputs|[a-z_]+(\s*\.\s*[a-z_]+)*\s*\.\s*(title|body|message|ref|label|name|email|default_branch|page_name)))`)
-	swallow   = regexp.MustCompile(`\|\|\s*(true|:|exit\s+0|echo)|\bset\s+\+e|--passWithNoTests|--pass-with-no-tests|--no-verify|\bexit\s+0\b`)
-	pinnedRe  = regexp.MustCompile(`@[0-9a-f]{40}$`)
-	digestRe  = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+	swallow  = regexp.MustCompile(`\|\|\s*(true|:|exit\s+0|echo)|\bset\s+\+e|--passWithNoTests|--pass-with-no-tests|--no-verify|\bexit\s+0\b`)
+	pinnedRe = regexp.MustCompile(`@[0-9a-f]{40}$`)
+	digestRe = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
 )
 
 func (k *check) workflow(f File) {
@@ -112,6 +105,11 @@ func (k *check) workflow(f File) {
 	}
 	k.triggers(f.Path, base, head, isNew)
 	k.permissions(f.Path, base, head, isNew)
+	if !isNew {
+		for _, key := range changedKeys(base.tree, head.tree, "on", "permissions", "jobs") {
+			k.add(Ask, "a workflow-wide setting changes: do its jobs still check what they did?", key, f.Path)
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(base.jobs)) {
 		if head.jobs[id] == nil {
 			k.add(Ask, "a job is gone or renamed: does another still run its checks?", id, f.Path)
@@ -120,9 +118,13 @@ func (k *check) workflow(f File) {
 		k.job(f.Path, id, base.jobs[id], head.jobs[id])
 	}
 	for _, id := range slices.Sorted(maps.Keys(head.jobs)) {
-		if base.jobs[id] == nil && !isNew && lenient(head.jobs[id]) {
-			k.add(Ask, "a new job may fail without failing the run", id, f.Path)
+		if base.jobs[id] == nil && !isNew {
+			k.add(Ask, "a new job: does it take the name of a check a merge waits for, or do more than the rules allow?", id, f.Path)
+			if lenient(head.jobs[id]) {
+				k.add(Ask, "a new job may fail without failing the run", id, f.Path)
+			}
 		}
+		k.reach(f.Path, id, base, head)
 	}
 	k.commands(f.Path, base.tree, head.tree)
 }
@@ -285,30 +287,97 @@ func (k *check) job(path, id string, was, now map[string]any) {
 		{"runs-on", "a job runs on a different machine"},
 		{"strategy", "a job's matrix changes: does it still cover what it did?"},
 		{"uses", "a job calls a different workflow"},
+		{"name", "a job's name changes: is it still the check a merge waits for?"},
 	} {
 		if canon(was[c.key]) != canon(now[c.key]) {
 			k.add(Ask, c.rule, id, path)
 		}
 	}
-	after, left := map[string]map[string]any{}, map[string]int{}
+	// Whatever else differs, by name: an env, a default shell, a container.
+	for _, key := range changedKeys(was, now, "continue-on-error", "environment", "if", "needs", "runs-on", "strategy", "uses", "name", "steps", "permissions") {
+		k.add(Ask, "a job's setting changes: does every step still check what it did?", id+": "+key, path)
+	}
+	after := map[string]map[string]any{}
 	for _, s := range steps(now) {
 		after[stepKey(s)] = s
-		left[canon(s)]++
 	}
-	changed := false
 	for _, s := range steps(was) {
 		if n := after[stepKey(s)]; n != nil && truthy(n["continue-on-error"]) && !truthy(s["continue-on-error"]) {
 			k.add(Refuse, "a step may now fail without failing the job", id, path)
 		}
-		if c := canon(s); left[c] > 0 {
-			left[c]--
-		} else {
-			changed = true
+	}
+	// A step added in between can change what the ones after it do, and
+	// their order can matter, so any difference is a question.
+	if canon(was["steps"]) != canon(now["steps"]) {
+		k.add(Ask, "steps of a job change: does every check they made still run, in time, and still fail the job?", id, path)
+	}
+}
+
+// changedKeys are the keys whose values differ between two maps, but for
+// those that have a rule of their own.
+func changedKeys(was, now map[string]any, except ...string) []string {
+	var out []string
+	for _, m := range []map[string]any{was, now} {
+		for key := range m {
+			if !slices.Contains(except, key) && !slices.Contains(out, key) &&
+				(hasKey(was, key) != hasKey(now, key) || canon(was[key]) != canon(now[key])) {
+				out = append(out, key)
+			}
 		}
 	}
-	if changed {
-		k.add(Ask, "steps of a job are changed or gone: does every check they made still run, and still fail the job?", id, path)
+	slices.Sort(out)
+	return out
+}
+
+// reach asks what one job can newly get at: an environment, whose secrets
+// come with it, or a secret only another job of the file read. A secret the
+// whole file did not read is a person's call, in commands.
+func (k *check) reach(path, id string, base, head *flow) {
+	was, now := base.jobs[id], head.jobs[id]
+	if hasKey(now, "environment") && !hasKey(was, "environment") {
+		k.add(Ask, "a job gains an environment, and its secrets", id, path)
 	}
+	shared := func(f *flow) map[string]any {
+		out := maps.Clone(f.tree)
+		delete(out, "jobs")
+		return out
+	}
+	all := secretNames(base.tree)
+	had := append(secretNames(shared(base)), secretNames(was)...)
+	for _, s := range append(secretNames(shared(head)), secretNames(now)...) {
+		if slices.Contains(all, s) && !slices.Contains(had, s) {
+			k.add(Ask, "a job reads a secret that only another job read", id+": "+s, path)
+		}
+	}
+}
+
+// images are the containers a workflow's jobs, or a composite action, run.
+func images(tree map[string]any) []string {
+	var out []string
+	one := func(v any) {
+		if m, ok := v.(map[string]any); ok {
+			v = m["image"]
+		}
+		if s, ok := v.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	jobs, _ := tree["jobs"].(map[string]any)
+	for _, j := range jobs {
+		m, _ := j.(map[string]any)
+		one(m["container"])
+		services, _ := m["services"].(map[string]any)
+		for _, s := range services {
+			one(s)
+		}
+	}
+	if runs, ok := tree["runs"].(map[string]any); ok {
+		if s, _ := runs["image"].(string); strings.HasPrefix(s, "docker://") {
+			one(s)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // commands compares every `uses` and `run`, wherever they are.
@@ -324,45 +393,43 @@ func (k *check) commands(path string, base, head map[string]any) {
 		}
 		k.add(Ask, "an action is new, or pinned to a different commit", u, path)
 	}
-	baseText, headText := canon(base), canon(head)
-	for _, s := range newMatches(baseText, headText, secretNames) {
-		k.add(Person, "a workflow reads a secret it did not", s, path)
+	baseImages := images(base)
+	for _, i := range images(head) {
+		switch {
+		case slices.Contains(baseImages, i):
+		case strings.Contains(i, "${{"):
+			k.add(Ask, "a container image is computed: can it be anything but a pinned one?", i, path)
+		case !digestRe.MatchString(i):
+			k.add(Refuse, "a container image not pinned to a digest", i, path)
+		default:
+			k.add(Ask, "a container image is new, or pinned to a different digest", i, path)
+		}
+	}
+	baseSecrets := secretNames(base)
+	for _, s := range secretNames(head) {
+		if !slices.Contains(baseSecrets, s) {
+			k.add(Person, "a workflow reads a secret it did not", s, path)
+		}
+	}
+	// What a shell or a script step runs.
+	shell := func(tree map[string]any) (out []string) {
+		for _, key := range []string{"run", "script", "shell"} {
+			out = append(out, values(tree, key)...)
+		}
+		return
+	}
+	left := outsiderText(shell(base))
+	for _, p := range outsiderText(shell(head)) {
+		if i := slices.Index(left, p); i >= 0 {
+			left = slices.Delete(left, i, i+1)
+			continue
+		}
+		k.add(Refuse, "text an outsider writes goes into a shell command", p, path)
 	}
 	was, now := strings.Join(values(base, "run"), "\n"), strings.Join(values(head, "run"), "\n")
-	if len(eventText.FindAllString(now, -1)) > len(eventText.FindAllString(was, -1)) {
-		k.add(Refuse, "text an outsider writes goes into a shell command", "", path)
-	}
 	if len(swallow.FindAllString(now, -1)) > len(swallow.FindAllString(was, -1)) {
 		k.add(Ask, "a command's failure may be ignored", "", path)
 	}
-}
-
-// secretNames are the secrets a workflow's text names; reading them all at
-// once counts as its own name. GITHUB_TOKEN is the job's own token, which
-// permissions already limit.
-func secretNames(text string) []string {
-	var out []string
-	for _, e := range exprRe.FindAllString(text, -1) {
-		for _, m := range secretRe.FindAllStringSubmatch(e, -1) {
-			switch {
-			case m[1] == "":
-				out = append(out, "every secret")
-			case !strings.EqualFold(m[1], "GITHUB_TOKEN"):
-				out = append(out, m[1])
-			}
-		}
-	}
-	if strings.Contains(text, `"secrets":"inherit"`) {
-		out = append(out, "every secret")
-	}
-	return out
-}
-
-func newMatches(was, now string, find func(string) []string) []string {
-	had := find(was)
-	out := slices.DeleteFunc(find(now), func(s string) bool { return slices.Contains(had, s) })
-	slices.Sort(out)
-	return slices.Compact(out)
 }
 
 // values are the strings under key anywhere in a YAML tree, sorted.

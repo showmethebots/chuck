@@ -28,10 +28,11 @@ type wardenView struct {
 
 var answerMarks = map[warden.Answer]string{warden.Clear: "pass", warden.Weakens: "fail", warden.NewPower: "unsure", warden.Unsure: "unsure"}
 
-// wardenViewOf lays out a stored report, or nil when it cannot be read.
+// wardenViewOf lays out a stored report, or nil when it cannot be read or the
+// PR no longer changes the kernel.
 func wardenViewOf(rec memory.Warden) *wardenView {
 	var r warden.Report
-	if json.Unmarshal([]byte(rec.ReportJSON), &r) != nil {
+	if json.Unmarshal([]byte(rec.ReportJSON), &r) != nil || r.Verdict == warden.Outside {
 		return nil
 	}
 	v := &wardenView{Verdict: string(r.Verdict), Head: shortSHA(rec.HeadSHA), Summary: clip(proseMax, r.Summary)}

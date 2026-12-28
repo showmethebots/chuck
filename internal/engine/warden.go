@@ -184,6 +184,15 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 	pin.Charter, pin.CharterSHA, pin.CharterTooLarge = ch.content, ch.sha, ch.tooLarge
 	kernel := warden.KernelChanges(ch.content, pin.Changes)
 	if len(kernel) == 0 && !pin.TooManyFiles {
+		// A report on an earlier head no longer says anything of this PR.
+		if _, judged, err := e.Store.LatestWarden(ctx, it.ID); err != nil {
+			return err
+		} else if judged {
+			rec := memory.Warden{ItemID: it.ID, HeadSHA: pr.Head.SHA, BaseRef: pr.Base.Ref, CharterSHA: ch.sha, Version: warden.Version, CostUSD: prev.CostUSD}
+			if err := e.saveWarden(ctx, rec, warden.Report{Version: warden.Version, Verdict: warden.Outside, Model: warden.ModelSkipped}); err != nil {
+				return err
+			}
+		}
 		e.wardenOutside[it.ID] = read
 		return nil
 	}
@@ -255,11 +264,11 @@ func (e *Engine) wardenAsk(ctx context.Context, in warden.Input, rep warden.Repo
 	}
 	w := *e.Warden
 	rep.ModelName = w.Model
-	// Two bytes a token is denser than code or prose ever is.
+	// No text has more tokens than bytes.
 	bytes := int64(len(req.System) + len(req.User) + len(req.Schema))
 	price := w.Price
 	price.Input = max(price.Input, price.CacheWrite)
-	most := price.USD(bytes/2, wardenOutput, 0, 0)
+	most := price.USD(bytes, wardenOutput, 0, 0)
 	now := e.now()
 	spent, err := e.Store.WardenSpend(ctx, time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -365,19 +374,24 @@ func (e *Engine) wardenAfter(ctx context.Context, rc *repoCtx, it memory.Item, j
 		if err != nil {
 			return err
 		}
-		done := len(runs) > 0
+		done, passed := len(runs) > 0, true
 		for _, r := range runs {
 			switch r.Conclusion {
 			case "failure", "timed_out", "startup_failure":
 				after = afterRed
+			case "success", "neutral", "skipped":
+			default: // cancelled, say: it proved nothing
+				passed = false
 			}
 			done = done && r.Status == "completed"
 		}
 		since := e.now().Sub(pr.MergedAt)
 		switch {
 		case after != "":
-		case done && since >= wardenSettle:
+		case done && since >= wardenSettle && passed:
 			after = afterGreen
+		case done && since >= wardenSettle:
+			after = afterUnknown
 		case since >= wardenGiveUp:
 			after = afterUnknown
 		default:

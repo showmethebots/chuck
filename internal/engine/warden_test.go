@@ -140,6 +140,42 @@ func TestWardenLeavesOtherChangesAlone(t *testing.T) {
 	}
 }
 
+// Once a new head leaves the kernel alone, the report on the old one no
+// longer speaks for the PR.
+func TestWardenForgetsAChangeThatIsGone(t *testing.T) {
+	fx, pr, rev := wardenFixture(t)
+	rev.answer = "weakens"
+	fx.wardenOnce(0)
+	pr.Head.SHA = newHead
+	fx.gh.files[6] = []github.File{{Name: "src/a.ts", Status: "modified", Patch: "@@ -1 +1 @@\n-a\n+b"}}
+	fx.wardenOnce(time.Hour)
+	w, r := wardenOf(t, fx)
+	if w.HeadSHA != newHead || r.Verdict != warden.Outside || w.CostUSD != 0 || len(rev.asked) != 1 {
+		t.Errorf("%+v %+v", w, r)
+	}
+}
+
+// GitHub lists a PR's files by number, so a push while they are read would
+// put one head's files under another's name.
+func TestAPushWhileReadingSavesNothing(t *testing.T) {
+	fx, pr, rev := wardenFixture(t)
+	fx.gh.afterFiles = func() { pr.Head.SHA = newHead }
+	fx.wardenOnce(0)
+	id := fx.item(memory.KindPR, 6).ID
+	if _, ok, _ := fx.store.LatestWarden(fx.ctx, id); ok || len(rev.asked) != 0 {
+		t.Error("the warden judged a head by another's files")
+	}
+	pr.Head.SHA = head
+	fx.tick()
+	if _, ok, _ := fx.store.PowersOf(fx.ctx, id, head); ok {
+		t.Error("the powers check judged a head by another's files")
+	}
+	fx.wardenOnce(time.Hour) // the head stays put now
+	if w, _ := wardenOf(t, fx); w.HeadSHA != newHead {
+		t.Errorf("%+v", w)
+	}
+}
+
 func TestWardenPromptHoldsNoProse(t *testing.T) {
 	fx, _, rev := wardenFixture(t)
 	fx.wardenOnce(0)
@@ -217,7 +253,7 @@ func TestWardenTriesAgain(t *testing.T) {
 		fx.wardenOnce(time.Hour)
 	}
 	w, _ := wardenOf(t, fx)
-	if len(rev.asked) != wardenCalls || w.Calls != wardenCalls || w.CostUSD < 2.9*one.CostUSD || one.CostUSD < 0.6 {
+	if len(rev.asked) != wardenCalls || w.Calls != wardenCalls || w.CostUSD < 2.9*one.CostUSD || one.CostUSD < 0.64 {
 		t.Errorf("%d calls, %+v", len(rev.asked), w)
 	}
 }
@@ -331,6 +367,7 @@ func TestWardenRecordsWhatFollowed(t *testing.T) {
 		{"red", func(fx *fixture, _ *github.PR) { fx.gh.runs["m1"] = run("completed", "failure") }, time.Minute, "red"},
 		{"green", func(fx *fixture, _ *github.PR) { fx.gh.runs["m1"] = run("completed", "success") }, time.Hour, "green"},
 		{"green, too soon to tell", func(fx *fixture, _ *github.PR) { fx.gh.runs["m1"] = run("completed", "success") }, time.Minute, ""},
+		{"cancelled proves nothing", func(fx *fixture, _ *github.PR) { fx.gh.runs["m1"] = run("completed", "cancelled") }, time.Hour, "unknown"},
 		{"still running", func(fx *fixture, _ *github.PR) { fx.gh.runs["m1"] = run("in_progress", "") }, 24 * time.Hour, ""},
 		{"no checks", func(*fixture, *github.PR) {}, 24 * time.Hour, ""},
 		{"never finished", func(*fixture, *github.PR) {}, 8 * 24 * time.Hour, "unknown"},

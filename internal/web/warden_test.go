@@ -82,4 +82,7 @@ func TestWardenLines(t *testing.T) {
 	if wardenViewOf(memory.Warden{ReportJSON: "{"}) != nil {
 		t.Error("an unreadable report was laid out")
 	}
+	if wardenViewOf(memory.Warden{ReportJSON: `{"verdict":"outside"}`}) != nil {
+		t.Error("a PR that no longer changes the kernel shows a warden block")
+	}
 }

@@ -56,16 +56,17 @@ type fakeIssue struct {
 // fakeGitHub is one repository and one App, in memory. fail makes a
 // method return an error until cleared; calls counts every method.
 type fakeGitHub struct {
-	mu       sync.Mutex
-	loopJSON string // "" means no loop.json
-	loopSHA  string
-	issues   map[int]*fakeIssue
-	prs      map[int]*github.PR
-	files    map[int][]github.File
-	reviews  map[int][]github.Review
-	runs     map[string][]github.CheckRun
-	statuses map[string][]github.Status
-	wfRuns   map[string][]github.WorkflowRun
+	mu         sync.Mutex
+	loopJSON   string // "" means no loop.json
+	loopSHA    string
+	issues     map[int]*fakeIssue
+	prs        map[int]*github.PR
+	files      map[int][]github.File
+	afterFiles func() // runs once a PR's files are read
+	reviews    map[int][]github.Review
+	runs       map[string][]github.CheckRun
+	statuses   map[string][]github.Status
+	wfRuns     map[string][]github.WorkflowRun
 	// dispatchRuns are listed by workflow file, not head sha.
 	dispatchRuns []github.WorkflowRun
 	// clock dates the events labelBy records.
@@ -267,7 +268,11 @@ func (f *fakeGitHub) PRFiles(_ context.Context, n int) ([]github.File, error) {
 	if err := f.enter("PRFiles"); err != nil {
 		return nil, err
 	}
-	return f.files[n], nil
+	files := f.files[n]
+	if f.afterFiles != nil {
+		f.afterFiles()
+	}
+	return files, nil
 }
 
 func (f *fakeGitHub) Reviews(_ context.Context, n int) ([]github.Review, error) {

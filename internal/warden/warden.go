@@ -12,6 +12,7 @@
 package warden
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"path"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/powers"
@@ -74,6 +76,9 @@ const (
 	// Undecided holds the change: something was unread, unanswered, or
 	// the reviewer did not run. It is never a pass.
 	Undecided Verdict = "undecided"
+	// Outside is a head that no longer changes the kernel, after one that
+	// did: there is nothing to judge.
+	Outside Verdict = "outside"
 )
 
 // ModelState says what became of the reviewer's call.
@@ -198,11 +203,68 @@ func KernelChanges(charter []byte, changes []powers.Change) []powers.Change {
 	c, _ := parseCharter(charter)
 	var out []powers.Change
 	for _, ch := range changes {
-		if isKernel(c, ch.Path) || (ch.PreviousPath != "" && isKernel(c, ch.PreviousPath)) {
+		if touches(c, ch) {
 			out = append(out, ch)
 		}
 	}
 	return out
+}
+
+// touches says whether a change is to the kernel: to a kernel file, or
+// moving one away. A copy leaves the file it was made from as it was.
+func touches(c *powers.Charter, ch powers.Change) bool {
+	return isKernel(c, ch.Path) || (ch.PreviousPath != "" && ch.Status != "copied" && isKernel(c, ch.PreviousPath))
+}
+
+// arrivals makes a kernel file that was something else before (an ordinary
+// file moved in, a copy, a note renamed to a workflow) read as a new one:
+// no base, and a diff that is all of it. Compared with its old self it
+// would look unchanged, though nothing ever judged it as what it now is.
+func arrivals(in Input, c *powers.Charter) Input {
+	patch := map[string]string{}
+	in.Kernel = slices.Clone(in.Kernel)
+	for i, f := range in.Kernel {
+		if f.PreviousPath == "" || f.Unread != "" || !isKernel(c, f.Path) ||
+			f.Status != "copied" && isKernel(c, f.PreviousPath) && kindOf(f.PreviousPath) == kindOf(f.Path) {
+			continue
+		}
+		f.Base, f.BaseMissing, f.Patch = nil, true, wholePatch(f.Head)
+		patch[f.Path], in.Kernel[i] = f.Patch, f
+	}
+	in.Powers.Changes = slices.Clone(in.Powers.Changes)
+	for i, ch := range in.Powers.Changes {
+		if p, ok := patch[ch.Path]; ok {
+			in.Powers.Changes[i].Patch = p
+		}
+	}
+	in.Powers.Manifests = slices.Clone(in.Powers.Manifests)
+	for i, m := range in.Powers.Manifests {
+		if _, ok := patch[m.Path]; ok {
+			in.Powers.Manifests[i].Base, in.Powers.Manifests[i].BaseMissing = nil, true
+		}
+	}
+	return in
+}
+
+// kindOf is which rules judge a kernel file: its place in fileRules, or
+// one past them for a file with none.
+func kindOf(p string) int {
+	for i, m := range kinds {
+		if m(p) {
+			return i
+		}
+	}
+	return len(kinds)
+}
+
+// wholePatch is a file as a diff that adds all of it; "" when it is not
+// text, which the rules then call unread.
+func wholePatch(b []byte) string {
+	if len(b) == 0 || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+		return ""
+	}
+	ls := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	return fmt.Sprintf("@@ -0,0 +1,%d @@\n+%s", len(ls), strings.Join(ls, "\n+"))
 }
 
 // Check runs the rules in code. Its verdict is Refused when a rule refuses,
@@ -210,7 +272,7 @@ func KernelChanges(charter []byte, changes []powers.Change) []powers.Change {
 func Check(in Input) Report {
 	r := Report{Version: Version, CharterSHA: in.Powers.CharterSHA, NoCharter: in.Powers.Charter == nil && !in.Powers.CharterTooLarge}
 	ch, err := parseCharter(in.Powers.Charter)
-	k := &check{in: in, charter: ch}
+	k := &check{in: arrivals(in, ch), charter: ch}
 	if in.Powers.CharterTooLarge || err != nil {
 		k.add(Unread, "the charter on the default branch cannot be read", "", powers.CharterPath)
 	}
@@ -220,6 +282,7 @@ func Check(in Input) Report {
 	k.kernel()
 	k.tests()
 	k.powers()
+	k.rest()
 	r.Findings = k.sorted()
 	r.Verdict, r.Model = Undecided, ModelOff
 	switch {
@@ -284,6 +347,28 @@ func (k *check) sorted() []Finding {
 	return out
 }
 
+// restRule asks about the kernel files no other question is about, all in one: a softer rule in AGENTS.md or a script that now checks
+// nothing is only words to code.
+const restRule = "kernel files change in ways no rule here covers: is any check, rule or limit in them dropped, softened or easier to pass?"
+
+func (k *check) rest() {
+	if names := uncovered(k.in, k.found); len(names) > 0 {
+		k.add(Ask, restRule, strings.Join(names, ", "), "")
+	}
+}
+
+// uncovered are the changed kernel files with no question of their own. One
+// whose name is not shown whole cannot be matched, so it counts as such.
+func uncovered(in Input, found []Finding) []string {
+	var out []string
+	for _, f := range in.Kernel {
+		if !slices.ContainsFunc(found, func(o Finding) bool { return o.Level == Ask && o.File == f.Path }) {
+			out = append(out, f.Path)
+		}
+	}
+	return out
+}
+
 // kernel runs the rules on each kernel file.
 func (k *check) kernel() {
 	for _, f := range k.in.Kernel {
@@ -294,7 +379,7 @@ func (k *check) kernel() {
 			k.add(Unread, "a kernel file chuck did not read: "+f.Unread, "", f.Path)
 			continue
 		}
-		moved := f.PreviousPath != "" && f.PreviousPath != f.Path
+		moved := f.PreviousPath != "" && f.PreviousPath != f.Path && f.Status != "copied"
 		if moved && !isKernel(k.charter, f.Path) {
 			k.add(Refuse, "a kernel file moves to where nothing guards it", f.PreviousPath, f.Path)
 		}
@@ -303,7 +388,7 @@ func (k *check) kernel() {
 			case string(f.Base) != string(f.Head):
 				k.add(Unread, "GitHub shows no diff for a kernel file", "", f.Path)
 				continue
-			case !moved:
+			case !moved && !f.BaseMissing:
 				k.add(Ask, "a kernel file changed with no change to its content (its file mode, perhaps)", "", f.Path)
 			}
 		}
@@ -327,12 +412,8 @@ func (k *check) kernel() {
 				}
 			}
 		}
-		if f.HeadMissing && !special {
-			if isTest(f.Path) {
-				k.add(Refuse, "a kernel test is deleted", "", f.Path)
-			} else {
-				k.add(Ask, "a kernel file is deleted", "", f.Path)
-			}
+		if f.HeadMissing && !special && !isTest(f.Path) {
+			k.add(Ask, "a kernel file is deleted", "", f.Path)
 		}
 	}
 }
@@ -341,6 +422,16 @@ func (k *check) kernel() {
 type fileRule struct {
 	match func(path string) bool
 	run   func(*check, File)
+}
+
+// kinds are fileRules' patterns. They are filled in at start, since the
+// rules themselves reach back to them.
+var kinds []func(string) bool
+
+func init() {
+	for _, r := range fileRules {
+		kinds = append(kinds, r.match)
+	}
 }
 
 var fileRules = []fileRule{
@@ -364,13 +455,38 @@ func (k *check) hidden(f File) {
 	}
 }
 
-// hiddenIn finds format and private-use characters, which show as nothing
-// or reorder what is shown. The joiner and variation selectors of emoji
-// are left alone.
+// hiddenIn finds characters that show as nothing or reorder what is shown.
+// What emoji and some scripts need is let through where they need it: one
+// text or emoji selector after something visible, and one joiner after a
+// character that is not plain ASCII.
 func hiddenIn(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool {
-		return r != 0x200D && (unicode.In(r, unicode.Cf, unicode.Co) || (r < 0x20 && r != '\t' && r != '\r') || r == 0x7F)
-	})
+	prev := rune(0) // the last character, 0 when nothing visible came before
+	for _, r := range s {
+		switch {
+		case r == 0xFE0E || r == 0xFE0F:
+			if prev == 0 || prev == 0x200D || prev == 0xFE0E || prev == 0xFE0F {
+				return true
+			}
+		case r == 0x200D:
+			if prev <= 0x7F || prev == 0x200D {
+				return true
+			}
+		case hiddenRune(r):
+			return true
+		}
+		if prev = r; unicode.IsSpace(r) {
+			prev = 0
+		}
+	}
+	return false
+}
+
+// hiddenRune is a character with no shape of its own: format, private-use
+// and control characters, blank letters, line separators, the selectors
+// that can carry a whole hidden sentence.
+func hiddenRune(r rune) bool {
+	return unicode.In(r, unicode.Cf, unicode.Co, unicode.Zl, unicode.Zp, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) ||
+		r == 0x2800 || (r < 0x20 && r != '\t' && r != '\r') || r == 0x7F
 }
 
 // powers adds what the powers scan finds in the kernel's own files: anything
