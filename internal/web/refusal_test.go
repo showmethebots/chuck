@@ -41,8 +41,9 @@ func TestExplainSaysWhyAndWhatToDo(t *testing.T) {
 		why, do  string
 		withItem bool
 	}{
-		{"WIP limit 1 reached", "showmethebots/docket allows 1 item in progress at once, and that many are: #34 building, #78 validating.", "once one of them finishes", true},
-		{"WIP limit 2 reached", "allows 2 items in progress", "", true},
+		{"WIP limit 1 reached", "showmethebots/docket allows 1 item in progress at once, and 2 are: #34 building, #78 validating.", "Press it again once 2 of them finish.", true},
+		{"WIP limit 2 reached", "allows 2 items in progress at once, and 2 are", "Press it again once one of them finishes.", true},
+		{"WIP limit 3 reached", "allows 3 items in progress at once, and that many are.", "once a slot frees", false},
 		{"run 8 is still open; cancel it before re-queueing", "run 8 is still open", "Cancel that run", false},
 		{"run 6 is not the open run 7", "showed run 6, but run 7", "", false},
 		{"item is validating, not needs-human", "moved on to validating", "press again only if", false},
@@ -78,7 +79,7 @@ func TestARefusedPressSaysWhy(t *testing.T) {
 		t.Fatalf("refused press: %d %q", rec.Code, loc)
 	}
 	body := f.get(loc).Body.String()
-	want := "Nothing changed: showmethebots/demos allows 1 item in progress at once, and that many are: #6 review. Press it again once one of them finishes."
+	want := "Nothing changed: showmethebots/demos allows 1 item in progress at once, and 1 is: #6 review. Press it again once one of them finishes."
 	if !strings.Contains(body, want) {
 		t.Fatalf("notice:\n%s", body)
 	}

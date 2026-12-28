@@ -472,7 +472,7 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("an answer is 1 to %d characters", maxAnswer), http.StatusBadRequest)
 		return
 	}
-	ok, requeue, err := p.answerable(r.Context(), rp, it)
+	ok, requeue, why, err := p.answerable(r.Context(), rp, it)
 	if err != nil {
 		p.fail(w, r, err)
 		return
@@ -484,8 +484,11 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 			"number", it.Number, "login", sess.Login, "state", it.State)
 		note := movedOn(rp, it)
 		if rp.Enabled {
-			note = refusal{Why: "Nothing changed: #" + strconv.Itoa(it.Number) + " is " + it.State + " now and is not waiting for an answer, so your answer was not sent.",
-				Do: "Copy your answer before leaving if you want it; what you see now is where it stands."}
+			if why == "" {
+				why = "#" + strconv.Itoa(it.Number) + " is " + it.State + " now and is not waiting for an answer"
+			}
+			note = refusal{Why: "Nothing changed: " + why + ", so your answer was not sent and chuck did not keep it.",
+				Do: "Your browser's Back button may still have the text."}
 		}
 		p.refuse(w, r, back, note)
 		return
@@ -515,7 +518,7 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		ok2, requeue2, err := p.answerable(ctx, rp, now)
+		ok2, requeue2, _, err := p.answerable(ctx, rp, now)
 		if err != nil {
 			return err
 		}
@@ -675,25 +678,34 @@ func answerNotice(v string) string {
 // feedback on the whole plan (#169) while none of its parts is past
 // approval; a part of a plan intake is writing again takes nothing until
 // it is written.
-func (p *Pages) answerable(ctx context.Context, rp memory.Repo, it memory.Item) (ok, requeue bool, err error) {
+//
+// why, when it is not answerable but waits for approval, says why in a
+// clause for the refusal notice; otherwise it is empty.
+func (p *Pages) answerable(ctx context.Context, rp memory.Repo, it memory.Item) (ok, requeue bool, why string, err error) {
 	if !rp.Enabled || it.Kind != memory.KindIssue {
-		return false, false, nil
+		return false, false, "", nil
 	}
 	switch loop.State(it.State) {
 	case loop.StateAwaitingApproval:
 		items, err := p.Store.Items(ctx, rp.ID)
 		if err != nil {
-			return false, false, err
+			return false, false, "", err
 		}
 		b, err := p.briefer(ctx, rp.ID, items)
 		if err != nil {
-			return false, false, err
+			return false, false, "", err
 		}
-		return b.rereadOf(it) == 0 && (len(b.children(it)) == 0 || b.planOpen(it)), false, nil
+		switch {
+		case b.rereadOf(it) != 0:
+			return false, false, "intake is writing the plan this is part of again, so it takes answers once intake reports", nil
+		case len(b.children(it)) > 0 && !b.planOpen(it):
+			return false, false, "a part of this plan is already past approval, so the plan takes no more feedback", nil
+		}
+		return true, false, "", nil
 	case loop.StateNeedsHuman:
-		return it.EscalatedFrom == string(loop.StateIntake), true, nil
+		return it.EscalatedFrom == string(loop.StateIntake), true, "", nil
 	}
-	return false, false, nil
+	return false, false, "", nil
 }
 
 // answered applies an answer whose sign-in came back: the answer is on

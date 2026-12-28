@@ -164,6 +164,17 @@ func TestAnswerRefusals(t *testing.T) {
 			t.Errorf("%s: %d %q", c.name, rec.Code, rec.Header().Get("Location"))
 		}
 	}
+	// The notice says why, and that the answer was not kept.
+	for path, why := range map[string]string{
+		"/r/showmethebots/demos/i/30/answer": "a part of this plan is already past approval",
+		"/r/showmethebots/demos/i/8/answer":  "#8 is ready now and is not waiting for an answer",
+		"/r/showmethebots/other/i/41/answer": "loop is off for showmethebots/other",
+	} {
+		loc := f.postForm(path, f.form("answer", "x", "back", "home")).Header().Get("Location")
+		if b := f.get(loc).Body.String(); !strings.Contains(b, why) || (!strings.Contains(path, "other") && !strings.Contains(b, "did not keep it")) {
+			t.Errorf("%s: notice does not say %q", path, why)
+		}
+	}
 	// A part of a plan and an issue intake asked about both take one; the
 	// latter goes back through Re-queue.
 	if sc, _, _, loc := f.pressAnswer(31, "x"); sc == nil {

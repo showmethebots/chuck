@@ -114,11 +114,21 @@ func explain(reason string, rp memory.Repo, it *memory.Item, items []memory.Item
 	name := rp.Owner + "/" + rp.Name
 	if m := reWIP.FindStringSubmatch(reason); m != nil {
 		limit, _ := strconv.Atoi(m[1])
-		why := fmt.Sprintf("%s allows %s in progress at once, and that many are", name, plural(limit, "item"))
-		if held := slotHolders(items, it); held != "" {
-			why += ": " + held
+		held := slotHolders(items, it)
+		if len(held) == 0 {
+			return refusal{Why: fmt.Sprintf("Nothing changed: %s allows %s in progress at once, and that many are.", name, plural(limit, "item")),
+				Do: "Press it again once a slot frees."}
 		}
-		return refusal{Why: "Nothing changed: " + why + ".", Do: "Press it again once one of them finishes."}
+		verb := "are"
+		if len(held) == 1 {
+			verb = "is"
+		}
+		why := fmt.Sprintf("Nothing changed: %s allows %s in progress at once, and %d %s: %s.", name, plural(limit, "item"), len(held), verb, strings.Join(held, ", "))
+		do := "Press it again once one of them finishes."
+		if need := len(held) - limit + 1; need > 1 {
+			do = fmt.Sprintf("Press it again once %d of them finish.", need)
+		}
+		return refusal{Why: why, Do: do}
 	}
 	if m := reRunOpen.FindStringSubmatch(reason); m != nil {
 		return refusal{Why: "Nothing changed: run " + m[1] + " is still open for this item.",
@@ -185,9 +195,9 @@ func movedOn(rp memory.Repo, it memory.Item) refusal {
 	return stale(it.State)
 }
 
-// slotHolders names the items in progress, other than it, oldest number
-// first: "#34 building, #78 validating".
-func slotHolders(items []memory.Item, it *memory.Item) string {
+// slotHolders names the items in progress, other than it, lowest number
+// first: "#34 building", "#78 validating".
+func slotHolders(items []memory.Item, it *memory.Item) []string {
 	var held []memory.Item
 	for _, x := range items {
 		if it != nil && x.ID == it.ID {
@@ -202,5 +212,5 @@ func slotHolders(items []memory.Item, it *memory.Item) string {
 	for _, x := range held {
 		parts = append(parts, fmt.Sprintf("#%d %s", x.Number, x.State))
 	}
-	return strings.Join(parts, ", ")
+	return parts
 }
