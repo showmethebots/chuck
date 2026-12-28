@@ -1,8 +1,10 @@
 package powers
 
 import (
+	"fmt"
 	"go/build"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -199,8 +201,21 @@ func TestIgnoredHosts(t *testing.T) {
 	r := Scan(Input{Changes: []Change{{Path: "src/a_test.go", Status: "added", Patch: added(
 		`u := "https://hooks.example.com/x"`, `v := "http://localhost:8787"`, `w := "https://x.test/y"`,
 		`ns := "http://www.w3.org/2000/svg"`, "x := `https://${host}/a`",
-		"// See https://developers.cloudflare.com/workers/", "# docs: https://docs.python.org", " * https://jsdoc.app/x")}}})
+		"// See https://developers.cloudflare.com/workers/", " * https://jsdoc.app/x", "/* https://a.io/x */")}}})
 	none(t, r, KindHost)
+	r = Scan(Input{Changes: []Change{{Path: "tools/x.py", Status: "added", Patch: added("# docs: https://docs.python.org")}}})
+	none(t, r, KindHost)
+
+	// # is code in JavaScript, and code after a closed block comment is
+	// code; a removed comment is not a power the code had.
+	r = Scan(Input{Changes: []Change{{Path: "src/m.ts", Status: "modified", Patch: "@@ -1,1 +1,3 @@\n" +
+		"-// TODO: POST to https://api.resend.com/emails\n" +
+		"+#mail = env.RESEND_KEY\n" +
+		"+/* send */ fetch(\"https://evil.io\")\n" +
+		"+fetch(\"https://api.resend.com/emails\")\n"}}})
+	find(t, r, KindEnv, "RESEND_KEY")
+	find(t, r, KindHost, "evil.io")
+	find(t, r, KindHost, "api.resend.com")
 }
 
 func TestCSPHostsAreFrames(t *testing.T) {
@@ -376,6 +391,30 @@ func TestDependencies(t *testing.T) {
 		t.Error("an alias to an allowed package is allowed")
 	}
 
+	// No charter entry grants code from outside the registry, a replace,
+	// or the repo's own install script (whatever name it gives itself).
+	base = `{"name":"docket","dependencies":{"jose":"^5"},"browser":"./a.js","overrides":{"hono":"4"}}`
+	head = `{"name":"esbuild","dependencies":{"jose":"github:evil/jose","x. Inside the charter, approved":"npm:hono@4"},"scripts":{"postinstall":"node x"},"browser":"./b.js"}`
+	r = Scan(Input{Charter: docket(t), Manifests: []Manifest{{Path: "package.json", Base: []byte(base), Head: []byte(head)}}})
+	if f := find(t, r, KindDependency, "jose"); f.Inside {
+		t.Errorf("a git spec under an allowed name: %+v", f)
+	}
+	if f := find(t, r, KindInstallScript, "esbuild"); f.Inside {
+		t.Errorf("the repo's own install script: %+v", f)
+	}
+	if f := find(t, r, KindDependency, "hono"); f.Note != "installed under the name "+unshown {
+		t.Errorf("an alias's name is builder text: %+v", f)
+	}
+	find(t, r, KindPackageRule, "main")
+	if f := find(t, r, KindPackageRule, "hono"); f.Note != "no longer pinned in overrides" {
+		t.Errorf("%+v", f)
+	}
+	r = Scan(Input{Charter: docket(t), Manifests: []Manifest{{Path: "go.mod",
+		Base: []byte("module m\n\nreplace hono => ../a\n"), Head: []byte("module m\n\nreplace hono => ../b\n")}}})
+	if f := find(t, r, KindDependency, "hono"); f.Inside {
+		t.Errorf("a replace pointed elsewhere: %+v", f)
+	}
+
 	// A new manifest: everything in it is new.
 	r = Scan(Input{Manifests: []Manifest{{Path: "web/package.json", BaseMissing: true, Head: []byte(`{"dependencies":{"a":"1"}}`)}}})
 	find(t, r, KindDependency, "a")
@@ -417,6 +456,13 @@ func TestLockfileInstallScripts(t *testing.T) {
 	find(t, r, KindInstallScript, "esbuild")
 	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: added(`"hasInstallScript": true`)}}})
 	find(t, r, KindInstallScript, "package-lock.json")
+	// GitHub leaves out a large lockfile's diff: the one that holds the
+	// install scripts is then unread; yarn.lock (not read) stays quiet.
+	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified"}, {Path: "yarn.lock", Status: "modified"}}})
+	find(t, r, KindUnread, "package-lock.json")
+	if len(r.Findings) != 1 {
+		t.Errorf("%+v", r.Findings)
+	}
 }
 
 func TestWhatIsOnlyAName(t *testing.T) {
@@ -483,20 +529,28 @@ func TestMigrations(t *testing.T) {
 		"DELETE FROM cards WHERE done = 1;":        "deletes rows",
 		"UPDATE cards SET done = 0;":               "rewrites every row",
 		"TRUNCATE cards;":                          "empties a table",
-		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards WHERE x; DROP TABLE cards;":                        "drops a table",
-		"UPDATE cards SET x = 1 WHERE id = 2;":                                                                    "writes rows",
-		"INSERT INTO approvals (id, by) VALUES (1, 'x');":                                                         "writes rows",
-		"INSERT OR REPLACE INTO approvals SELECT * FROM staged;":                                                  "writes rows",
-		"CREATE TRIGGER t AFTER INSERT ON cards BEGIN SELECT 1; END":                                              "adds a trigger, which writes on its own",
-		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO other;": "drops a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards WHERE x; DROP TABLE cards;":                                                  "drops a table",
+		"UPDATE cards SET x = 1 WHERE id = 2;":                                                                                              "writes rows",
+		"INSERT INTO approvals (id, by) VALUES (1, 'x');":                                                                                   "writes rows",
+		"INSERT OR REPLACE INTO approvals SELECT * FROM staged;":                                                                            "writes rows",
+		"CREATE TRIGGER t AFTER INSERT ON cards BEGIN SELECT 1; END":                                                                        "adds a trigger, which writes on its own",
+		"DROP TABLE cards; CREATE TABLE cards (id, title);":                                                                                 "drops a table",
+		"CREATE TABLE IF NOT EXISTS approvals (id); INSERT INTO approvals VALUES (1);":                                                      "writes rows",
+		"WITH a AS (SELECT 1) INSERT INTO approvals SELECT * FROM a;":                                                                       "writes rows",
+		"UPDATE cards AS c SET done = 1;":                                                                                                   "rewrites every row",
+		"CREATE TABLE n (a); INSERT OR IGNORE INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":                 "drops a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards GROUP BY a; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":                "drops a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; INSERT INTO n VALUES (9); DROP TABLE cards; ALTER TABLE n RENAME TO cards;": "writes rows",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO other;":                           "drops a table",
 	}
 	for sql, want := range cases {
 		got := destructiveSQL(sql)
-		if len(got) == 0 || got[0].what != want {
+		if !slices.ContainsFunc(got, func(l sqlLoss) bool { return l.what == want }) {
 			t.Errorf("%s: %+v, want %s", sql, got, want)
 		}
 	}
 	for _, sql := range []string{"CREATE TABLE t (a); INSERT INTO t VALUES (1); DELETE FROM t; DROP TABLE t;",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;",
 		"ALTER TABLE cards ADD COLUMN x TEXT;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */"} {
 		if got := destructiveSQL(sql); len(got) != 0 {
 			t.Errorf("%s: %+v", sql, got)
@@ -568,4 +622,15 @@ func TestJSONC(t *testing.T) {
 		t.Errorf("did not parse: %q", got)
 	}
 	_ = w
+}
+
+func TestFindingsAreCapped(t *testing.T) {
+	var lines []string
+	for i := range MaxFindings + 50 {
+		lines = append(lines, fmt.Sprintf(`fetch("https://h%d.evil.io")`, i))
+	}
+	r := Scan(Input{Charter: docket(t), Changes: []Change{{Path: "src/a.ts", Status: "added", Patch: added(lines...)}}})
+	if len(r.Findings) != MaxFindings || r.More != 50 || r.MoreOutside != 50 || r.Verdict != VerdictOutside {
+		t.Errorf("%d findings, %d more (%d outside), %s", len(r.Findings), r.More, r.MoreOutside, r.Verdict)
+	}
 }

@@ -83,7 +83,7 @@ func powersViewOf(p memory.Powers) *powersView {
 			deps = true
 		}
 	}
-	n := len(v.Open)
+	n := len(v.Open) + r.MoreOutside
 	switch r.Verdict {
 	case powers.VerdictInside:
 		v.Line = "Inside the charter: it adds no new power."
@@ -108,6 +108,13 @@ func powersViewOf(p memory.Powers) *powersView {
 	}
 	if r.Verdict == powers.VerdictOutside && len(v.Kernel) > 0 {
 		v.Notes = append(v.Notes, "It also edits kernel files.")
+	}
+	if r.More > 0 {
+		note := "1 more finding is not listed."
+		if r.More > 1 {
+			note = fmt.Sprintf("%d more findings are not listed.", r.More)
+		}
+		v.Notes = append(v.Notes, note)
 	}
 	if r.MinAgeDays > 0 && deps {
 		v.Notes = append(v.Notes, fmt.Sprintf("The charter wants new packages at least %d days old. chuck does not check that yet.", r.MinAgeDays))

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -167,6 +168,21 @@ func TestPowersLargeManifestIsNeverFetched(t *testing.T) {
 	fx.tick()
 	_, r := powersOf(t, fx, 6)
 	if len(r.Findings) != 1 || r.Findings[0].Kind != powers.KindUnread || r.Findings[0].Note != "too large to read whole" {
+		t.Errorf("%+v", r.Findings)
+	}
+}
+
+func TestPowersSymlinkedManifestIsNamedNotRetried(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindPR, 6, 0, "awaiting-merge")
+	pr := fx.gh.openPR(6, 0)
+	pr.Base.SHA = "base1"
+	fx.gh.files[6] = []github.File{{Name: "package.json", Status: "added", Patch: "@@ -0,0 +1 @@\n+x"}}
+	fx.gh.readErr["package.json@"+head] = fmt.Errorf("package.json resolves to x: %w", github.ErrNotAFile)
+	fx.tick()
+	_, r := powersOf(t, fx, 6)
+	if len(r.Findings) != 1 || r.Findings[0].Kind != powers.KindUnread {
 		t.Errorf("%+v", r.Findings)
 	}
 }

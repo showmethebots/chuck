@@ -99,7 +99,7 @@ func parsePackage(b []byte, missing bool) (packageFile, bool) {
 	for where, r := range map[string]json.RawMessage{"overrides": raw["overrides"], "resolutions": raw["resolutions"],
 		"pnpm.overrides": pnpm["overrides"], "browser": raw["browser"]} {
 		if where == "browser" && len(r) > 0 && r[0] == '"' {
-			p.pins[where+"\x00(main)"] = string(r)
+			p.pins[where+"\x00main"] = string(r)
 			continue
 		}
 		var pins map[string]json.RawMessage
@@ -136,17 +136,18 @@ func (s *scan) packageJSON(m Manifest) bool {
 		switch {
 		case !had:
 			note := head.section[name] + " dependency"
-			if !registrySpec.MatchString(spec) {
+			outside := !registrySpec.MatchString(spec)
+			if outside {
 				note += ", installed from outside the registry"
 			}
-			s.add(Finding{Kind: KindDependency, What: name, File: m.Path, Note: note})
+			s.add(Finding{Kind: KindDependency, What: name, File: m.Path, Note: note, never: outside})
 		case spec != old && !registrySpec.MatchString(spec):
-			s.add(Finding{Kind: KindDependency, What: name, File: m.Path, Note: "now installed from outside the registry"})
+			s.add(Finding{Kind: KindDependency, What: name, File: m.Path, Note: "now installed from outside the registry", never: true})
 		}
 		// An npm: alias installs another package under this name: the
 		// package it names is the dependency the charter must allow.
 		if target, ok := npmAlias(spec); ok && (!had || spec != old) {
-			s.add(Finding{Kind: KindDependency, What: target, File: m.Path, Note: "installed under the name " + clip(name, 60)})
+			s.add(Finding{Kind: KindDependency, What: target, File: m.Path, Note: "installed under the name " + shownAs(KindDependency, clip(name, 60))})
 		}
 	}
 	own := head.Name
@@ -155,7 +156,7 @@ func (s *scan) packageJSON(m Manifest) bool {
 	}
 	for _, hook := range installHooks {
 		if v := head.Scripts[hook]; v != "" && v != base.Scripts[hook] {
-			s.add(Finding{Kind: KindInstallScript, What: own, File: m.Path, Note: "its own " + hook + " script runs on install"})
+			s.add(Finding{Kind: KindInstallScript, What: own, File: m.Path, Note: "its own " + hook + " script runs on install", never: true})
 		}
 	}
 	// Any other script runs when a person or CI runs it: a change is a
@@ -182,24 +183,37 @@ func (s *scan) packageJSON(m Manifest) bool {
 			s.add(Finding{Kind: KindPackageRule, What: n, File: m.Path, Note: "changes a script"})
 		}
 	}
-	for _, k := range sortedKeys(head.pins) {
-		if head.pins[k] == base.pins[k] {
-			continue
-		}
+	pins := map[string]bool{}
+	for k := range base.pins {
+		pins[k] = true
+	}
+	for k := range head.pins {
+		pins[k] = true
+	}
+	for _, k := range sortedKeys(pins) {
+		b, inBase := base.pins[k]
+		h, inHead := head.pins[k]
 		where, name, _ := strings.Cut(k, "\x00")
-		s.add(Finding{Kind: KindPackageRule, What: name, File: m.Path, Note: "pinned in " + where})
+		switch {
+		case !inHead:
+			s.add(Finding{Kind: KindPackageRule, What: name, File: m.Path, Note: "no longer pinned in " + where})
+		case !inBase || b != h:
+			s.add(Finding{Kind: KindPackageRule, What: name, File: m.Path, Note: "pinned in " + where})
+		}
 	}
 	return true
 }
 
 var (
 	goRequire = regexp.MustCompile(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+v[0-9][^\s]*`)
-	goReplace = regexp.MustCompile(`^\s*(?:replace\s+)?([A-Za-z0-9][^\s]*)(?:\s+v[^\s]+)?\s+=>`)
+	goReplace = regexp.MustCompile(`^\s*(?:replace\s+)?([A-Za-z0-9][^\s]*)((?:\s+v[^\s]+)?\s+=>.*)$`)
 )
 
 // goModules are a go.mod's required modules and replaced ones.
-func goModules(b []byte) (req, repl map[string]bool) {
-	req, repl = map[string]bool{}, map[string]bool{}
+// goModules are a go.mod's required modules, and its replaced ones with
+// what each replace says (its versions and target).
+func goModules(b []byte) (req map[string]bool, repl map[string]string) {
+	req, repl = map[string]bool{}, map[string]string{}
 	block := ""
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(make([]byte, 0, 64<<10), maxManifest)
@@ -220,7 +234,7 @@ func goModules(b []byte) (req, repl map[string]bool) {
 		inReq := block == "require" || strings.HasPrefix(t, "require ")
 		inRepl := block == "replace" || strings.HasPrefix(t, "replace ")
 		if m := goReplace.FindStringSubmatch(t); m != nil && inRepl {
-			repl[m[1]] = true
+			repl[m[1]] += strings.Join(strings.Fields(m[2]), " ") + "\n"
 		} else if m := goRequire.FindStringSubmatch(t); m != nil && inReq {
 			req[m[1]] = true
 		}
@@ -236,9 +250,11 @@ func (s *scan) goMod(m Manifest) bool {
 			s.add(Finding{Kind: KindDependency, What: mod, File: m.Path, Note: "Go module"})
 		}
 	}
+	// A replace, new or pointed somewhere else, swaps a module's code: no
+	// charter entry grants that.
 	for _, mod := range sortedKeys(headRepl) {
-		if !baseRepl[mod] {
-			s.add(Finding{Kind: KindDependency, What: mod, File: m.Path, Note: "replaced with code from elsewhere"})
+		if headRepl[mod] != baseRepl[mod] {
+			s.add(Finding{Kind: KindDependency, What: mod, File: m.Path, Note: "replaced with code from elsewhere", never: true})
 		}
 	}
 	return true
@@ -300,7 +316,7 @@ func (s *scan) requirements(m Manifest) bool {
 	}
 	for _, o := range sortedKeys(headOther) {
 		if !baseOther[o] {
-			s.add(Finding{Kind: KindDependency, What: pipSource(o), File: m.Path, Note: "installed from outside the registry"})
+			s.add(Finding{Kind: KindDependency, What: pipSource(o), File: m.Path, Note: "installed from outside the registry", never: true})
 		}
 	}
 	return true

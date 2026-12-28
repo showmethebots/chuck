@@ -130,35 +130,43 @@ func (e *Engine) powersInput(ctx context.Context, rc *repoCtx, pr github.PR) (po
 		if f.PreviousName != "" {
 			basePath = f.PreviousName
 		}
-		var big bool
-		if m.Base, m.BaseMissing, big, err = e.readAt(ctx, rc, basePath, mergeBase, f.Status == "added"); err != nil {
+		var baseNote, headNote string
+		if m.Base, m.BaseMissing, baseNote, err = e.readAt(ctx, rc, basePath, mergeBase, f.Status == "added"); err != nil {
 			return in, err
 		}
-		m.TooLarge = big
-		if m.Head, m.HeadMissing, big, err = e.readAt(ctx, rc, f.Name, pr.Head.SHA, f.Status == "removed"); err != nil {
+		if m.Head, m.HeadMissing, headNote, err = e.readAt(ctx, rc, f.Name, pr.Head.SHA, f.Status == "removed"); err != nil {
 			return in, err
 		}
-		m.TooLarge = m.TooLarge || big
+		switch {
+		case baseNote == "too large" || headNote == "too large":
+			m.TooLarge = true
+		case baseNote != "" || headNote != "":
+			m.Err = "not a plain file"
+		}
 		in.Manifests = append(in.Manifests, m)
 	}
 	return in, nil
 }
 
 // readAt reads a small file at a commit. A file GitHub says is not there,
-// or one the PR's status says is not there, is missing, not an error; one
-// GitHub would not return inline is too large, and is not fetched.
-func (e *Engine) readAt(ctx context.Context, rc *repoCtx, path, ref string, absent bool) (content []byte, missing, tooLarge bool, err error) {
+// or one the PR's status says is not there, is missing, not an error. One
+// GitHub would not return inline ("too large") or that is not a plain file
+// (a symlink, a directory) is named, not fetched: asking again would not
+// change it, so it is part of the report, never a retry.
+func (e *Engine) readAt(ctx context.Context, rc *repoCtx, path, ref string, absent bool) (content []byte, missing bool, unread string, err error) {
 	if absent {
-		return nil, true, false, nil
+		return nil, true, "", nil
 	}
 	blob, err := rc.api.ReadSmallFile(ctx, path, ref)
 	switch {
 	case errors.Is(err, github.ErrNotFound):
-		return nil, true, false, nil
+		return nil, true, "", nil
 	case errors.Is(err, github.ErrTooLarge):
-		return nil, false, true, nil
+		return nil, false, "too large", nil
+	case errors.Is(err, github.ErrNotAFile):
+		return nil, false, "not a plain file", nil
 	case err != nil:
-		return nil, false, false, err
+		return nil, false, "", err
 	}
-	return blob.Content, false, false, nil
+	return blob.Content, false, "", nil
 }

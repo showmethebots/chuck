@@ -48,6 +48,9 @@ type Finding struct {
 	Line   int    `json:"line,omitempty"` // in the PR's version of File
 	Note   string `json:"note,omitempty"` // fixed words from this package
 	Inside bool   `json:"inside"`
+	// never is a finding no charter entry can grant: code from outside
+	// the registry, a replace, the repo's own install script.
+	never bool
 }
 
 // Verdict is the report's one word.
@@ -75,7 +78,16 @@ type Report struct {
 	CharterErr string    `json:"charter_err,omitempty"`
 	MinAgeDays int       `json:"min_age_days,omitempty"`
 	Findings   []Finding `json:"findings"`
+	// More is how many findings past MaxFindings were left out, and
+	// MoreOutside how many of those are outside the charter (not kernel).
+	// The verdict counts them all.
+	More        int `json:"more,omitempty"`
+	MoreOutside int `json:"more_outside,omitempty"`
 }
+
+// MaxFindings bounds the findings a report keeps, so one PR cannot bloat
+// the database or the inbox.
+const MaxFindings = 200
 
 // Change is one file a PR changes, as GitHub lists it.
 type Change struct {
@@ -156,6 +168,15 @@ func Scan(in Input) Report {
 	if r.Verdict == "" {
 		r.Verdict = verdictOf(r.Findings)
 	}
+	if len(r.Findings) > MaxFindings {
+		for _, f := range r.Findings[MaxFindings:] {
+			if !f.Inside && f.Kind != KindKernel {
+				r.MoreOutside++
+			}
+		}
+		r.More = len(r.Findings) - MaxFindings
+		r.Findings = r.Findings[:MaxFindings]
+	}
 	return r
 }
 
@@ -191,7 +212,7 @@ type scan struct {
 
 func (s *scan) add(f Finding) {
 	f.What = clip(f.What, maxEntry)
-	f.Inside = s.charter.allows(f)
+	f.Inside = !f.never && s.charter.allows(f)
 	s.keys = append(s.keys, string(f.Kind)+"\x00"+f.What)
 	f.What = shownAs(f.Kind, f.What)
 	if f.File != "" && !pathRe.MatchString(f.File) {
@@ -359,7 +380,8 @@ func (s *scan) removedOf(c Change) {
 		return
 	}
 	for _, l := range patchLines(c.Patch) {
-		if l.op != '-' {
+		// A removed comment is not a power the code had.
+		if l.op != '-' || isComment(c.Path, l.text) {
 			continue
 		}
 		for _, h := range hostsIn(l.text, cl == classConfig) {
@@ -395,7 +417,10 @@ func (s *scan) change(c Change) {
 		return
 	}
 	if c.Patch == "" {
-		if !binaryExt[strings.ToLower(path.Ext(c.Path))] && !IsManifest(c.Path) && cl != classLock && c.Status != "renamed" {
+		// A lockfile chuck reads for install scripts is unread without its
+		// diff (GitHub leaves out a large one); the others say nothing.
+		readLock := cl == classLock && scriptLocks[path.Base(c.Path)]
+		if !binaryExt[strings.ToLower(path.Ext(c.Path))] && !IsManifest(c.Path) && (cl != classLock || readLock) && c.Status != "renamed" {
 			s.add(Finding{Kind: KindUnread, What: c.Path, File: c.Path, Note: "GitHub showed no diff for it"})
 		}
 		return
@@ -420,7 +445,7 @@ func (s *scan) change(c Change) {
 		}
 		inCSP := csp || onCSP
 		csp = cspState(csp, onCSP, l.text)
-		if isComment(l.text) {
+		if isComment(c.Path, l.text) {
 			// A comment calls nothing: a docs link there is not a host.
 			continue
 		}
@@ -465,16 +490,42 @@ func kernelNote(status string) string {
 	return "changed"
 }
 
-// isComment says whether a line is only a comment, in the comment styles
-// of the languages chuck's repos use.
-func isComment(text string) bool {
+// isComment says whether a line of file p is only a comment, in the
+// comment styles of p's language: # only where the language uses it (in
+// JavaScript it starts a private field), and a block comment only when no
+// code follows its close on the line.
+func isComment(p, text string) bool {
 	t := strings.TrimSpace(text)
-	for _, p := range []string{"//", "#", "/*", "* ", "<!--"} {
-		if strings.HasPrefix(t, p) {
-			return true
-		}
+	switch {
+	case strings.HasPrefix(t, "//"):
+		return true
+	case strings.HasPrefix(t, "#"):
+		return hashComments[strings.ToLower(path.Ext(p))] || hashComments[path.Base(p)]
+	case strings.HasPrefix(t, "/*"):
+		return closesAtEnd(t[2:], "*/")
+	case strings.HasPrefix(t, "<!--"):
+		return closesAtEnd(t[4:], "-->")
+	case t == "*" || strings.HasPrefix(t, "* "):
+		return closesAtEnd(t[1:], "*/")
 	}
-	return t == "*"
+	return false
+}
+
+// closesAtEnd says whether rest holds no close, or nothing after it.
+func closesAtEnd(rest, end string) bool {
+	i := strings.Index(rest, end)
+	return i < 0 || strings.TrimSpace(rest[i+len(end):]) == ""
+}
+
+// scriptLocks are the lockfiles the scan reads for install scripts.
+var scriptLocks = map[string]bool{"package-lock.json": true, "npm-shrinkwrap.json": true, "pnpm-lock.yaml": true}
+
+// hashComments are the extensions (and names) of files where # starts a
+// comment.
+var hashComments = map[string]bool{
+	".py": true, ".sh": true, ".bash": true, ".zsh": true, ".rb": true, ".pl": true, ".r": true,
+	".toml": true, ".yaml": true, ".yml": true, ".tf": true, ".ini": true, ".cfg": true, ".conf": true,
+	".env": true, ".mk": true, "Dockerfile": true, "Makefile": true, ".dockerignore": true, ".gitignore": true,
 }
 
 // cspLine is a line naming a CSP directive that loads or frames a host.

@@ -443,7 +443,7 @@ func TestReadLoopConfigByBlobSHA(t *testing.T) {
 	}
 	f.ok("GET /repos/showmethebots/demos/contents/.claude/loop.json?ref=link",
 		`{"type":"file","path":"elsewhere.json","sha":"b10b","encoding":"base64","content":"`+enc+`"}`)
-	if _, err := c.ReadFile(ctx, LoopConfigPath, "link"); err == nil {
+	if _, err := c.ReadFile(ctx, LoopConfigPath, "link"); !errors.Is(err, ErrNotAFile) {
 		t.Error("symlinked loop.json read")
 	}
 	n := len(f.calls)
@@ -461,7 +461,7 @@ func TestReadLoopConfigByBlobSHA(t *testing.T) {
 		t.Error("a refused path reached GitHub")
 	}
 	f.ok("GET /repos/showmethebots/demos/contents/.claude/loop.json?ref=dir", `[{"type":"file"}]`)
-	if _, err := c.ReadFile(ctx, LoopConfigPath, "dir"); err == nil {
+	if _, err := c.ReadFile(ctx, LoopConfigPath, "dir"); !errors.Is(err, ErrNotAFile) {
 		t.Error("directory read as a file")
 	}
 }

@@ -393,21 +393,29 @@ func (c *Client) readFile(ctx context.Context, path, ref string, large bool) (Bl
 		}
 		segs[i] = seg
 	}
-	err := c.call(ctx, http.MethodGet, c.repoPath("/contents/%s?ref=%s", strings.Join(segs, "/"), url.QueryEscape(ref)), nil, &out)
+	var raw json.RawMessage
+	err := c.call(ctx, http.MethodGet, c.repoPath("/contents/%s?ref=%s", strings.Join(segs, "/"), url.QueryEscape(ref)), nil, &raw)
 	if IsStatus(err, http.StatusNotFound) {
 		return Blob{}, fmt.Errorf("%s at %s: %w", path, ref, ErrNotFound)
 	}
 	if err != nil {
 		return Blob{}, err
 	}
+	// A directory is answered with a list of its entries.
+	if t := strings.TrimSpace(string(raw)); strings.HasPrefix(t, "[") {
+		return Blob{}, fmt.Errorf("%s at %s is a directory: %w", path, ref, ErrNotAFile)
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return Blob{}, fmt.Errorf("%s at %s: %w", path, ref, err)
+	}
 	if out.Type != "file" {
-		return Blob{}, fmt.Errorf("%s at %s is a %s, not a file", path, ref, out.Type)
+		return Blob{}, fmt.Errorf("%s at %s is a %s: %w", path, ref, out.Type, ErrNotAFile)
 	}
 	// For a symlink to a file, GitHub answers with the target's content and
 	// path. The loop config must be the file itself, or edits to the
 	// target would change it without touching a risk path.
 	if out.Path != path {
-		return Blob{}, fmt.Errorf("%s at %s resolves to %s; symlinks are not read", path, ref, out.Path)
+		return Blob{}, fmt.Errorf("%s at %s resolves to %s; symlinks are not read: %w", path, ref, out.Path, ErrNotAFile)
 	}
 	// Over 1 MB the contents API returns no content; read the blob itself.
 	if out.Encoding != "base64" {
@@ -425,6 +433,10 @@ func (c *Client) readFile(ctx context.Context, path, ref string, large bool) (Bl
 
 // shaRe is a full commit sha.
 var shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// ErrNotAFile is a path that is a directory, a submodule or a symlink:
+// chuck reads only a plain file, and asking again will not change that.
+var ErrNotAFile = errors.New("not a plain file")
 
 // ErrTooLarge is a file over what the contents API returns inline (1 MB).
 var ErrTooLarge = errors.New("too large")

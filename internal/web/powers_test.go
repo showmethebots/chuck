@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,6 +86,9 @@ func TestPowersLines(t *testing.T) {
 	}
 	if v := view(powers.Report{Verdict: powers.VerdictKernel, Findings: []powers.Finding{kernel}}); len(v.Kernel) != 1 || v.Kernel[0].Where != "" {
 		t.Errorf("kernel row: %+v", v)
+	}
+	if v := view(powers.Report{Verdict: powers.VerdictOutside, Findings: []powers.Finding{host}, More: 5, MoreOutside: 4}); v.Line != "Outside the charter: 5 new powers would need your yes." || !slices.Contains(v.Notes, "5 more findings are not listed.") {
+		t.Errorf("capped report: %+v", v)
 	}
 	if powersViewOf(memory.Powers{ReportJSON: "{"}) != nil {
 		t.Error("a report that does not decode is shown")
