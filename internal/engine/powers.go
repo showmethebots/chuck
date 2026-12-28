@@ -101,6 +101,17 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 func (e *Engine) powersInput(ctx context.Context, rc *repoCtx, pr github.PR) (powers.Input, error) {
 	var in powers.Input
 	files, err := rc.api.PRFiles(ctx, pr.Number)
+	if err == nil || errors.Is(err, github.ErrTooManyFiles) {
+		// GitHub lists a PR's files by its number, not by a commit: after a
+		// push they are another head's, and would be saved under this one.
+		now, again := rc.api.PullRequest(ctx, pr.Number)
+		if again != nil {
+			return in, again
+		}
+		if now.Head.SHA != pr.Head.SHA || now.Base.Ref != pr.Base.Ref {
+			return in, errors.New("the PR moved while its files were read")
+		}
+	}
 	switch {
 	case errors.Is(err, github.ErrTooManyFiles):
 		// A partial list cannot clear a PR: the report says so.
@@ -111,7 +122,7 @@ func (e *Engine) powersInput(ctx context.Context, rc *repoCtx, pr github.PR) (po
 	}
 	read, mergeBase := 0, ""
 	for _, f := range files {
-		in.Changes = append(in.Changes, powers.Change{Path: f.Name, PreviousPath: f.PreviousName, Status: f.Status, Patch: f.Patch})
+		in.Changes = append(in.Changes, powers.Change{Path: f.Name, PreviousPath: f.PreviousName, Status: f.Status, Patch: f.Patch, Lines: f.Changes})
 		if !powers.IsManifest(f.Name) {
 			continue
 		}

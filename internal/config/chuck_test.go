@@ -497,3 +497,29 @@ func TestCodeOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestWardenConfig(t *testing.T) {
+	const good = "warden:\n  model: gpt-x\n  effort: high\n  monthly_usd: 5\n  price: {input: 8, output: 40, cache_write: 10, cache_read: 0.4}\n"
+	c, err := ParseChuck([]byte(validChuck + good))
+	if err != nil || c.Warden == nil || c.Warden.Price.Output != 40 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if c, err = ParseChuck([]byte(validChuck)); err != nil || c.Warden != nil {
+		t.Errorf("without a warden: %v %v", c, err)
+	}
+	// Every problem at once.
+	_, err = ParseChuck([]byte(validChuck + "warden:\n  model: claude-x\n  effort: loads\n  monthly_usd: .nan\n  price: {input: -1}\n"))
+	if err == nil {
+		t.Fatal("accepted")
+	}
+	for _, want := range []string{"warden.model", "another", "warden.effort", "warden.monthly_usd", "warden.price.input", "warden.price: input and output"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in %v", want, err)
+		}
+	}
+	for _, bad := range []string{"  model: ${X}", "  model: \"\"", "  key: sk-x"} {
+		if _, err := ParseChuck([]byte(validChuck + strings.Replace(good, "  model: gpt-x", bad, 1))); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

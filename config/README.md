@@ -13,6 +13,12 @@ chuck-wide configuration, changed only by pull request.
   references. `code_owner` is the GitHub login or `org/team`, without the `@`,
   that a repo's setup names in CODEOWNERS (#115); without it setup makes no
   plan.
+  `warden` names the OpenAI model that reviews kernel changes in shadow
+  (#200), its reasoning `effort`, its price per million tokens and
+  `monthly_usd`, a cap of its own apart from `spend`. The key is not here:
+  it is `OPENAI_API_KEY` in the environment, and without it, or without
+  this section, the warden runs its rules alone and passes nothing. A
+  `claude` model is refused, since Claude writes the changes it judges.
 - `loop.schema.json`: the JSON Schema for a consumer repo's
   `.claude/loop.json`, for editors and consumer CI. chuck's own validator
   in `internal/config` decides, and a test keeps the two agreeing.

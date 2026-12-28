@@ -126,6 +126,7 @@ type PR struct {
 	State     string    `json:"state"`
 	Merged    bool      `json:"merged"`
 	MergeSHA  string    `json:"merge_commit_sha"`
+	MergedAt  time.Time `json:"merged_at"` // zero until it merges
 	Body      string    `json:"body"`
 	User      User      `json:"user"`
 	Draft     bool      `json:"draft"`
@@ -191,6 +192,8 @@ type File struct {
 	// Patch is the file's unified diff, "" when GitHub shows none (a
 	// binary file, or one too large). Only the powers check reads it.
 	Patch string `json:"patch"`
+	// Changes counts the lines added and removed, also with no Patch.
+	Changes int `json:"changes"`
 }
 
 // ErrTooManyFiles is a PR whose file list GitHub truncates at 3000.
