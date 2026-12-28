@@ -52,6 +52,12 @@ type Chuck struct {
 
 var codeOwnerRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}(/[A-Za-z0-9_.-]+)?$`)
 
+const wantCodeOwner = "want a GitHub login or org/team without the at sign"
+
+// bareAtRe finds a code_owner typed with its @ and no quotes. That is not
+// YAML, and the decoder's error names only a line.
+var bareAtRe = regexp.MustCompile(`(?m)^code_owner:[ \t]*@`)
+
 // Human is a GitHub user chuck trusts: dashboard login, labels that start
 // or approve stages and merges. The numeric id is the
 // identity; logins can be renamed and reused.
@@ -221,6 +227,9 @@ func ParseChuck(b []byte) (*Chuck, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
+		if bareAtRe.Match(b) {
+			err = fmt.Errorf("%w\ncode_owner: "+wantCodeOwner, err)
+		}
 		return nil, fmt.Errorf("%s: %w", ChuckFile, err)
 	}
 	if err := c.validate(); err != nil {
@@ -273,7 +282,7 @@ func (c *Chuck) validate() error {
 	case c.CodeOwner == "":
 		p.add("code_owner: required, the GitHub login or org/team every repo's CODEOWNERS must name")
 	case !codeOwnerRe.MatchString(c.CodeOwner):
-		p.add("code_owner: want a GitHub login or org/team without the at sign, got %q", c.CodeOwner)
+		p.add("code_owner: "+wantCodeOwner+", got %q", c.CodeOwner)
 	}
 	c.validateBuilders(&p, seenHuman)
 	c.validateIssueAuthors(&p, seenHuman)

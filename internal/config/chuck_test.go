@@ -486,7 +486,7 @@ func TestCodeOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for owner, ok := range map[string]bool{"cwinters8": true, "acme/platform": true, "": false, "\"@clark\"": false, "two words": false, "-clark": false, strings.Repeat("a", 40): false} {
+	for owner, ok := range map[string]bool{"cwinters8": true, "acme/platform": true, "": false, "\"@clark\"": false, "@clark": false, "two words": false, "-clark": false, strings.Repeat("a", 40): false} {
 		tmp := t.TempDir()
 		doc := strings.Replace(string(b), "code_owner: cwinters8", "code_owner: "+owner, 1)
 		if err := os.WriteFile(filepath.Join(tmp, "chuck.yaml"), []byte(doc), 0o600); err != nil {

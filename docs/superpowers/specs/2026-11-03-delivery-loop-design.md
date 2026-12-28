@@ -1059,6 +1059,7 @@ loudly at startup. Header checks alone would not do: any sender can set
 humans:
   - id: 1234567            # cwinters8
 issue_authors: [343315853] # bots whose issues Approve all may take (#113); never a builder's
+code_owner: cwinters8      # required; what setup writes in CODEOWNERS, and doctor's default (#167)
 apps:
   - owner: showmethebots
     app_id: ${GITHUB_APP_ID}
