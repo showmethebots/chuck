@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/showmethebots/chuck/internal/config"
@@ -217,8 +218,10 @@ func (e *Engine) tickRepo(ctx context.Context, rc *repoCtx) {
 		delete(e.factErrors, it.ID)
 	}
 	e.sendBackConflicts(ctx, rc)
+	e.mergeWhenDevFree(ctx, rc)
 
 	e.syncTitles(ctx, rc, items)
+	e.syncPowers(ctx, rc, items)
 
 	// The tick input: stale items, and ready items into free WIP slots.
 	for i := range items {
@@ -584,6 +587,53 @@ func (e *Engine) sendBackConflicts(ctx context.Context, rc *repoCtx) {
 		}
 		if len(res.Changes) > 0 {
 			e.Log.Info("sent back a PR that conflicts with its base", "repo", rc.loop.FullName, "pr", it.Number, "result", describe(res))
+		}
+	}
+}
+
+// mergeWhenDevFree gives a PR waiting in merging for its turn on dev
+// (#193) a tick with its GitHub facts once dev is free, so the transition
+// can approve the reviewed head. The general tick reads only the store,
+// and no webhook fires when dev frees. One PR a tick: the one it approves
+// holds dev for the rest.
+func (e *Engine) mergeWhenDevFree(ctx context.Context, rc *repoCtx) {
+	items, err := e.Store.Items(ctx, rc.row.ID)
+	if err != nil {
+		e.Log.Error("dev turns: list items", "repo", rc.loop.FullName, "err", err.Error())
+		return
+	}
+	busy, err := e.onDev(ctx, items, nil)
+	if err != nil {
+		e.Log.Error("dev turns: read approvals", "repo", rc.loop.FullName, "err", err.Error())
+		return
+	}
+	if len(busy) > 0 {
+		return
+	}
+	for i := range items {
+		it := items[i]
+		if it.Kind != memory.KindPR || loop.State(it.State) != loop.StateMerging {
+			continue
+		}
+		tr, err := e.Store.LatestTransition(ctx, it.ID)
+		if err != nil {
+			continue
+		}
+		rs, err := decodeRecords(tr.Effects)
+		if err != nil {
+			continue
+		}
+		if target, err := e.approvalTarget(ctx, it.ID, rs); err != nil || target.Kind != loop.EffectSetStatus {
+			continue // approved already, not waiting
+		}
+		res, err := e.input(ctx, rc, &it, loop.Input{Kind: loop.InputTick}, meta{kind: "tick", ref: "dev free", actor: "chuck"})
+		if err != nil {
+			e.Log.Error("dev turns: apply", "repo", rc.loop.FullName, "pr", it.Number, "err", err.Error())
+			continue
+		}
+		if slices.ContainsFunc(res.Effects, func(ef loop.Effect) bool { return ef.Kind == loop.EffectEnableAutoMerge }) {
+			e.Log.Info("dev is free: merging a PR that waited its turn", "repo", rc.loop.FullName, "pr", it.Number, "result", describe(res))
+			return
 		}
 	}
 }

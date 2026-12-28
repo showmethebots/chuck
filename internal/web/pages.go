@@ -51,6 +51,9 @@ type PageStore interface {
 	ItemByNumber(ctx context.Context, repoID int64, kind string, number int) (memory.Item, error)
 	InsertAnswer(ctx context.Context, a memory.Answer, at time.Time) error
 	Tryouts(ctx context.Context, repoID int64) (map[int64]memory.Tryout, error)
+	LatestPowers(ctx context.Context, itemID int64) (memory.Powers, bool, error)
+	LatestWarden(ctx context.Context, itemID int64) (memory.Warden, bool, error)
+	WardenSpend(ctx context.Context, since time.Time) (float64, error)
 	RecordTryout(ctx context.Context, t memory.Tryout, at time.Time) (bool, error)
 	Transitions(ctx context.Context, itemID int64) ([]memory.Transition, error)
 	AllRunsForItem(ctx context.Context, itemID int64) ([]memory.Run, error)
@@ -93,6 +96,9 @@ type Pages struct {
 	// spend.per_repo_monthly_usd, shown on /spend.
 	MonthlyCapUSD float64
 	PerRepoCapUSD float64
+	// WardenCapUSD is warden.monthly_usd: the cap on the warden's reviewer,
+	// apart from the two above (#200); 0 when it has no settings.
+	WardenCapUSD float64
 	// Now defaults to time.Now.
 	Now func() time.Time
 
@@ -102,6 +108,11 @@ type Pages struct {
 	// plans holds each Set up plan in memory (#141).
 	plansMu sync.Mutex
 	plans   map[planKey]shownPlan
+	// refusals holds why a press was refused, for the page it goes back
+	// to (refusal.go).
+	refusalsMu sync.Mutex
+	refusals   map[string]heldRefusal
+	refusalSeq uint64
 }
 
 func (p *Pages) now() time.Time {
@@ -348,7 +359,7 @@ func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 		open = append(open, openRun{Run: run, Item: it, Repo: byRepo[it.RepoID]})
 	}
 	p.render(w, r, "repos", "repos", map[string]any{"Repos": rows, "Unstaffed": unstaffed, "Running": open,
-		"CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
+		"CanAct": p.Actions != nil, "Refused": p.refusedNotice(r),
 		"CanRefresh": p.canRefresh(), "RefreshFailed": r.URL.Query().Get("refresh") == "failed",
 		"NotRevoked": r.URL.Query().Get("revoke") == "failed"})
 }
@@ -463,7 +474,7 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
 		"Repo": rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
-		"CanAct": canAct, "Refused": r.URL.Query().Has("refused"), "Outside": outside,
+		"CanAct": canAct, "Refused": p.refusedNotice(r), "Outside": outside,
 		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
@@ -579,6 +590,14 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		v := prViewOf(rp, it, issues, runs)
+		if v.Powers, err = p.powersOf(ctx, it); err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		if v.Warden, err = p.wardenOf(ctx, it); err != nil {
+			p.fail(w, r, err)
+			return
+		}
 		pr = &v
 		t, err := p.Store.LatestTransition(ctx, it.ID)
 		if err != nil {
@@ -594,7 +613,7 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(trs, func(i, j int) bool { return trs[i].ID > trs[j].ID })
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
 		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
-		"Open": open, "Buttons": buttons, "Brief": lines, "PR": pr, "Why": why, "Holds": holds, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
+		"Open": open, "Buttons": buttons, "Brief": lines, "PR": pr, "Why": why, "Holds": holds, "CanAct": p.Actions != nil, "Refused": p.refusedNotice(r),
 		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
@@ -653,7 +672,7 @@ func (p *Pages) run(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, "run", fmt.Sprintf("run %d", run.ID), map[string]any{
 		"Repo": rp, "Item": it, "Run": run, "Verdict": prettyJSON(run.VerdictJSON), "Parts": verdictParts(run.VerdictJSON), "Evidence": rows,
 		"CanCancel": p.Actions != nil && rp.Enabled && (run.Status == memory.RunLaunching || run.Status == memory.RunRunning),
-		"Refused":   r.URL.Query().Has("refused")})
+		"Refused":   p.refusedNotice(r)})
 }
 
 func (p *Pages) evidence(w http.ResponseWriter, r *http.Request) {
@@ -739,7 +758,14 @@ func (p *Pages) spend(w http.ResponseWriter, r *http.Request) {
 	if until.After(now) {
 		exhausted = until
 	}
+	month := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	wardenUSD, err := p.Store.WardenSpend(ctx, month)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
 	p.render(w, r, "spend", "spend", map[string]any{
+		"Warden": wardenUSD, "WardenCap": p.WardenCapUSD,
 		"Month": now.UTC().Format("2006-01"), "Rows": out, "Total": total,
 		"MonthlyCap": p.MonthlyCapUSD, "PerRepoCap": p.PerRepoCapUSD, "ExhaustedUntil": exhausted})
 }

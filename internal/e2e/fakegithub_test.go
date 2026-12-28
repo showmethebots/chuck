@@ -272,6 +272,19 @@ func (f *fakeGitHub) ReadFile(_ context.Context, path, ref string) (github.Blob,
 	return github.Blob{SHA: f.loopSHA, Content: []byte(f.loopJSON)}, nil
 }
 
+// ReadSmallFile reads as ReadFile does: the e2e fake holds no charter, so
+// the powers check reads nothing more.
+func (f *fakeGitHub) ReadSmallFile(ctx context.Context, path, ref string) (github.Blob, error) {
+	return f.ReadFile(ctx, path, ref)
+}
+
+func (f *fakeGitHub) MergeBase(_ context.Context, base, _ string) (string, error) {
+	if err := f.enter("MergeBase"); err != nil {
+		return "", err
+	}
+	return base, nil
+}
+
 func (f *fakeGitHub) UserByID(_ context.Context, id int64) (github.User, error) {
 	if err := f.enter("UserByID"); err != nil {
 		return github.User{}, err

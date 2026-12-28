@@ -44,6 +44,9 @@ type Chuck struct {
 	// CodeOwner is the GitHub login or org/team that a repo's setup names
 	// in CODEOWNERS (#115). Empty leaves setup unable to plan.
 	CodeOwner string `yaml:"code_owner"`
+	// Warden is the model that reviews kernel changes, in shadow (#200).
+	// Nil leaves the warden with its rules in code alone.
+	Warden *Warden `yaml:"warden"`
 }
 
 var codeOwnerRe = regexp.MustCompile(`^[A-Za-z0-9-]+(/[A-Za-z0-9_.-]+)?$`)
@@ -106,12 +109,56 @@ type Spend struct {
 	Prices map[string]Price `yaml:"prices"`
 }
 
+// Warden is the warden's reviewer: an OpenAI model, since every builder
+// and chuck's own reviewer run on Claude. Its key is OPENAI_API_KEY in the
+// environment, never here, and without one it is off.
+type Warden struct {
+	Model  string `yaml:"model"`
+	Effort string `yaml:"effort"`
+	// MonthlyUSD caps it apart from spend.monthly_usd, which is Claude's.
+	MonthlyUSD float64 `yaml:"monthly_usd"`
+	Price      Price   `yaml:"price"`
+}
+
+// WardenEfforts are the reasoning efforts the warden may ask for.
+var WardenEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+func (w *Warden) validate(p *problems) {
+	if strings.TrimSpace(w.Model) == "" || hasRef(w.Model) {
+		p.add("warden.model: required, a model name")
+	}
+	if strings.HasPrefix(strings.ToLower(w.Model), "claude") {
+		p.add("warden.model: %q is of the family that writes the changes; the warden must be of another", w.Model)
+	}
+	if !slices.Contains(WardenEfforts, w.Effort) {
+		p.add("warden.effort: want one of %s, got %q", strings.Join(WardenEfforts, ", "), w.Effort)
+	}
+	if !(w.MonthlyUSD > 0) || math.IsInf(w.MonthlyUSD, 1) { // also NaN
+		p.add("warden.monthly_usd: required, above zero; there is no unlimited")
+	}
+	w.Price.validate(p, "warden.price")
+}
+
 // Price is a model's price in US dollars per million tokens.
 type Price struct {
 	Input      float64 `yaml:"input"`
 	Output     float64 `yaml:"output"`
 	CacheWrite float64 `yaml:"cache_write"`
 	CacheRead  float64 `yaml:"cache_read"`
+}
+
+func (pr Price) validate(p *problems, at string) {
+	for _, f := range []struct {
+		name string
+		v    float64
+	}{{"input", pr.Input}, {"output", pr.Output}, {"cache_write", pr.CacheWrite}, {"cache_read", pr.CacheRead}} {
+		if !(f.v >= 0) || math.IsInf(f.v, 1) { // also NaN
+			p.add("%s.%s: want a finite price, zero or above", at, f.name)
+		}
+	}
+	if !(pr.Input > 0) || !(pr.Output > 0) {
+		p.add("%s: input and output are required, above zero", at)
+	}
 }
 
 // USD is what usage costs at p.
@@ -250,17 +297,10 @@ func (c *Chuck) validate() error {
 		if strings.TrimSpace(model) == "" {
 			p.add("spend.prices: a model name is empty")
 		}
-		for _, f := range []struct {
-			name string
-			v    float64
-		}{{"input", pr.Input}, {"output", pr.Output}, {"cache_write", pr.CacheWrite}, {"cache_read", pr.CacheRead}} {
-			if !(f.v >= 0) || math.IsInf(f.v, 1) { // also NaN
-				p.add("%s.%s: want a finite price, zero or above", at, f.name)
-			}
-		}
-		if !(pr.Input > 0) || !(pr.Output > 0) {
-			p.add("%s: input and output are required, above zero", at)
-		}
+		pr.validate(&p, at)
+	}
+	if c.Warden != nil {
+		c.Warden.validate(&p)
 	}
 	if c.Tick < Duration(time.Minute) {
 		p.add("tick: required, at least 1m")

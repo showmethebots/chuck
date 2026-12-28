@@ -56,16 +56,17 @@ type fakeIssue struct {
 // fakeGitHub is one repository and one App, in memory. fail makes a
 // method return an error until cleared; calls counts every method.
 type fakeGitHub struct {
-	mu       sync.Mutex
-	loopJSON string // "" means no loop.json
-	loopSHA  string
-	issues   map[int]*fakeIssue
-	prs      map[int]*github.PR
-	files    map[int][]github.File
-	reviews  map[int][]github.Review
-	runs     map[string][]github.CheckRun
-	statuses map[string][]github.Status
-	wfRuns   map[string][]github.WorkflowRun
+	mu         sync.Mutex
+	loopJSON   string // "" means no loop.json
+	loopSHA    string
+	issues     map[int]*fakeIssue
+	prs        map[int]*github.PR
+	files      map[int][]github.File
+	afterFiles func() // runs once a PR's files are read
+	reviews    map[int][]github.Review
+	runs       map[string][]github.CheckRun
+	statuses   map[string][]github.Status
+	wfRuns     map[string][]github.WorkflowRun
 	// dispatchRuns are listed by workflow file, not head sha.
 	dispatchRuns []github.WorkflowRun
 	// clock dates the events labelBy records.
@@ -80,6 +81,15 @@ type fakeGitHub struct {
 	// GitHub's 404, as for a private App.
 	users map[int64]github.User
 	apps  map[string]github.AppInfo
+	// blobs answer ReadFile for any other path, by "path@ref"; a missing
+	// one is GitHub's 404.
+	blobs map[string]github.Blob
+	// large are files too large to read inline, by "path@ref", with their
+	// blob sha; mergeBase answers MergeBase when set.
+	large     map[string]string
+	mergeBase string
+	// readErr fails ReadSmallFile of one file, by "path@ref".
+	readErr map[string]error
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -90,6 +100,8 @@ func newFakeGitHub() *fakeGitHub {
 		statuses: map[string][]github.Status{}, wfRuns: map[string][]github.WorkflowRun{},
 		fail: map[string]error{}, calls: map[string]int{},
 		users: map[int64]github.User{}, apps: map[string]github.AppInfo{},
+		blobs: map[string]github.Blob{},
+		large: map[string]string{}, readErr: map[string]error{},
 	}
 }
 
@@ -256,7 +268,11 @@ func (f *fakeGitHub) PRFiles(_ context.Context, n int) ([]github.File, error) {
 	if err := f.enter("PRFiles"); err != nil {
 		return nil, err
 	}
-	return f.files[n], nil
+	files := f.files[n]
+	if f.afterFiles != nil {
+		f.afterFiles()
+	}
+	return files, nil
 }
 
 func (f *fakeGitHub) Reviews(_ context.Context, n int) ([]github.Review, error) {
@@ -317,13 +333,51 @@ func (f *fakeGitHub) ReadFile(_ context.Context, path, ref string) (github.Blob,
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if path != github.LoopConfigPath || ref != "main" {
+	if b, ok := f.blobs[path+"@"+ref]; ok {
+		return b, nil
+	}
+	if path != github.LoopConfigPath {
+		return github.Blob{}, fmt.Errorf("%s at %s: %w", path, ref, github.ErrNotFound)
+	}
+	if ref != "main" {
 		return github.Blob{}, fmt.Errorf("read %s at %s", path, ref)
 	}
 	if f.loopJSON == "" {
 		return github.Blob{}, github.ErrNotFound
 	}
 	return github.Blob{SHA: f.loopSHA, Content: []byte(f.loopJSON)}, nil
+}
+
+// ReadSmallFile is ReadFile, but a file in large (path@ref) is too large,
+// and so is never read.
+func (f *fakeGitHub) ReadSmallFile(ctx context.Context, path, ref string) (github.Blob, error) {
+	f.mu.Lock()
+	sha, big := f.large[path+"@"+ref]
+	rerr := f.readErr[path+"@"+ref]
+	f.mu.Unlock()
+	if rerr != nil {
+		return github.Blob{}, rerr
+	}
+	if big {
+		if err := f.enter("ReadSmallFile"); err != nil {
+			return github.Blob{}, err
+		}
+		return github.Blob{SHA: sha}, fmt.Errorf("%s at %s: %w", path, ref, github.ErrTooLarge)
+	}
+	return f.ReadFile(ctx, path, ref)
+}
+
+// MergeBase is mergeBase when set, else the base itself.
+func (f *fakeGitHub) MergeBase(_ context.Context, base, _ string) (string, error) {
+	if err := f.enter("MergeBase"); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mergeBase != "" {
+		return f.mergeBase, nil
+	}
+	return base, nil
 }
 
 func (f *fakeGitHub) UserByID(_ context.Context, id int64) (github.User, error) {

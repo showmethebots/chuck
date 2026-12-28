@@ -63,7 +63,15 @@ delete it rather than rewrite it.
   so a consumer repo must require every check that should block a merge.
   Otherwise it sets it pending in
   `awaiting-merge`, naming each hold, and only an approval from `humans`
-  of that exact head, on the same bases, turns it green. Leaving `merging`
+  of that exact head, on the same bases, turns it green. Merges take
+  turns on dev (#193): while another PR is deployed to dev, checked or
+  promoted there, or approved in `merging`, a PR that would turn green
+  moves to `merging` with `chuck/loop` pending instead, and the tick turns
+  it green, on the same head and bases the review saw, once dev is free,
+  after checking again, for a wait no human approved, the holds that can
+  change (risk paths, `auto_merge`, a failed check), which send it to
+  `awaiting-merge` instead. Leaving `merging` while it waits fails the
+  waited head as it would an approval. Leaving `merging`
   except for `merged` (or, in a merge-only repo, `done` on the merge, #89:
   the PR merged on that exact head, so the success stays) withdraws that
   success on the original SHA and disables auto-merge. Re-queue opens a fresh approval gate, not a merge.
@@ -257,6 +265,37 @@ delete it rather than rewrite it.
   the press, still lists under the parent, with no `Supersedes` line,
   opened by a person in `humans` or a bot in `issue_authors` (never a
   builder's bot).
+- **The powers check decides nothing (#196).** `internal/powers` runs in
+  shadow: each tick the engine scans an open PR's current head against
+  `.claude/charter.md` on the default branch and stores one report per
+  head (`powers` table), which only the dashboard reads. No loop input
+  carries it, `internal/loop` does not import it
+  (`TestLoopNeverImportsPowers`), and it sets no status, label or comment
+  (`TestPowersScanIsShadow`). The package does no I/O
+  (`TestPackageImportsNoIO`). A finding's name comes from the PR's files
+  and is shown as text, never as a link. Letting it decide anything is a
+  change to the gate, and needs its own issue.
+- **The warden decides nothing and sees no prose (#200).**
+  `internal/warden` judges, in shadow, an open loop PR that changes the kernel:
+  rules in code first, then one call to a model of another family than the
+  one that writes the changes. Its report (`warden` table) is read only by
+  the dashboard and by the warden itself; `internal/loop` does not import
+  it (`TestLoopNeverImportsWarden`), and it writes nothing to GitHub
+  (`TestWardenIsShadow`). Its prompt is built from `warden.Input` alone,
+  which has no field for an issue, a PR's title or text, or a comment
+  (`TestInputHasNoRoomForProse`). A verdict is `pass` only when no rule
+  refused, no kernel, test or runner file was unread and the model answered
+  every question; anything missing is `undecided`. Every changed kernel
+  file is in the one question about whole files, and one moved or copied
+  into the kernel is judged as new (`TestArrivals`). It runs in its own
+  loop and never takes the engine's lock (`TestWardenHoldsNoLock`). Its
+  rules read files a builder wrote, so they run only in a process of their
+  own, with none of chuck's environment and a limit on memory and time
+  (`internal/wardenproc`, `TestAProcessThatDies`). Its key,
+  `OPENAI_API_KEY`, is chuck's own, goes only to `openai.Base` and never
+  reaches a worker, and every call is recorded at the most it can cost
+  before it is sent, under `warden.monthly_usd`. Letting its verdict decide
+  anything is a change to the gate, and needs its own issue.
 - **`loop.Transition` does no I/O.** It decides from the item, the repo,
   the config, the input and the `Facts` the caller gathered, and returns
   changes and effects. The package imports no network, database or

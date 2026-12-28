@@ -77,6 +77,8 @@ escalation, is in the
 | `internal/github` | Worker tokens are minted per stage from a fixed permission set, and a token returned with any extra permission is refused. Symlinks are never followed when reading `loop.json`. | Least privilege per run, checked rather than assumed. |
 | `internal/memory` | Run tokens and session cookies are stored only as sha256. SQLite runs in WAL mode on one connection, replicated by Litestream. | A copy of the database or its backup holds no usable credential. |
 | `internal/config` | Config decodes strictly (unknown fields are errors) and reports every problem at once. Secrets may appear only as `${VAR}` references. | A typo can't silently turn a safety setting off, and config never holds a secret. |
+| `internal/powers` | The powers check, in shadow (#196): for each open PR's head, a deterministic scan of what the change can newly do (a new outbound host, secret or binding, scope, dependency or install script, a package script or pin, a migration that loses or writes data, a way to send or charge, a cron or route, an edit to kernel files) against the repo's charter, `.claude/charter.md` on its default branch. The PR card shows it; nothing decides from it. | The charter asks "what can it do now that it could not before", not "which paths did it touch", so a change inside the powers a person signed could one day ship without them. Shadow first, to measure that on real PRs. |
+| `internal/warden` | The warden, in shadow (#200): it judges a PR that changes the kernel (rules, CI, gates, the charter). Rules in code compare those files before and after: a workflow, job or step that is gone, may fail or runs less often, wider permissions, an unpinned action, a dropped risk path or owner, a changed charter, a skipped kernel test. What they cannot settle, a model of another family answers from the diff, the charter and the old kernel alone, never the issue or the PR's words. The PR card shows the verdict; nothing decides from it. | The files that check every other change need a stronger check than an ordinary one, and a person who will not read them is not one. A second model family does not share the first one's blind spots, and it cannot be talked round by prose it never sees. Shadow first, to learn how often it is right. |
 | `.github/workflows` | Every Action is pinned to a full commit SHA. | The deploy job holds a Fly token, so a moved tag must not be able to reach it. |
 
 The rules the code depends on are written down as invariants in
@@ -230,6 +232,10 @@ internal/loop/      the pure Transition function, stage prompts and verdict sche
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist
 internal/memory/    SQLite state (WAL, embedded migrations)
+internal/powers/    the powers check, in shadow: what a PR can newly do, and whether the repo's `.claude/charter.md` grants it (#196)
+internal/warden/    the warden, in shadow: whether a change to the kernel weakens a check; rules, the reviewer's prompt, the verdict (#200)
+internal/wardenproc/ runs the warden's rules in a process of their own, with no secrets and a memory and time limit
+internal/openai/    the one OpenAI call chuck makes: the warden's review
 internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114), and `repoadd`, which plans and applies a repo's setup (#115)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy

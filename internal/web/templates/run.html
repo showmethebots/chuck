@@ -1,5 +1,5 @@
 {{define "main"}}
-{{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
+{{with .Refused}}<p class="notice">{{.Why}} {{.Do}}</p>{{end}}
 <h1>Run {{.Run.ID}}</h1>
 <p><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">{{.Repo.Owner}}/{{.Repo.Name}} #{{.Item.Number}}</a></p>
 <section class="card">

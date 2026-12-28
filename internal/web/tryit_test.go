@@ -90,7 +90,7 @@ func TestATryItCardAsksForALookOnceAFeatureShips(t *testing.T) {
 		t.Error("the card is still there after I checked it")
 	}
 	// The first press stands; a second one is refused.
-	if rec := f.postForm("/r/showmethebots/demos/i/40/tried", f.form("action", "skipped", "back", "item")); rec.Header().Get("Location") != "/r/showmethebots/demos/i/40?refused=1" {
+	if rec := f.postForm("/r/showmethebots/demos/i/40/tried", f.form("action", "skipped", "back", "item")); !refusedTo(rec.Header().Get("Location"), "/r/showmethebots/demos/i/40") {
 		t.Errorf("a second press: %q", rec.Header().Get("Location"))
 	}
 	if tr, _ := f.store.Tryouts(ctx, f.repoID("demos")); tr[id].Outcome != memory.TryoutChecked {
@@ -121,7 +121,7 @@ func TestOnlyRecentShippedWorkWithSomethingToTryGetsACard(t *testing.T) {
 			repo = "other"
 		}
 		rec := f.postForm(fmt.Sprintf("/r/showmethebots/%s/i/%d/tried", repo, n), f.form("action", "checked"))
-		if rec.Header().Get("Location") != "/?refused=1" {
+		if !refusedTo(rec.Header().Get("Location"), "/") {
 			t.Errorf("#%d: a press with no card: %q", n, rec.Header().Get("Location"))
 		}
 	}
@@ -172,7 +172,7 @@ func TestAFinishedPlanGetsOneTryItCard(t *testing.T) {
 			t.Errorf("part #%d has a card of its own", n)
 		}
 	}
-	if rec := f.postForm("/r/showmethebots/demos/i/31/tried", f.form("action", "checked")); rec.Header().Get("Location") != "/?refused=1" {
+	if rec := f.postForm("/r/showmethebots/demos/i/31/tried", f.form("action", "checked")); !refusedTo(rec.Header().Get("Location"), "/") {
 		t.Errorf("a press on a part: %q", rec.Header().Get("Location"))
 	}
 	if rec := f.postForm("/r/showmethebots/demos/i/30/tried", f.form("action", "skipped")); rec.Header().Get("Location") != "/" {

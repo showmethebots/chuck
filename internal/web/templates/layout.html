@@ -53,6 +53,8 @@ says it changes, in its own words. */}}
 {{if .Passed}}<details class="passed"><summary>{{len .Passed}} passed</summary><ul class="checklist">{{range .Passed}}{{template "check" .}}{{end}}</ul></details>{{end}}
 {{with .RunURL}}<p class="more-link"><a href="{{.}}">Every result and its evidence</a></p>{{end}}
 </div>{{else if .Checked}}<p class="pr-line">{{.Checked}}{{with .RunURL}} · <a href="{{.}}">results</a>{{end}}</p>{{end}}
+{{with .Powers}}{{template "powers" .}}{{end}}
+{{with .Warden}}{{template "warden" .}}{{end}}
 <ul class="pr-facts">
 {{if .Builds}}<li>Builds <a href="/r/{{.Owner}}/{{.Name}}/i/{{.Builds}}">#{{.Builds}}</a>{{with .BuildsTitle}} {{.}}{{end}}</li>{{end}}
 {{with .Review}}<li>{{.}}{{with $.ReviewURL}} · <a href="{{.}}">read it</a>{{end}}</li>{{end}}
@@ -60,5 +62,24 @@ says it changes, in its own words. */}}
 </ul>
 {{if .Desc}}<div class="desc"><p class="kicker">What {{or .DescBy "the PR"}} says it changes</p>{{template "prose" (prose .Desc)}}</div>{{end}}
 </div>{{end}}
+{{/* powers is the powers check of a PR's head (#196): shadow, so it
+says what would need a yes and decides nothing. */}}
+{{define "powers"}}<div class="powers {{.Verdict}}"><p class="kicker">Powers check · shadow, decides nothing{{with .Head}} · at <span class="mono">{{.}}</span>{{end}}</p>
+<p class="powers-line">{{.Line}}</p>
+{{if .Open}}<ul class="checklist">{{range .Open}}{{template "power" .}}{{end}}</ul>{{end}}
+{{if .Kernel}}<details class="passed kernel"{{if not .Open}} open{{end}}><summary>{{len .Kernel}} kernel {{if eq (len .Kernel) 1}}file{{else}}files{{end}}</summary><ul class="checklist">{{range .Kernel}}{{template "power" .}}{{end}}</ul></details>{{end}}
+{{if .Inside}}<details class="passed"><summary>{{len .Inside}} inside the charter</summary><ul class="checklist">{{range .Inside}}{{template "power" .}}{{end}}</ul></details>{{end}}
+{{range .Notes}}<p class="powers-note">{{.}}</p>{{end}}
+</div>{{end}}
+{{/* warden is the warden's report on a change to the kernel (#200):
+shadow, so it says what the lane would do and does nothing. */}}
+{{define "warden"}}<div class="powers warden {{.Verdict}}"><p class="kicker">Warden · shadow, decides nothing{{with .Head}} · at <span class="mono">{{.}}</span>{{end}}</p>
+<p class="powers-line">{{.Line}}</p>
+{{with .Summary}}<p class="check-note">{{.}}</p>{{end}}
+{{if .Open}}<ul class="checklist">{{range .Open}}{{template "power" .}}{{end}}</ul>{{end}}
+{{if .Cleared}}<details class="passed"><summary>{{len .Cleared}} checked and cleared</summary><ul class="checklist">{{range .Cleared}}{{template "power" .}}{{end}}</ul></details>{{end}}
+{{range .Notes}}<p class="powers-note">{{.}}</p>{{end}}
+</div>{{end}}
+{{define "power"}}<li class="check {{.Mark}}"><p class="check-head"><span class="mark">{{.Label}}</span> <span class="mono">{{.What}}</span></p>{{if or .Where .Note}}<p class="check-note">{{.Note}}{{if and .Where .Note}} · {{end}}{{with .Where}}<span class="mono">{{.}}</span>{{end}}</p>{{end}}</li>{{end}}
 {{define "check"}}<li class="check {{.Mark}}"><p class="check-head"><span class="mark">{{.Label}}</span> <span class="mono">{{.Name}}</span></p>{{with .Text}}<p class="check-text">{{template "text" .}}</p>{{end}}{{with .Note}}<div class="check-note">{{template "prose" (prose .)}}</div>{{end}}</li>{{end}}
 {{define "when"}}{{.}}{{if ne . "just now"}} ago{{end}}{{end}}

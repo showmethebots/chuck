@@ -211,7 +211,12 @@ func (p *Pages) approveAsYou(w http.ResponseWriter, r *http.Request, rp memory.R
 		sess, _ := SessionFrom(r.Context())
 		p.Log.Info("dashboard action refused", "action", loop.ActionApprove, "repo", rp.Owner+"/"+rp.Name,
 			"number", it.Number, "login", sess.Login, "state", it.State)
-		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		note := movedOn(rp, it)
+		if rp.Enabled && p.auth != nil && it.Kind == memory.KindIssue && loop.State(it.State) == loop.StateAwaitingApproval {
+			note = refusal{Why: "Nothing changed: intake is writing this plan again, so its parts wait for it before they can be approved.",
+				Do: "Approve once intake reports on the plan."}
+		}
+		p.refuse(w, r, back, note)
 		return
 	}
 	p.auth.beginApproval(w, r, rp, []int{it.Number}, 0, back)
@@ -234,7 +239,12 @@ func (p *Pages) approveMergeAsYou(w http.ResponseWriter, r *http.Request, rp mem
 		sess, _ := SessionFrom(r.Context())
 		p.Log.Info("dashboard action refused", "action", loop.ActionApproveMerge, "repo", rp.Owner+"/"+rp.Name,
 			"number", it.Number, "login", sess.Login, "state", it.State)
-		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		note := movedOn(rp, it)
+		if rp.Enabled && loop.State(it.State) == loop.StateAwaitingMerge {
+			note = refusal{Why: "Nothing changed: the PR is no longer held on the head this page showed (a new push, or a new review).",
+				Do: "Read the card again and approve the head it shows now."}
+		}
+		p.refuse(w, r, back, note)
 		return
 	}
 	// The sign-in can take a while, and the PR can move on in it (a push,
@@ -358,7 +368,12 @@ func (p *Pages) approveAll(w http.ResponseWriter, r *http.Request, rp memory.Rep
 		sess, _ := SessionFrom(r.Context())
 		p.Log.Info("dashboard action refused", "action", actionApproveAll, "repo", rp.Owner+"/"+rp.Name,
 			"number", it.Number, "login", sess.Login, "state", it.State)
-		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		note := movedOn(rp, it)
+		if rp.Enabled {
+			note = refusal{Why: "Nothing changed: the issues waiting under this approach are not the list the page showed (one was approved, came back, or left it on GitHub).",
+				Do: "Check the list as it stands now and press Approve all again."}
+		}
+		p.refuse(w, r, back, note)
 		return
 	}
 	// Only when this press leaves nothing of it waiting: a held issue is
@@ -457,7 +472,7 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("an answer is 1 to %d characters", maxAnswer), http.StatusBadRequest)
 		return
 	}
-	ok, requeue, err := p.answerable(r.Context(), rp, it)
+	ok, requeue, why, err := p.answerable(r.Context(), rp, it)
 	if err != nil {
 		p.fail(w, r, err)
 		return
@@ -467,7 +482,15 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 		sess, _ := SessionFrom(r.Context())
 		p.Log.Info("dashboard action refused", "action", "answer", "repo", rp.Owner+"/"+rp.Name,
 			"number", it.Number, "login", sess.Login, "state", it.State)
-		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		note := movedOn(rp, it)
+		if rp.Enabled {
+			if why == "" {
+				why = "#" + strconv.Itoa(it.Number) + " is " + it.State + " now and is not waiting for an answer"
+			}
+			note = refusal{Why: "Nothing changed: " + why + ", so your answer was not sent and chuck did not keep it.",
+				Do: "Your browser's Back button may still have the text."}
+		}
+		p.refuse(w, r, back, note)
 		return
 	}
 	if asked != "" {
@@ -495,7 +518,7 @@ func (p *Pages) answer(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		ok2, requeue2, err := p.answerable(ctx, rp, now)
+		ok2, requeue2, _, err := p.answerable(ctx, rp, now)
 		if err != nil {
 			return err
 		}
@@ -548,7 +571,16 @@ func (p *Pages) sendBack(w http.ResponseWriter, r *http.Request) {
 		sess, _ := SessionFrom(r.Context())
 		p.Log.Info("dashboard action refused", "action", "send_back", "repo", rp.Owner+"/"+rp.Name,
 			"number", it.Number, "login", sess.Login, "state", it.State)
-		http.Redirect(w, r, back+"?refused=1", http.StatusSeeOther)
+		note := movedOn(rp, it)
+		if rp.Enabled {
+			state := it.State
+			if it.Builder == "" {
+				state += " with no builder"
+			}
+			note = refusal{Why: "Nothing changed: only a PR held for you that has a builder can be sent back, and #" + strconv.Itoa(it.Number) + " is " + state + ".",
+				Do: "Comment on the PR on GitHub instead, or close it out."}
+		}
+		p.refuse(w, r, back, note)
 		return
 	}
 	// The sign-in can take a while, and the PR can move on in it (a push,
@@ -646,25 +678,34 @@ func answerNotice(v string) string {
 // feedback on the whole plan (#169) while none of its parts is past
 // approval; a part of a plan intake is writing again takes nothing until
 // it is written.
-func (p *Pages) answerable(ctx context.Context, rp memory.Repo, it memory.Item) (ok, requeue bool, err error) {
+//
+// why, when it is not answerable but waits for approval, says why in a
+// clause for the refusal notice; otherwise it is empty.
+func (p *Pages) answerable(ctx context.Context, rp memory.Repo, it memory.Item) (ok, requeue bool, why string, err error) {
 	if !rp.Enabled || it.Kind != memory.KindIssue {
-		return false, false, nil
+		return false, false, "", nil
 	}
 	switch loop.State(it.State) {
 	case loop.StateAwaitingApproval:
 		items, err := p.Store.Items(ctx, rp.ID)
 		if err != nil {
-			return false, false, err
+			return false, false, "", err
 		}
 		b, err := p.briefer(ctx, rp.ID, items)
 		if err != nil {
-			return false, false, err
+			return false, false, "", err
 		}
-		return b.rereadOf(it) == 0 && (len(b.children(it)) == 0 || b.planOpen(it)), false, nil
+		switch {
+		case b.rereadOf(it) != 0:
+			return false, false, "intake is writing the plan this is part of again, so it takes answers once intake reports", nil
+		case len(b.children(it)) > 0 && !b.planOpen(it):
+			return false, false, "a part of this plan is already past approval, so the plan takes no more feedback", nil
+		}
+		return true, false, "", nil
 	case loop.StateNeedsHuman:
-		return it.EscalatedFrom == string(loop.StateIntake), true, nil
+		return it.EscalatedFrom == string(loop.StateIntake), true, "", nil
 	}
-	return false, false, nil
+	return false, false, "", nil
 }
 
 // answered applies an answer whose sign-in came back: the answer is on
@@ -759,7 +800,8 @@ func (p *Pages) intake(w http.ResponseWriter, r *http.Request) {
 	// would add an issue item that hides the PR's page.
 	switch _, err := p.Store.ItemByNumber(r.Context(), rp.ID, memory.KindPR, n); {
 	case err == nil:
-		http.Redirect(w, r, itemPath(rp, n)+"?refused=1", http.StatusSeeOther)
+		p.refuse(w, r, itemPath(rp, n), refusal{Why: "Nothing changed: #" + strconv.Itoa(n) + " is a PR in the loop, and intake starts only on an issue.",
+			Do: "Give the number of the issue the PR is for."})
 		return
 	case !errors.Is(err, memory.ErrNotFound):
 		p.fail(w, r, err)
@@ -777,6 +819,7 @@ func (p *Pages) press(w http.ResponseWriter, r *http.Request, rp memory.Repo, ki
 	sess, _ := SessionFrom(r.Context())
 	in.Actor, in.ActorID = sess.Login, sess.UserID
 	refused := !rp.Enabled
+	note := readOnly(rp)
 	if !refused {
 		res, err := p.Actions.Act(r.Context(), rp.ID, kind, number, in)
 		if err != nil {
@@ -788,14 +831,39 @@ func (p *Pages) press(w http.ResponseWriter, r *http.Request, rp memory.Repo, ki
 		refused = len(res.Changes) == 0 && len(res.Effects) == 0
 		p.Log.Info("dashboard action", "action", in.Action, "repo", rp.Owner+"/"+rp.Name, "number", number,
 			"login", sess.Login, "refused", refused, "reason", res.Reason)
+		if refused {
+			note = p.explainPress(r, rp, kind, number, res.Reason)
+		}
 	} else {
 		p.Log.Info("dashboard action refused: repo is read-only", "action", in.Action,
 			"repo", rp.Owner+"/"+rp.Name, "login", sess.Login)
 	}
 	if refused {
-		back += "?refused=1"
+		p.refuse(w, r, back, note)
+		return
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// explainPress is explain for a press the loop refused. The repo's items
+// are read only to name what holds the slots at a WIP limit, and a failed
+// read leaves them unnamed rather than failing the page.
+func (p *Pages) explainPress(r *http.Request, rp memory.Repo, kind string, number int, reason string) refusal {
+	var items []memory.Item
+	var it *memory.Item
+	if reWIP.MatchString(reason) {
+		all, err := p.Store.Items(r.Context(), rp.ID)
+		if err != nil {
+			p.Log.Warn("refused press: items not read", "repo", rp.Owner+"/"+rp.Name, "err", err)
+		}
+		items = all
+		for i := range all {
+			if all[i].Kind == kind && all[i].Number == number {
+				it = &all[i]
+			}
+		}
+	}
+	return explain(reason, rp, it, items)
 }
 
 func repoPath(rp memory.Repo) string {

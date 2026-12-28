@@ -103,7 +103,7 @@ func TestApproveRefusals(t *testing.T) {
 		f, act := newActionsFixture(t)
 		f.seed()
 		rec := f.postForm("/r/showmethebots/demos/i/8/act", f.form("action", "approve"))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/r/showmethebots/demos/i/8?refused=1" {
+		if rec.Code != http.StatusSeeOther || !refusedTo(rec.Header().Get("Location"), "/r/showmethebots/demos/i/8") {
 			t.Fatalf("approve on a ready item: %d %q", rec.Code, rec.Header().Get("Location"))
 		}
 		if cookieNamed(rec, stepUpCookie) != nil || len(act.calls()) != 0 {

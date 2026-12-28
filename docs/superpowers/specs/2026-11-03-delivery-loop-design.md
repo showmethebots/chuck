@@ -247,9 +247,32 @@ deploy-dev) and `closed` (abandoned). Terminal: `done`, `closed`. `in-pr`
 means the issue follows its PR. `building` means a builder is assigned and
 chuck waits for its handoff; chuck launches nothing for it.
 
-Active states, which count against `wip_limit`: `building`, `review`,
-`changes-requested`, `merging`, `merged`, `validating`, `promoting`.
+Active states: `building`, `review`, `changes-requested`, `merging`,
+`merged`, `validating`, `promoting`. Only the work before the merge,
+`building`, `review`, `changes-requested` and `merging`, counts against
+`wip_limit` (#193): a merged PR being deployed to dev, checked there or
+promoted takes no slot, so the next item is built and reviewed meanwhile.
 `unstaffed` is not active: it waits for a builder, not for a slot.
+
+Merges take turns on dev instead (#193). A PR is on dev in `merged`,
+`validating` or `promoting`, or in `merging` once chuck has approved its
+head (GitHub can merge it at any time). While another PR is on dev, a PR
+that would be approved moves to `merging` with `chuck/loop` pending,
+"waiting for #N to finish on dev", and no auto-merge. Each tick with no PR
+on dev approves the PR that has waited longest, on the head and bases its
+review saw. So one merge at a time lands
+on dev: each check tests its own merge, and no merge's deploy cancels
+another's. A merge-only repo has no dev and never waits. A wait counts
+toward `stale_hours` like any `merging`, and leaving `merging` while it
+waits fails `chuck/loop` on the waited head as it would an approval. A
+wait that came from a clean review, not a human's approval, has the holds
+that can change since the review (risk paths against the current
+`loop.json`, `auto_merge`, a failed check on the head) checked again
+before it is approved; if one holds now, it goes to `awaiting-merge` with
+`chuck/loop` pending naming it, as a fresh review would. A Re-queue back
+to `merged`, `validating` or `promoting` (Check it again) takes a turn the
+same way: while another PR is on dev it is refused, "waiting for #N to
+finish on dev".
 
 ### Transition table
 
@@ -280,7 +303,7 @@ them. Every row below applies to every repo.
 | verdict review `posted`, `findings_count` > 0, a comment that is not clean | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
 | verdict review `posted`, `findings_count` > 0, no comment (empty `comment_url`, as `pr-review` at a stop condition with nothing High) | `review`, `reviewed_sha` = head | as `findings_count` = 0, held: the builder has nothing to fix ("the review posted no comment of its own") |
 | verdict review `posted`, `findings_count` > 0, comment says "No issues found at" the head | `review`, `reviewed_sha` = head | as `findings_count` = 0, held: the builder has nothing to fix, so the count is a hold ("the review counted N findings its comment does not list"). The prompt counts only findings that cleared `pr-review`'s confidence bar (any withheld at a stop condition included), so a clean comment normally comes with 0 |
-| verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, nothing holds it (see "Who can merge") | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
+| verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, nothing holds it (see "Who can merge") | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR); while another PR is on dev, `chuck/loop` pending instead (see "States") |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, something holds it | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval: " and each hold) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base is not the default branch or not `runs.base_ref` | → `changes-requested`, convert PR to draft (`needs-human` with no builder); no `chuck/loop` status |
 | verdict review `posted` | `review`, head moved since launch | → `changes-requested`, convert PR to draft |
@@ -292,7 +315,7 @@ them. Every row below applies to every repo.
 | `pull_request.synchronize` by any other sender | `review`, `awaiting-merge`, `merging` | → `needs-human`, "pushed by someone other than the builder or a human", disable auto-merge; no `chuck/loop` status on the new head. From `merging` the pushed head is remembered, so a later signed push by the builder or a human resolves the hold through a handoff or a review, never by restoring the withdrawn approval |
 | any push or base change above | `awaiting-merge` or `needs-human`, and the repo is at `wip_limit` | cleanup is immediate (disable auto-merge, convert to draft), but the item goes to `needs-human` instead of taking an active slot; a human re-queues it when one frees |
 | `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge`, `merging`; live base differs from the accepted base | → `changes-requested`, convert PR to draft, disable auto-merge; from `merging`, fail `chuck/loop` on the approved commit |
-| `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge`, PR open, approval for the head sha, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
+| `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge`, PR open, approval for the head sha, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR); while another PR is on dev, `chuck/loop` pending instead |
 | the same approval | `awaiting-merge`, approval for the head sha, head = reviewed sha, base is not the default branch or not `runs.base_ref` (a missed `edited` delivery) | → `changes-requested`, convert PR to draft; no `chuck/loop` status |
 | `pull_request.closed` merged | `merging` | → `merged` |
 | `pull_request.closed` merged | `merging`, merge-only repo (`loop.json` has no `deploy` or `validate`) | PR and issue → `done`, keeping the approval; no deploy, validation, promotion or ratchet |
@@ -309,9 +332,11 @@ them. Every row below applies to every repo.
 | tick, or a merge into the default branch (#172), with GitHub reporting the PR conflicts with its base (`mergeable` false, `mergeable_state` `dirty`) | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge, destroy an open review run, and a `conflict_comment` naming the builder, the base and the head; from `merging`, fail `chuck/loop` on the approved commit; from `awaiting-merge` at the WIP limit, or with no builder, → `needs-human`. `mergeable` null (GitHub has not worked it out) and every other `mergeable_state` (`blocked`, `behind`, `unstable`, `clean`) change nothing |
 | tick | `building` or `changes-requested` older than `stale_hours`, `nudged_at` unset | stays; mention the builder, set `nudged_at` |
 | tick | `building` or `changes-requested`, `nudged_at` older than `stale_hours` | → `needs-human` |
+| tick | `merging` waiting for its turn on dev, no other PR on dev, PR open and not a draft, head = reviewed sha, base = default branch = `runs.base_ref`; for a wait from a clean review, nothing holds it now (risk paths, `auto_merge`, a failed check) | stays; `chuck/loop` success on the head, enable auto-merge (#193) |
+| tick | the same, a wait from a clean review, and one of those holds it now | → `awaiting-merge`, withdraw (fails the waited head), `chuck/loop` pending naming the holds |
 | tick | any other active state older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
-| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
+| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room when it goes back to a state that holds a slot (so Check it again on a merged PR, back to `validating`, never waits for one, #189; it waits for its turn on dev instead, #193) | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
 | anything else | | no transition; reason on the webhook row |
@@ -803,7 +828,8 @@ one input token per 4 bytes of its body, at the dearest listed price.
 So cutting a call short never makes it free. A credential a prompt-injected worker exfiltrates is
 therefore the run token, which stops working at the verdict. The proxy
 is a `httputil.ReverseProxy` with streaming on; with `wip_limit: 1` the
-traffic is one session's. The run page shows requests and tokens through
+traffic is at most one review session's and, since merges take turns on
+dev (#193), one validate session's, besides any intake runs. The run page shows requests and tokens through
 the proxy.
 
 ### Trusted text
@@ -965,7 +991,14 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
   address or an IPv6 /64) and 60 a minute overall, counted once the state
   matches its cookie.
 - The transition table refuses an action that does not apply to the
-  current state, so a stale page can never double-launch.
+  current state, so a stale page can never double-launch. The page the
+  press returns to says why in words and what to do instead (#189): the
+  notice is worked out from the refusal when it happens and held in
+  memory for 15 minutes for the person who pressed, under a random token
+  the redirect carries (`?refused=<token>`, at most 256 held). The URL
+  carries no text, so no link can put words on chuck's page; an unknown,
+  expired or someone else's token shows the plain notice. At a WIP limit
+  it names the items holding the slots.
 - Evidence is worker-supplied content from a browser that ran the PR's
   own code, so chuck never trusts `evidence.content_type`. It sniffs the
   bytes and serves inline only `image/png`, `image/jpeg`, `image/webp`
@@ -1088,6 +1121,143 @@ secrets). Strict decoding, every error reported at once, as today.
 
 A JSON Schema ships in chuck and is vendored to consumers. A repo whose
 file fails to decode shows as "config invalid" and launches nothing.
+
+### `.claude/charter.md` (per repo, a risk path; shadow, #196)
+
+A repo's charter is a page of prose for people and exactly one fenced
+block with the info string `charter`, strict YAML, for chuck:
+
+```charter
+version: 1
+hosts: [api.resend.com, "*.notify.windows.com"]  # outbound hosts the code may call
+frames: [prs.example.com]       # hosts the CSP may frame or load
+env: [DB, RESEND_KEY]           # secrets and bindings it may read; plain config vars need no entry
+scopes: ["read:user"]           # OAuth scopes and permissions it may ask for
+dependencies: [hono, "@cloudflare/*"]  # packages it may add; a trailing * is a prefix
+install_scripts: [esbuild]      # packages allowed to run install scripts
+sends: [webpush, webhook]       # providers it may send or charge through
+triggers: ["* * * * *"]         # crons and routes it may have
+kernel: ["test/charter/**"]     # more files that count as the referee, beyond .claude/** and .github/**
+min_age_days: 14                # parsed; not checked yet
+```
+
+Each tick, for every open PR whose current head has no report against the
+charter on the default branch, chuck reads the PR's files and patches and
+each manifest (`package.json`, `go.mod`, `requirements.txt`,
+`wrangler.json(c)`) whole at the merge base (what the patches are against)
+and the head, and `internal/powers` lists what the change can newly do: a
+new outbound host or CSP host, a new secret or binding read, a scope, a
+dependency or install script (an `npm:` alias names the package it
+installs), a `package.json` script, `overrides`, `resolutions` or `browser`
+entry added, changed or removed, a migration that loses or writes data, a
+way to send or charge, a cron or route, an edit to kernel files, and any
+file it could not read. Comment lines are skipped, by the comment styles
+of the file's language, on both sides of the diff.
+
+A migration's statements are judged in order. It loses or writes data
+when it drops, renames, empties or deletes from a table, rewrites or
+writes rows (`UPDATE`, `INSERT`, `REPLACE`, or a `WITH` that does one) of a
+table it did not create fresh earlier in the file (`IF NOT EXISTS` is not
+fresh), or adds a trigger. A SQLite table rebuild loses nothing only when
+it creates the new table, copies exactly `INSERT INTO new SELECT * FROM
+old` with nothing after, drops the old and renames the new to the old
+name, with no other write to the new table; one that copies a column list
+is how SQLite drops a column, so it is named to check.
+
+Each finding is inside the charter or not. Never inside: a migration that
+loses or writes data, a script or pin change, code from outside the
+registry (a git, URL or file spec, a `go.mod` replace, new or pointed
+elsewhere), the repo's own install script, a kernel edit and an unread
+file. A read that fails saves no report, so the next tick tries again; a
+manifest over what GitHub returns inline (1 MB), or that is not a plain
+file, is not fetched and is named unread, as is a lockfile the scan reads
+for install scripts when GitHub leaves out its diff. A finding's name and
+file are shown only when every character is one its kind allows (a host,
+a package name, a path of printable ASCII); anything else shows as "a name
+chuck will not show". A report keeps at most 200 findings and counts the
+rest. The verdict is `inside`, `outside`, `kernel` (only kernel files are
+outside: a builder habit, shown apart), `no-charter` or `bad-charter`. The
+report is stored per head and shown on the PR's card and page. Nothing
+decides from it: the gate is still risk paths and reviews until a change
+to the gate says otherwise.
+
+### The warden (shadow, #200)
+
+The kernel is the set of files that check every other change: `.claude/**`,
+`.github/**`, `CODEOWNERS`, `AGENTS.md`, `CLAUDE.md` and whatever the
+charter's `kernel` list adds. Today a change to it waits for a person. The
+warden is the check meant to replace that wait. It runs in shadow: every
+ten minutes, in a loop that never takes the engine's lock, it judges each
+open PR in the loop that changes the kernel and has no report for its head,
+base branch and charter, stores the report (`warden` table) and shows it on
+the PR's card and page. A PR that moves while its files are read is not
+saved, and one whose new head leaves the kernel alone shows no report.
+
+1. **Rules in code** (`warden.Check`) compare each changed kernel file
+   whole at the merge base and the head. A file that becomes kernel, or
+   another kind of kernel file, by being moved or copied there is judged as
+   a new one, never as unchanged. A finding is one of four levels.
+   *Refuse*: a check is plainly weaker (a job or step may now fail, an
+   environment or owner is dropped, a risk path is gone, `loop.json` or the
+   charter no longer parses, an action is not pinned to a commit or a
+   container to a digest, a workflow gains a trigger outsiders can fire with secrets, an outsider's
+   text goes into a shell command, a kernel test is deleted, skipped or run
+   alone, a file moves out of the kernel, a line holds hidden characters).
+   *Person*: a power nobody granted (what the powers check finds in a
+   kernel file that the charter does not grant, a wider workflow token, a
+   new workflow secret, a builder, an egress host, `auto_merge`, or any
+   change to the charter's block).
+   *Unread*: chuck could not read or parse something (a workflow with a key
+   that is not a string or is given twice, or over 20,000 keys and values, 256 KB of text or
+   20 levels with its aliases written out, counts, and so does any file with
+   rules of its own over 256 KB, files moved into the kernel past 256 KB
+   together, a change's kernel files past 8 MB, or its diffs past 2 MB),
+   GitHub shows no diff for a kernel file, a test or a runner's settings, or
+   there are more than 40 questions or 60 kernel files.
+   The rules run in a process of their own (`internal/wardenproc`), which
+   gets the change on its standard input, no environment, 256 MB and two
+   minutes. A change that uses those up is unread, and chuck goes on.
+   *Ask*: everything code can see but not judge (any workflow or job key
+   that changed, a new workflow, action, job, step or trigger, an outsider's
+   text or a computed value handed on to where it may run, a loop setting, an
+   added ownership rule, the charter's prose, agent settings, what a test
+   runner looks at, a test that is renamed or can end its whole run, a setting that says who gets in).
+   One more question always names every changed kernel file and asks whether
+   any of them, read whole, drops or softens a check: a question about one
+   line never stands in for the rest of its file.
+   A new power in any other file is the powers check's to judge,
+   on its own report, so ordinary code never waits for a person because it
+   came with a kernel change.
+2. **The reviewer** runs only when nothing was refused or unread. It is an
+   OpenAI model (`warden` in `config/chuck.yaml`), because every builder and
+   chuck's own reviewer run on Claude. It gets one call with no tools: a
+   fixed brief, the diff, the charter, and the kernel files as they were,
+   as JSON marked as data, with the questions. It never gets the issue, the
+   PR's title or text, or a comment. The diff of a kernel file, and of any
+   file a question is about, is never cut (over 200 KB in all, the change is
+   undecided); what else does not fit is left out by name. It must answer every question once, in a
+   strict schema.
+3. **The verdict.** `refuse` when a rule refused or the reviewer says
+   anything is weaker: the lane would send it back to the builder.
+   `undecided` when anything was unread, unanswered, unsure, over the cap or
+   failed: the lane would hold it. `person` when it needs a new power, the
+   one question a person is for. `pass` otherwise: the lane would merge it.
+   The reviewer can add to what the rules found, never clear it.
+4. **After the merge**, chuck records whether a check run on the merge
+   commit failed (red; green once all have passed half an hour later;
+   unknown when one was cancelled or never finished): red is the change the lane would have reverted. It reverts nothing.
+
+A call is recorded at the most it can cost (a token for every byte sent and
+the whole output allowance) before it is sent, and corrected
+from the usage OpenAI reports, under `warden.monthly_usd`. A failed one is
+tried again after an hour, at most three paid calls for a head. Without
+`OPENAI_API_KEY` the reviewer is off and every verdict that needs it is
+`undecided`.
+
+Deciding anything from it is a later change to the gate, which also needs a
+GitHub App of its own (so no builder, worker or chuck itself can set its
+status), a ruleset that requires that status, and code ownership of
+`.claude/**` and `.github/**` moved off a person.
 
 ## Failure handling
 

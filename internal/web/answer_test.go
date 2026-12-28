@@ -160,8 +160,19 @@ func TestAnswerRefusals(t *testing.T) {
 		{"a long answer", "/r/showmethebots/demos/i/31/answer", strings.Repeat("é", maxAnswer+1), http.StatusBadRequest, ""},
 	} {
 		rec := f.postForm(c.path, f.form("answer", c.text, "back", "home"))
-		if rec.Code != c.code || rec.Header().Get("Location") != c.loc {
+		if rec.Code != c.code || !sameLoc(rec.Header().Get("Location"), c.loc) {
 			t.Errorf("%s: %d %q", c.name, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	// The notice says why, and that the answer was not kept.
+	for path, why := range map[string]string{
+		"/r/showmethebots/demos/i/30/answer": "a part of this plan is already past approval",
+		"/r/showmethebots/demos/i/8/answer":  "#8 is ready now and is not waiting for an answer",
+		"/r/showmethebots/other/i/41/answer": "loop is off for showmethebots/other",
+	} {
+		loc := f.postForm(path, f.form("answer", "x", "back", "home")).Header().Get("Location")
+		if b := f.get(loc).Body.String(); !strings.Contains(b, why) || (!strings.Contains(path, "other") && !strings.Contains(b, "did not keep it")) {
+			t.Errorf("%s: notice does not say %q", path, why)
 		}
 	}
 	// A part of a plan and an issue intake asked about both take one; the
@@ -235,11 +246,11 @@ func TestAPlanBeingWrittenAgainAsksNothing(t *testing.T) {
 			t.Errorf("%s: the repo page offers to approve a part", when)
 		}
 		rec := f.postForm("/r/showmethebots/demos/i/31/act", f.form("action", "approve"))
-		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/r/showmethebots/demos/i/31?refused=1" {
+		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !refusedTo(loc, "/r/showmethebots/demos/i/31") {
 			t.Errorf("%s: approving a part: %d %q", when, rec.Code, loc)
 		}
 		rec = f.postForm("/r/showmethebots/demos/i/30/act", f.form("action", "approve_all", "numbers", "33,31"))
-		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !strings.HasSuffix(loc, "refused=1") {
+		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !strings.Contains(loc, "?refused=") {
 			t.Errorf("%s: Approve all: %d %q", when, rec.Code, loc)
 		}
 		if sc, _, _, _ := f.pressAnswer(31, "x"); sc != nil {

@@ -241,7 +241,7 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 		month += s.USD
 	}
 	p.render(w, r, "home", "chuck", map[string]any{"Box": box, "Tab": tab, "Spend": month,
-		"Refused": r.URL.Query().Has("refused"), "NotApproved": r.URL.Query().Get("approval") == "failed",
+		"Refused": p.refusedNotice(r), "NotApproved": r.URL.Query().Get("approval") == "failed",
 		"Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
@@ -504,6 +504,13 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 	v, hasIntake := b.intake[it.ID]
 	if it.Kind == memory.KindPR {
 		pv := prViewOf(rp, it, issues, runs)
+		var err error
+		if pv.Powers, err = p.powersOf(ctx, it); err != nil {
+			return c, err
+		}
+		if pv.Warden, err = p.wardenOf(ctx, it); err != nil {
+			return c, err
+		}
 		c.PR = &pv
 		if it.IssueNumber != 0 {
 			c.Ref = fmt.Sprintf("PR %d for #%d", it.Number, it.IssueNumber)
