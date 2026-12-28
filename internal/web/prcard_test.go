@@ -181,3 +181,29 @@ func TestPRStatusNeverClaimsWhatItDidNotSee(t *testing.T) {
 		t.Errorf("held why = %q", why)
 	}
 }
+
+// After Check it again, a rerun that ends with no verdict answers for the
+// PR: the card says it did not finish and shows none of the older run's
+// rows (round 2 of #185's review).
+func TestAnUnfinishedRerunIsNotTheOldRun(t *testing.T) {
+	rp := memory.Repo{Owner: "o", Name: "r"}
+	it := memory.Item{Number: 76, State: string(loop.StateNeedsHuman), EscalatedFrom: string(loop.StateValidating)}
+	old, _ := json.Marshal(loop.ValidateVerdict{Outcome: "undetermined", Criteria: []loop.Check{{ID: "AC-5", Result: "undetermined"}}})
+	runs := []memory.Run{
+		{ID: 1, Stage: "validate", Status: memory.RunFinished, VerdictJSON: string(old)},
+		{ID: 2, Stage: "validate", Status: memory.RunTimedOut},
+	}
+	v := prViewOf(rp, it, nil, runs)
+	if len(v.Checks) != 0 || !v.Unfinished || v.RunURL != "/r/o/r/runs/2" {
+		t.Fatalf("view = %+v", v)
+	}
+	why, _ := prStatus(it, "validate failed: timed out", v)
+	if why != "It merged, but chuck's check after the merge did not finish: validate failed: timed out" {
+		t.Errorf("why = %q", why)
+	}
+	// A rerun still going shows nothing yet, never the older rows.
+	runs[1].Status = memory.RunRunning
+	if v := prViewOf(rp, it, nil, runs); len(v.Checks) != 0 || v.Unfinished || v.Checked != "" {
+		t.Errorf("running view = %+v", v)
+	}
+}

@@ -38,9 +38,12 @@ type prView struct {
 	// Checked is one line on the newest finished validate run, and Checks
 	// its criteria and regressions that did not pass, then those that did.
 	Checked string
-	Checks  []checkRow
-	Passed  []checkRow
-	RunURL  string // that run's page, with its evidence and whole verdict
+	// Unfinished is set when the newest validate run ended with no
+	// verdict, so Checks is empty rather than an older run's.
+	Unfinished bool
+	Checks     []checkRow
+	Passed     []checkRow
+	RunURL     string // that run's page, with its evidence and whole verdict
 	// DescBy is whose words Desc is: the builder's name, or "".
 	DescBy string
 	Desc   string
@@ -72,6 +75,21 @@ func criteriaText(body string) map[string]string {
 		}
 	}
 	return out
+}
+
+// newestRun is the newest run of stage, whatever its status.
+func newestRun(runs []memory.Run, stage config.Stage) (memory.Run, bool) {
+	var best *memory.Run
+	for i := range runs {
+		r := &runs[i]
+		if r.Stage == string(stage) && (best == nil || r.ID > best.ID) {
+			best = r
+		}
+	}
+	if best == nil {
+		return memory.Run{}, false
+	}
+	return *best, true
 }
 
 // newestVerdict decodes into v the verdict of the newest run of stage
@@ -123,9 +141,21 @@ func prViewOf(rp memory.Repo, it memory.Item, issues map[int]memory.Item, runs [
 		}
 	}
 	var vv loop.ValidateVerdict
-	if run, ok := newestVerdict(runs, config.StageValidate, &vv); ok {
-		v.RunURL = fmt.Sprintf("/r/%s/%s/runs/%d", rp.Owner, rp.Name, run.ID)
-		v.Checked, v.Checks, v.Passed = checksOf(&vv, issue)
+	// The newest validate run answers for the PR, so an older run's rows
+	// never stand in for one that ended without a verdict (timed out,
+	// lost its Machine, sent one that was refused) or is still going.
+	if run, ok := newestRun(runs, config.StageValidate); ok {
+		switch {
+		case run.VerdictJSON != "":
+			if json.Unmarshal([]byte(run.VerdictJSON), &vv) == nil {
+				v.RunURL = fmt.Sprintf("/r/%s/%s/runs/%d", rp.Owner, rp.Name, run.ID)
+				v.Checked, v.Checks, v.Passed = checksOf(&vv, issue)
+			}
+		case run.Status != memory.RunLaunching && run.Status != memory.RunRunning:
+			v.RunURL = fmt.Sprintf("/r/%s/%s/runs/%d", rp.Owner, rp.Name, run.ID)
+			v.Checked = "chuck's newest check after merge did not finish"
+			v.Unfinished = true
+		}
 	}
 	if it.Builder != "" {
 		v.DescBy = it.Builder
@@ -266,6 +296,12 @@ func prStatus(it memory.Item, reason string, v prView) (why string, holds []stri
 		return lead + ".", nil
 	case loop.StateNeedsHuman:
 		from := it.EscalatedFrom
+		if (from == string(loop.StateValidating) || from == string(loop.StatePromoting)) && v.Unfinished {
+			if reason == "" {
+				return "It merged, but chuck's check after the merge did not finish.", nil
+			}
+			return "It merged, but chuck's check after the merge did not finish: " + reason, nil
+		}
 		if (from == string(loop.StateValidating) || from == string(loop.StatePromoting)) && v.Checked != "" {
 			if n := len(v.Checks); n > 0 {
 				return fmt.Sprintf("It merged. Checking it after the merge, chuck could not confirm %s, so it stopped for you. Each one is below.", plural(n, "thing")), nil
