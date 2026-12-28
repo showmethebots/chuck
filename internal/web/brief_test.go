@@ -104,7 +104,7 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 	}
 	body := f.get("/r/showmethebots/demos/i/50").Body.String()
 	// A PR's page says what the PR is (#185), not its issue's plan.
-	for _, want := range []string{"chuck will not merge it on its own: held: risk path", "chuck&#39;s review: 3 findings",
+	for _, want := range []string{"chuck will not merge it on its own: held: risk path", "chuck&#39;s review counted 3 findings",
 		`Builds <a href="/r/showmethebots/demos/i/20">#20</a> First half`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("held PR: missing %q", want)

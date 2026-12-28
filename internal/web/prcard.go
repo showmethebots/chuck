@@ -105,9 +105,12 @@ func prViewOf(rp memory.Repo, it memory.Item, issues map[int]memory.Item, runs [
 	}
 	var r loop.ReviewVerdict
 	if _, ok := newestVerdict(runs, config.StageReview, &r); ok && r.Outcome == "posted" {
-		v.Review = "chuck's review: clean"
+		// Worded from the count alone: a zero count is not a clean
+		// review (loop.holds holds one whose comment does not say so),
+		// so the card never calls it clean.
+		v.Review = "chuck's review counted no findings"
 		if r.FindingsCount > 0 {
-			v.Review = "chuck's review: " + plural(r.FindingsCount, "finding")
+			v.Review = "chuck's review counted " + plural(r.FindingsCount, "finding")
 		}
 		if sha := shortSHA(r.ReviewedSHA); sha != "" {
 			v.Review += " at " + sha
@@ -254,9 +257,6 @@ func prStatus(it memory.Item, reason string, v prView) (why string, holds []stri
 	case loop.StateAwaitingMerge:
 		hs := holdsOf(clip(detailClip, reason))
 		lead := "chuck will not merge it on its own"
-		if strings.HasPrefix(v.Review, "chuck's review: clean") {
-			lead = "Reviewed clean, but chuck will not merge it on its own"
-		}
 		switch {
 		case hs != nil:
 			return lead + ". It needs you because:", hs
@@ -270,7 +270,13 @@ func prStatus(it memory.Item, reason string, v prView) (why string, holds []stri
 			if n := len(v.Checks); n > 0 {
 				return fmt.Sprintf("It merged. Checking it after the merge, chuck could not confirm %s, so it stopped for you. Each one is below.", plural(n, "thing")), nil
 			}
-			return "It merged and its checks passed, but chuck stopped: " + reason, nil
+			// No row failed, but the reason may name what was never
+			// reported (a smoke flow, the e2e suite, the deployed sha),
+			// so this never says the checks passed.
+			if reason == "" {
+				return "It merged and chuck checked it, then stopped for you.", nil
+			}
+			return "It merged, but chuck stopped after checking it: " + reason, nil
 		}
 		if reason == "" {
 			return "chuck stopped and needs you.", nil

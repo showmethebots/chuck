@@ -94,7 +94,7 @@ func TestAPRCardSaysWhatThePRIs(t *testing.T) {
 			"GET /healthz on dev answers 200 with the deployed commit", "dev answered 401 &lt;script&gt;",
 			"5 passed</summary>",
 			`Builds <a href="/r/showmethebots/docket/i/37">#37</a> Tell a receiver when an answer is undone`,
-			"chuck&#39;s review: clean at c659672",
+			"chuck&#39;s review counted no findings at c659672",
 			`<a href="https://github.com/showmethebots/docket/pull/76#issuecomment-99">read it</a>`,
 			"&#43;452 −83 · 13 files · 11 commits",
 			"What the PR says it changes", `<p class="ph">What changed</p>`, "<strong>Where it goes:</strong>",
@@ -161,5 +161,23 @@ func TestTidyDescAndHeadings(t *testing.T) {
 	}
 	if s := spans("a **b** `**c**` **d"); len(s) != 5 || !s[1].Bold || s[1].Text != "b" || !s[3].Code || s[4].Text != " **d" {
 		t.Errorf("spans: %+v", s)
+	}
+}
+
+// A PR stopped after validation with no failed row was stopped for
+// something no row shows (a smoke flow or the e2e suite not reported, the
+// deployed sha not the tested one), so its card never says the checks
+// passed, and a zero-count review is never called clean.
+func TestPRStatusNeverClaimsWhatItDidNotSee(t *testing.T) {
+	it := memory.Item{State: string(loop.StateNeedsHuman), EscalatedFrom: string(loop.StateValidating)}
+	v := prView{Checked: "chuck's checks after merge: 2 passed"}
+	why, _ := prStatus(it, "smoke flow login not reported", v)
+	if strings.Contains(why, "passed") || !strings.HasPrefix(why, "It merged, but chuck stopped after checking it: smoke flow login not reported") {
+		t.Errorf("why = %q", why)
+	}
+	held := memory.Item{State: string(loop.StateAwaitingMerge)}
+	why, _ = prStatus(held, "the review posted no comment of its own", prView{Review: "chuck's review counted no findings at abc1234"})
+	if strings.Contains(strings.ToLower(why), "clean") {
+		t.Errorf("held why = %q", why)
 	}
 }
