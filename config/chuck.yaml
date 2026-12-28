@@ -93,5 +93,20 @@ spend:
       cache_write: 0.20
       cache_read: 0.01
 
+# The warden's reviewer (#200): it judges changes to the kernel (rules, CI,
+# gates, the charter) in shadow, from a different model family than the one
+# that wrote them. Off until OPENAI_API_KEY is set. USD per million tokens,
+# from https://developers.openai.com/api/docs/pricing on 2026-12-28, for
+# prompts up to 272,000 tokens, which the warden's never reach.
+warden:
+  model: gpt-6.3-astra
+  effort: medium
+  monthly_usd: 20
+  price:
+    input: 8
+    output: 40
+    cache_write: 10
+    cache_read: 0.40
+
 tick: 30m
 webhook_retention: 720h

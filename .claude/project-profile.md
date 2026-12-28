@@ -106,7 +106,11 @@ make skills-check
   together.
 - The powers check (`internal/powers`) is shadow. A change that lets its
   report reach `loop.Transition`, a status, a label or a prompt is a
-  change to the merge gate, and is reviewed as one.
+  change to the merge gate, and is reviewed as one. The warden
+  (`internal/warden`) is the same. In it, check too that a rule cannot be
+  dodged by writing the same thing another way, that nothing unread or
+  unanswered can become `pass`, and that no prose (an issue, a PR's title
+  or text, a comment) can reach its prompt.
 
 ## Not findings
 
@@ -310,7 +314,13 @@ from `github.StagePermissions` (never `statuses`, read-only for validate).
 chuck's outbound calls gain `api.anthropic.com` through the Claude proxy
 (only `POST /v1/messages` and `count_tokens`, with chuck's Claude credential
 swapped in for the run token, which never leaves chuck), and Fly's Machines API, with an API token scoped to
-the workers app (`FLY_WORKERS_API_TOKEN`), which never reaches a worker. Workers run
+the workers app (`FLY_WORKERS_API_TOKEN`), which never reaches a worker.
+With `OPENAI_API_KEY` set, the warden (#200) also calls `api.openai.com`
+(`internal/openai`: `POST /v1/responses`, no redirect followed, no tools,
+nothing stored there) with the diff, the charter and kernel files of a PR
+that changes the kernel, so a private repo's code goes to OpenAI. The diff
+is untrusted text in that prompt; the model has no tools, so an injection
+can bend only the warden's verdict, which decides nothing. Workers run
 model-driven code, so `chuck-workers` lives on its own Fly network, not
 the organization's default one: on the default network a worker could
 reach chuck directly, skipping the proxy and `Fly-Client-IP`, and every
@@ -342,6 +352,9 @@ in the spec's "Identities", "Who can merge", "The Claude proxy" and
 | `internal/setupapp/**` | auth-session, authorization, secrets, client-data |
 | `internal/memory/**` | client-data |
 | `internal/powers/**` | client-data, supply-chain |
+| `internal/warden/**` | authorization, client-data, supply-chain |
+| `internal/wardenproc/**` | secrets, client-data |
+| `internal/openai/**` | secrets, client-data |
 | `internal/loop/**` | authorization, client-data |
 | `internal/engine/**` | authorization, client-data, secrets |
 | `internal/doctor/**` | authorization, secrets |
@@ -404,7 +417,8 @@ Real secrets live in two places only: Fly app secrets and the GitHub
 `BUCKET_NAME` and the `AWS_*` Tigris credentials, plus
 `GITHUB_APP_WEBHOOK_SECRET` (`docs/phase-0-human-steps.md` section 1) and
 `ANTHROPIC_API_KEY`, which the retired shadow phase set with `fly secrets
-set` and which is kept for the loop's Claude proxy. With the loop off, chuck
+set` and which is kept for the loop's Claude proxy, and, only when the
+warden's reviewer is wanted, `OPENAI_API_KEY`. With the loop off, chuck
 reads only the webhook secret; turning it on means setting every
 reference in `config/chuck.yaml` outside `setup_app`. The stale Slack secrets are unset by
 `docs/phase-0-human-steps.md` section 5. The loop's secrets are listed in
