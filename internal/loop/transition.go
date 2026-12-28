@@ -1327,7 +1327,12 @@ func (t *txn) requeue(item *Item) {
 	if to == StateMerging {
 		to = StateAwaitingMerge
 	}
-	if to.Active() && t.active >= t.cfg.WIPLimit {
+	// Checking a merged PR again (#189) is not new work: its code is on
+	// the default branch, nothing is built and no builder is involved, so
+	// it needs no free slot. Once it moves it counts as active like any
+	// validating item, so nothing new starts until a slot frees.
+	recheck := to == StateValidating && item.Kind == KindPR && t.f.PR != nil && t.f.PR.Merged
+	if to.Active() && !recheck && t.active >= t.cfg.WIPLimit {
 		t.skip("WIP limit %d reached", t.cfg.WIPLimit)
 		return
 	}

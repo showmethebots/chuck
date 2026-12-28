@@ -17,6 +17,7 @@ import (
 // fakeActor records presses. It takes every press unless refuse is set,
 // as the transition table would refuse one that does not fit the state.
 type fakeActor struct {
+	reason string // the loop's reason for a refused press
 	mu     sync.Mutex
 	refuse bool
 	got    []actCall
@@ -40,7 +41,11 @@ func (a *fakeActor) Act(_ context.Context, repoID int64, kind string, number int
 	defer a.mu.Unlock()
 	a.got = append(a.got, actCall{repoID, kind, number, in})
 	if a.refuse {
-		return loop.Result{Reason: "refused"}, nil
+		reason := a.reason
+		if reason == "" {
+			reason = "refused"
+		}
+		return loop.Result{Reason: reason}, nil
 	}
 	return loop.Result{Changes: []loop.Change{{To: loop.StateClosed}}}, nil
 }
@@ -207,7 +212,7 @@ func TestARefusedPressReloadsWithANotice(t *testing.T) {
 	act.refuse = true
 	rec := f.postForm("/r/showmethebots/demos/i/7/act", f.form("action", "approve"))
 	loc := rec.Header().Get("Location")
-	if rec.Code != http.StatusSeeOther || loc != "/r/showmethebots/demos/i/7?refused=1" {
+	if rec.Code != http.StatusSeeOther || !refusedTo(loc, "/r/showmethebots/demos/i/7") {
 		t.Fatalf("refused press: %d %q", rec.Code, loc)
 	}
 	if b := f.get(loc).Body.String(); !strings.Contains(b, `class="notice"`) {
@@ -265,7 +270,7 @@ func TestStartIntakeAndCancel(t *testing.T) {
 		t.Fatalf("start intake: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	// PR 6 is in the loop: intake on its number is refused before the table.
-	if rec := f.postForm("/r/showmethebots/demos/intake", f.form("number", "6")); rec.Header().Get("Location") != "/r/showmethebots/demos/i/6?refused=1" {
+	if rec := f.postForm("/r/showmethebots/demos/intake", f.form("number", "6")); !refusedTo(rec.Header().Get("Location"), "/r/showmethebots/demos/i/6") {
 		t.Fatalf("intake on a PR number: %q", rec.Header().Get("Location"))
 	}
 	// An open run in the enabled repo, on the review PR.
@@ -308,7 +313,7 @@ func TestStartIntakeAndCancel(t *testing.T) {
 	// The read-only repo's run is refused without asking the table.
 	n := len(calls)
 	otherPath := "/r/showmethebots/other/runs/" + itoa(s.otherRun)
-	if rec := f.postForm(otherPath+"/cancel", f.form()); rec.Header().Get("Location") != otherPath+"?refused=1" {
+	if rec := f.postForm(otherPath+"/cancel", f.form()); !refusedTo(rec.Header().Get("Location"), otherPath) {
 		t.Fatalf("read-only cancel: %q", rec.Header().Get("Location"))
 	}
 	if len(act.calls()) != n {
@@ -384,7 +389,7 @@ func TestRepoPageRowsCarryTheirButtons(t *testing.T) {
 	act.refuse = true
 	rec := f.postForm("/r/showmethebots/demos/i/7/act", f.form("action", "close_out", "back", "repo"))
 	loc := rec.Header().Get("Location")
-	if loc != "/r/showmethebots/demos?refused=1" {
+	if !refusedTo(loc, "/r/showmethebots/demos") {
 		t.Fatalf("refused press from the repo page: %q", loc)
 	}
 	if b := f.get(loc).Body.String(); !strings.Contains(b, `class="notice"`) {

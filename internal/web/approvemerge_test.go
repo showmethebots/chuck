@@ -222,7 +222,7 @@ func TestApproveMergeRefusals(t *testing.T) {
 		{"an issue", 7, sha},
 	} {
 		_, _, _, loc := f.pressApproveMerge(tc.n, tc.sha)
-		if loc != "/?refused=1" {
+		if !refusedTo(loc, "/") {
 			t.Errorf("%s: %q", tc.name, loc)
 		}
 	}

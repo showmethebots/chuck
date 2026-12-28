@@ -153,7 +153,7 @@ func TestFeedbackRefusals(t *testing.T) {
 		{"long feedback", "/r/showmethebots/demos/i/47/sendback", strings.Repeat("é", maxAnswer+1), http.StatusBadRequest, ""},
 	} {
 		rec := f.postForm(tc.path, f.form("feedback", tc.text, "back", "home"))
-		if rec.Code != tc.code || rec.Header().Get("Location") != tc.loc {
+		if rec.Code != tc.code || !sameLoc(rec.Header().Get("Location"), tc.loc) {
 			t.Errorf("%s: %d %q", tc.name, rec.Code, rec.Header().Get("Location"))
 		}
 	}

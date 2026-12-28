@@ -241,7 +241,7 @@ func (p *Pages) home(w http.ResponseWriter, r *http.Request) {
 		month += s.USD
 	}
 	p.render(w, r, "home", "chuck", map[string]any{"Box": box, "Tab": tab, "Spend": month,
-		"Refused": r.URL.Query().Has("refused"), "NotApproved": r.URL.Query().Get("approval") == "failed",
+		"Refused": p.refusedNotice(r), "NotApproved": r.URL.Query().Get("approval") == "failed",
 		"Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 

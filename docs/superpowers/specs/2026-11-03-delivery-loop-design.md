@@ -311,7 +311,7 @@ them. Every row below applies to every repo.
 | tick | `building` or `changes-requested`, `nudged_at` older than `stale_hours` | → `needs-human` |
 | tick | any other active state older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
-| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
+| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state, except Check it again on a PR GitHub shows merged going back to `validating` (#189): its code is on the default branch and nothing is built, so it takes no free slot, though it counts as active once it moves | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
 | anything else | | no transition; reason on the webhook row |
@@ -965,7 +965,14 @@ chuck. `internal/worker` has a `Launcher` interface: `Fly`, `Local`
   address or an IPv6 /64) and 60 a minute overall, counted once the state
   matches its cookie.
 - The transition table refuses an action that does not apply to the
-  current state, so a stale page can never double-launch.
+  current state, so a stale page can never double-launch. The page the
+  press returns to says why in words and what to do instead (#189): the
+  notice is worked out from the refusal when it happens and held in
+  memory for 15 minutes for the person who pressed, under a random token
+  the redirect carries (`?refused=<token>`, at most 256 held). The URL
+  carries no text, so no link can put words on chuck's page; an unknown,
+  expired or someone else's token shows the plain notice. At a WIP limit
+  it names the items holding the slots.
 - Evidence is worker-supplied content from a browser that ran the PR's
   own code, so chuck never trusts `evidence.content_type`. It sniffs the
   bytes and serves inline only `image/png`, `image/jpeg`, `image/webp`

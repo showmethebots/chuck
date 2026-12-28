@@ -1,5 +1,5 @@
 {{define "main"}}
-{{if .Refused}}<p class="notice">That action did not apply to the current state, so nothing changed. This is the page as it stands now.</p>{{end}}
+{{with .Refused}}<p class="notice">{{.Why}} {{.Do}}</p>{{end}}
 {{if .RefreshFailed}}<p class="notice">The refresh did not finish. A repo that could not be read shows no result; press Refresh to try again.</p>{{end}}
 {{if .NotRevoked}}<p class="notice">GitHub did not confirm that the sign-in token was revoked. Revoke chuck-setup yourself at <a href="https://github.com/settings/apps/authorizations">github.com/settings/apps/authorizations</a>.</p>{{end}}
 <h1>Repos</h1>

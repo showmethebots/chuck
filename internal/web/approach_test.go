@@ -216,7 +216,7 @@ func TestApproveAllRefusals(t *testing.T) {
 			f.seed()
 			c.setup(f)
 			rec := f.postForm(c.path+"/act", f.form("action", "approve_all", "numbers", c.numbers))
-			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != c.path+"?refused=1" {
+			if rec.Code != http.StatusSeeOther || !refusedTo(rec.Header().Get("Location"), c.path) {
 				t.Fatalf("approve all: %d %q", rec.Code, rec.Header().Get("Location"))
 			}
 			if cookieNamed(rec, stepUpCookie) != nil || len(act.calls()) != 0 || len(f.labels()) != 0 {
