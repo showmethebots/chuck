@@ -77,6 +77,7 @@ escalation, is in the
 | `internal/github` | Worker tokens are minted per stage from a fixed permission set, and a token returned with any extra permission is refused. Symlinks are never followed when reading `loop.json`. | Least privilege per run, checked rather than assumed. |
 | `internal/memory` | Run tokens and session cookies are stored only as sha256. SQLite runs in WAL mode on one connection, replicated by Litestream. | A copy of the database or its backup holds no usable credential. |
 | `internal/config` | Config decodes strictly (unknown fields are errors) and reports every problem at once. Secrets may appear only as `${VAR}` references. | A typo can't silently turn a safety setting off, and config never holds a secret. |
+| `internal/powers` | The powers check, in shadow (#196): for each open PR's head, a deterministic scan of what the change can newly do (a new outbound host, secret or binding, scope, dependency or install script, a package script or pin, a migration that loses or writes data, a way to send or charge, a cron or route, an edit to kernel files) against the repo's charter, `.claude/charter.md` on its default branch. The PR card shows it; nothing decides from it. | The charter asks "what can it do now that it could not before", not "which paths did it touch", so a change inside the powers a person signed could one day ship without them. Shadow first, to measure that on real PRs. |
 | `.github/workflows` | Every Action is pinned to a full commit SHA. | The deploy job holds a Fly token, so a moved tag must not be able to reach it. |
 
 The rules the code depends on are written down as invariants in
@@ -222,6 +223,7 @@ internal/loop/      the pure Transition function, stage prompts and verdict sche
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist
 internal/memory/    SQLite state (WAL, embedded migrations)
+internal/powers/    the powers check, in shadow: what a PR can newly do, and whether the repo's `.claude/charter.md` grants it (#196)
 internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114), and `repoadd`, which plans and applies a repo's setup (#115)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy

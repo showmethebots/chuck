@@ -1122,6 +1122,65 @@ secrets). Strict decoding, every error reported at once, as today.
 A JSON Schema ships in chuck and is vendored to consumers. A repo whose
 file fails to decode shows as "config invalid" and launches nothing.
 
+### `.claude/charter.md` (per repo, a risk path; shadow, #196)
+
+A repo's charter is a page of prose for people and exactly one fenced
+block with the info string `charter`, strict YAML, for chuck:
+
+```charter
+version: 1
+hosts: [api.resend.com, "*.notify.windows.com"]  # outbound hosts the code may call
+frames: [prs.example.com]       # hosts the CSP may frame or load
+env: [DB, RESEND_KEY]           # secrets and bindings it may read; plain config vars need no entry
+scopes: ["read:user"]           # OAuth scopes and permissions it may ask for
+dependencies: [hono, "@cloudflare/*"]  # packages it may add; a trailing * is a prefix
+install_scripts: [esbuild]      # packages allowed to run install scripts
+sends: [webpush, webhook]       # providers it may send or charge through
+triggers: ["* * * * *"]         # crons and routes it may have
+kernel: ["test/charter/**"]     # more files that count as the referee, beyond .claude/** and .github/**
+min_age_days: 14                # parsed; not checked yet
+```
+
+Each tick, for every open PR whose current head has no report against the
+charter on the default branch, chuck reads the PR's files and patches and
+each manifest (`package.json`, `go.mod`, `requirements.txt`,
+`wrangler.json(c)`) whole at the merge base (what the patches are against)
+and the head, and `internal/powers` lists what the change can newly do: a
+new outbound host or CSP host, a new secret or binding read, a scope, a
+dependency or install script (an `npm:` alias names the package it
+installs), a `package.json` script, `overrides`, `resolutions` or `browser`
+entry added, changed or removed, a migration that loses or writes data, a
+way to send or charge, a cron or route, an edit to kernel files, and any
+file it could not read. Comment lines are skipped, by the comment styles
+of the file's language, on both sides of the diff.
+
+A migration's statements are judged in order. It loses or writes data
+when it drops, renames, empties or deletes from a table, rewrites or
+writes rows (`UPDATE`, `INSERT`, `REPLACE`, or a `WITH` that does one) of a
+table it did not create fresh earlier in the file (`IF NOT EXISTS` is not
+fresh), or adds a trigger. A SQLite table rebuild loses nothing only when
+it creates the new table, copies exactly `INSERT INTO new SELECT * FROM
+old` with nothing after, drops the old and renames the new to the old
+name, with no other write to the new table; one that copies a column list
+is how SQLite drops a column, so it is named to check.
+
+Each finding is inside the charter or not. Never inside: a migration that
+loses or writes data, a script or pin change, code from outside the
+registry (a git, URL or file spec, a `go.mod` replace, new or pointed
+elsewhere), the repo's own install script, a kernel edit and an unread
+file. A read that fails saves no report, so the next tick tries again; a
+manifest over what GitHub returns inline (1 MB), or that is not a plain
+file, is not fetched and is named unread, as is a lockfile the scan reads
+for install scripts when GitHub leaves out its diff. A finding's name and
+file are shown only when every character is one its kind allows (a host,
+a package name, a path of printable ASCII); anything else shows as "a name
+chuck will not show". A report keeps at most 200 findings and counts the
+rest. The verdict is `inside`, `outside`, `kernel` (only kernel files are
+outside: a builder habit, shown apart), `no-charter` or `bad-charter`. The
+report is stored per head and shown on the PR's card and page. Nothing
+decides from it: the gate is still risk paths and reviews until a change
+to the gate says otherwise.
+
 ## Failure handling
 
 One rule covers most of it: state is committed before effects run, a

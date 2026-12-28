@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -145,7 +146,11 @@ type PR struct {
 		Repo *RepoRef `json:"repo"`
 	} `json:"head"`
 	Base struct {
-		Ref  string   `json:"ref"`
+		Ref string `json:"ref"`
+		// SHA is the base branch's head as GitHub last computed it; the
+		// powers check compares the head with it to find the merge base
+		// (#196).
+		SHA  string   `json:"sha"`
 		Repo *RepoRef `json:"repo"`
 	} `json:"base"`
 }
@@ -183,6 +188,9 @@ type File struct {
 	Name         string `json:"filename"`
 	PreviousName string `json:"previous_filename"`
 	Status       string `json:"status"`
+	// Patch is the file's unified diff, "" when GitHub shows none (a
+	// binary file, or one too large). Only the powers check reads it.
+	Patch string `json:"patch"`
 }
 
 // ErrTooManyFiles is a PR whose file list GitHub truncates at 3000.
@@ -366,6 +374,10 @@ const LoopConfigPath = ".claude/loop.json"
 
 // ReadFile reads a file at ref (a branch or sha) with its blob sha.
 func (c *Client) ReadFile(ctx context.Context, path, ref string) (Blob, error) {
+	return c.readFile(ctx, path, ref, true)
+}
+
+func (c *Client) readFile(ctx context.Context, path, ref string, large bool) (Blob, error) {
 	var out struct {
 		Type     string `json:"type"`
 		Path     string `json:"path"`
@@ -381,24 +393,35 @@ func (c *Client) ReadFile(ctx context.Context, path, ref string) (Blob, error) {
 		}
 		segs[i] = seg
 	}
-	err := c.call(ctx, http.MethodGet, c.repoPath("/contents/%s?ref=%s", strings.Join(segs, "/"), url.QueryEscape(ref)), nil, &out)
+	var raw json.RawMessage
+	err := c.call(ctx, http.MethodGet, c.repoPath("/contents/%s?ref=%s", strings.Join(segs, "/"), url.QueryEscape(ref)), nil, &raw)
 	if IsStatus(err, http.StatusNotFound) {
 		return Blob{}, fmt.Errorf("%s at %s: %w", path, ref, ErrNotFound)
 	}
 	if err != nil {
 		return Blob{}, err
 	}
+	// A directory is answered with a list of its entries.
+	if t := strings.TrimSpace(string(raw)); strings.HasPrefix(t, "[") {
+		return Blob{}, fmt.Errorf("%s at %s is a directory: %w", path, ref, ErrNotAFile)
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return Blob{}, fmt.Errorf("%s at %s: %w", path, ref, err)
+	}
 	if out.Type != "file" {
-		return Blob{}, fmt.Errorf("%s at %s is a %s, not a file", path, ref, out.Type)
+		return Blob{}, fmt.Errorf("%s at %s is a %s: %w", path, ref, out.Type, ErrNotAFile)
 	}
 	// For a symlink to a file, GitHub answers with the target's content and
 	// path. The loop config must be the file itself, or edits to the
 	// target would change it without touching a risk path.
 	if out.Path != path {
-		return Blob{}, fmt.Errorf("%s at %s resolves to %s; symlinks are not read", path, ref, out.Path)
+		return Blob{}, fmt.Errorf("%s at %s resolves to %s; symlinks are not read: %w", path, ref, out.Path, ErrNotAFile)
 	}
 	// Over 1 MB the contents API returns no content; read the blob itself.
 	if out.Encoding != "base64" {
+		if !large {
+			return Blob{SHA: out.SHA}, fmt.Errorf("%s at %s: %w", path, ref, ErrTooLarge)
+		}
 		return c.ReadBlob(ctx, out.SHA)
 	}
 	b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(out.Content, "\n", ""))
@@ -406,6 +429,43 @@ func (c *Client) ReadFile(ctx context.Context, path, ref string) (Blob, error) {
 		return Blob{}, fmt.Errorf("%s at %s: %w", path, ref, err)
 	}
 	return Blob{SHA: out.SHA, Content: b}, nil
+}
+
+// shaRe is a full commit sha.
+var shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// ErrNotAFile is a path that is a directory, a submodule or a symlink:
+// chuck reads only a plain file, and asking again will not change that.
+var ErrNotAFile = errors.New("not a plain file")
+
+// ErrTooLarge is a file over what the contents API returns inline (1 MB).
+var ErrTooLarge = errors.New("too large")
+
+// ReadSmallFile is ReadFile for a file chuck reads only when it is small:
+// a file the contents API does not return inline is ErrTooLarge (with its
+// blob sha), and its blob is never fetched, so a large file costs one
+// small response.
+func (c *Client) ReadSmallFile(ctx context.Context, path, ref string) (Blob, error) {
+	return c.readFile(ctx, path, ref, false)
+}
+
+// MergeBase is the commit a PR's patches are against: the merge base of
+// base and head, as GitHub's compare finds it.
+func (c *Client) MergeBase(ctx context.Context, base, head string) (string, error) {
+	var out struct {
+		MergeBase struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	// per_page=1 keeps the commit list short; the files list is bounded
+	// by the client's response limit.
+	if err := c.call(ctx, http.MethodGet, c.repoPath("/compare/%s...%s?per_page=1", url.PathEscape(base), url.PathEscape(head)), nil, &out); err != nil {
+		return "", err
+	}
+	if !shaRe.MatchString(out.MergeBase.SHA) {
+		return "", fmt.Errorf("compare %s...%s: no merge base", base, head)
+	}
+	return out.MergeBase.SHA, nil
 }
 
 // ReadBlob reads a blob by its sha.

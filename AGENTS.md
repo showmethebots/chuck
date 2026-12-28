@@ -265,6 +265,16 @@ delete it rather than rewrite it.
   the press, still lists under the parent, with no `Supersedes` line,
   opened by a person in `humans` or a bot in `issue_authors` (never a
   builder's bot).
+- **The powers check decides nothing (#196).** `internal/powers` runs in
+  shadow: each tick the engine scans an open PR's current head against
+  `.claude/charter.md` on the default branch and stores one report per
+  head (`powers` table), which only the dashboard reads. No loop input
+  carries it, `internal/loop` does not import it
+  (`TestLoopNeverImportsPowers`), and it sets no status, label or comment
+  (`TestPowersScanIsShadow`). The package does no I/O
+  (`TestPackageImportsNoIO`). A finding's name comes from the PR's files
+  and is shown as text, never as a link. Letting it decide anything is a
+  change to the gate, and needs its own issue.
 - **`loop.Transition` does no I/O.** It decides from the item, the repo,
   the config, the input and the `Facts` the caller gathered, and returns
   changes and effects. The package imports no network, database or

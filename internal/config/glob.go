@@ -65,3 +65,7 @@ func compileGlob(g string) (*regexp.Regexp, error) {
 	b.WriteString("$")
 	return regexp.Compile(b.String())
 }
+
+// CompileGlob is compileGlob for other packages: the powers check matches a
+// charter's kernel globs the way risk_paths match (#196).
+func CompileGlob(g string) (*regexp.Regexp, error) { return compileGlob(g) }

@@ -221,6 +221,7 @@ func (e *Engine) tickRepo(ctx context.Context, rc *repoCtx) {
 	e.mergeWhenDevFree(ctx, rc)
 
 	e.syncTitles(ctx, rc, items)
+	e.syncPowers(ctx, rc, items)
 
 	// The tick input: stale items, and ready items into free WIP slots.
 	for i := range items {
