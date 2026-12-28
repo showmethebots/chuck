@@ -86,10 +86,7 @@ type ModelState string
 
 // Model states.
 const (
-	ModelOff ModelState = "off" // no key is configured
-	// ModelJudging is a report saved before the rules ran: still there,
-	// it says chuck stopped while judging.
-	ModelJudging ModelState = "judging"
+	ModelOff     ModelState = "off"     // no key is configured
 	ModelSkipped ModelState = "skipped" // the rules had already settled it
 	ModelAsking  ModelState = "asking"  // sent, and not answered yet
 	ModelCapped  ModelState = "capped"  // the month's cap has no room
@@ -281,6 +278,37 @@ func wholePatch(b []byte) string {
 	}
 	ls := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	return fmt.Sprintf("@@ -0,0 +1,%d @@\n+%s", len(ls), strings.Join(ls, "\n+"))
+}
+
+// Examined is what the rules make of a change: their report, and the
+// reviewer's call when they left it one.
+type Examined struct {
+	Report  Report
+	Request Request
+	// Err says why there is no call: the change does not fit in one.
+	Err string
+}
+
+// Examine runs the rules, and writes the reviewer's call.
+func Examine(in Input) Examined {
+	ex := Examined{Report: Check(in)}
+	if !ex.Report.NeedsReviewer() {
+		return ex
+	}
+	var err error
+	if ex.Request, ex.Report.NotShown, err = Prompt(in, ex.Report); err != nil {
+		ex.Err = err.Error()
+	}
+	return ex
+}
+
+// Unfinished is the answer when the rules used up their memory or time on a
+// change: nothing is cleared, and trying again would end the same.
+func Unfinished(in Input) Examined {
+	r := Report{Version: Version, CharterSHA: in.Powers.CharterSHA, NoCharter: in.Powers.Charter == nil && !in.Powers.CharterTooLarge,
+		Verdict: Undecided, Model: ModelSkipped}
+	r.Findings = []Finding{{Level: Unread, Rule: "the rules ran out of memory or time on this change"}}
+	return Examined{Report: r}
 }
 
 // Check runs the rules in code. Its verdict is Refused when a rule refuses,

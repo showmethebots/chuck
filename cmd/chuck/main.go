@@ -13,6 +13,8 @@
 //	                                 plan a repo's setup, changing nothing (#115), then exit
 //	chuck repo org-setup [--apply] org
 //	                                 plan or make an org's one-time gate setup (#114), then exit
+//	chuck warden-check               the warden's rules (#200), which chuck runs in a process of
+//	                                 their own; not for a person
 //
 // Environment, read from the process and then from ./.env if it exists. A
 // variable already set in the process wins over the same one in .env.
@@ -84,6 +86,7 @@ import (
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/memory"
 	"github.com/showmethebots/chuck/internal/openai"
+	"github.com/showmethebots/chuck/internal/wardenproc"
 	"github.com/showmethebots/chuck/internal/web"
 	"github.com/showmethebots/chuck/internal/worker"
 )
@@ -92,6 +95,15 @@ import (
 var version = "dev"
 
 func main() {
+	// chuck starts this one itself, with nothing in its environment, so it
+	// comes before .env is read.
+	if len(os.Args) == 2 && os.Args[1] == wardenproc.Command {
+		if err := wardenproc.Main(os.Stdin, os.Stdout); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "%s: %v\n", wardenproc.Command, err)
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := loadDotenv(".env"); err != nil {
@@ -292,7 +304,7 @@ func newEngine(c *config.Chuck, getenv func(string) string, store *memory.Store,
 	log.Info("loop on", "apps", src.Order, "tick", r.Tick.Std().String())
 	eng := &engine.Engine{
 		Store: store, GitHub: src, Humans: humans, Builders: r.Builders, Log: log,
-		Tick: r.Tick.Std(), Retention: r.WebhookRetention.Std(),
+		Tick: r.Tick.Std(), Retention: r.WebhookRetention.Std(), Examine: wardenproc.Runner{}.Examine,
 	}
 	// The warden (#200) runs either way: with no key its reviewer is off,
 	// and it says so rather than pass anything.

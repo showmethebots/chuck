@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"github.com/showmethebots/chuck/internal/powers"
 )
 
 // flow is a workflow file as the rules read it.
@@ -26,24 +25,14 @@ type flow struct {
 	secrets []string
 }
 
-// parseYAML reads one YAML document as a map; duplicate keys, a second
-// document or anything but a map is an error. So is a key that is not a
-// string, anywhere: GitHub reads it as one, and the rules would miss the
-// whole map it is in. So is a file with more in it than any real one, its
-// aliases written out, which is checked before it is: the rules compare
-// parts with parts, and a small file made for it could use up chuck's memory.
+// parseYAML reads one YAML document as a map, within powers.ReadYAML's
+// bounds; anything but a map is an error. So is a key that is not a string,
+// anywhere: GitHub reads it as one, and the rules would miss the whole map
+// it is in.
 func parseYAML(b []byte) (map[string]any, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(b))
-	var doc, more yaml.Node
-	if err := dec.Decode(&doc); err != nil {
+	doc, err := powers.ReadYAML(b)
+	if err != nil {
 		return nil, err
-	}
-	if err := dec.Decode(&more); !errors.Is(err, io.EOF) {
-		return nil, errors.New("more than one document")
-	}
-	values, size := 0, 0
-	if !bounded(&doc, 0, &values, &size) {
-		return nil, errors.New("too much in it")
 	}
 	var m map[string]any
 	if err := doc.Decode(&m); err != nil {
@@ -53,27 +42,6 @@ func parseYAML(b []byte) (map[string]any, error) {
 		return nil, errors.New("a key that is not a string")
 	}
 	return m, nil
-}
-
-// Bounds on a workflow or an action: how many values it holds, how much
-// text, and how deep they nest.
-const (
-	maxValues = 20_000 // keys count too
-	maxText   = 256 << 10
-	maxDepth  = 20
-)
-
-// bounded says whether a YAML tree stays within those bounds; values and
-// size count what it has seen. It stops as soon as one is passed, so an
-// alias inside itself ends too.
-func bounded(n *yaml.Node, depth int, values, size *int) bool {
-	if n.Kind == yaml.AliasNode {
-		return bounded(n.Alias, depth, values, size)
-	}
-	*values++
-	*size += len(n.Value)
-	return *values <= maxValues && *size <= maxText && depth <= maxDepth+1 &&
-		!slices.ContainsFunc(n.Content, func(c *yaml.Node) bool { return !bounded(c, depth+1, values, size) })
 }
 
 func stringKeys(v any) bool {

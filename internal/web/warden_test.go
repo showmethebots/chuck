@@ -68,7 +68,6 @@ func TestWardenLines(t *testing.T) {
 		{warden.Report{Verdict: warden.Pass, Model: warden.ModelDone}, "red", "Would merge without you: no check gets weaker.", "would have reverted it"},
 		{warden.Report{Verdict: warden.ForPerson, NoCharter: true}, "", "Would ask you one thing: whether it may have a new power.", "no charter yet"},
 		{warden.Report{Verdict: warden.Undecided, Model: warden.ModelOff, NotShown: 2}, "", "Would hold: its reviewer is off, so nothing has cleared this change.", "2 files outside"},
-		{warden.Report{Verdict: warden.Undecided, Model: warden.ModelJudging}, "", "Would hold: chuck stopped while judging it.", ""},
 		{warden.Report{Verdict: warden.Undecided, Model: warden.ModelAsking, More: 1}, "", "Would hold: its reviewer has not answered yet.", "1 more finding not listed"},
 		{warden.Report{Verdict: warden.Undecided, Model: warden.ModelFailed, ModelErr: "OpenAI answered 500"}, "", "Would hold: OpenAI answered 500.", ""},
 		{warden.Report{Verdict: warden.Undecided, Model: warden.ModelSkipped}, "", "Would hold: chuck could not read all of it.", ""},

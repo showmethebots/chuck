@@ -21,6 +21,7 @@ import (
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/warden"
 )
 
 // Launcher starts and stops stage workers; internal/worker implements it.
@@ -79,6 +80,10 @@ type Engine struct {
 	Retention time.Duration
 	Log       *slog.Logger
 	Now       func() time.Time
+	// Examine runs the warden's rules on a change (#200), in a process of
+	// their own (wardenproc) since they read a builder's files. Without it
+	// the warden is off.
+	Examine func(context.Context, warden.Input) (warden.Examined, error)
 	// Reviewer and Warden are the warden's model and its settings (#200).
 	// With either nil, RunWarden runs its rules in code alone.
 	Reviewer Reviewer
@@ -104,9 +109,6 @@ type Engine struct {
 	// wardenOutside is, by item id, what the warden last read of a PR that
 	// does not touch the kernel. Only WardenOnce uses it, without mu.
 	wardenOutside map[int64]string
-	// started is when this chuck did: a report an earlier one left
-	// unfinished is older.
-	started time.Time
 }
 
 type hookFailure struct {
@@ -132,7 +134,6 @@ func (e *Engine) init() {
 		e.configs = map[int64]*config.Loop{}
 		e.configSHA = map[int64]string{}
 		e.wardenOutside = map[int64]string{}
-		e.started = e.now()
 		if e.Log == nil {
 			e.Log = slog.New(slog.DiscardHandler)
 		}

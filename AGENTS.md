@@ -288,7 +288,10 @@ delete it rather than rewrite it.
   every question; anything missing is `undecided`. Every changed kernel
   file is in the one question about whole files, and one moved or copied
   into the kernel is judged as new (`TestArrivals`). It runs in its own
-  loop and never takes the engine's lock (`TestWardenHoldsNoLock`). Its key,
+  loop and never takes the engine's lock (`TestWardenHoldsNoLock`). Its
+  rules read files a builder wrote, so they run only in a process of their
+  own, with none of chuck's environment and a limit on memory and time
+  (`internal/wardenproc`, `TestAProcessThatDies`). Its key,
   `OPENAI_API_KEY`, is chuck's own, goes only to `openai.Base` and never
   reaches a worker, and every call is recorded at the most it can cost
   before it is sent, under `warden.monthly_usd`. Letting its verdict decide

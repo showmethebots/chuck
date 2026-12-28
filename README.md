@@ -226,6 +226,7 @@ internal/github/    GitHub App client, worker tokens, webhook receiver and IP al
 internal/memory/    SQLite state (WAL, embedded migrations)
 internal/powers/    the powers check, in shadow: what a PR can newly do, and whether the repo's `.claude/charter.md` grants it (#196)
 internal/warden/    the warden, in shadow: whether a change to the kernel weakens a check; rules, the reviewer's prompt, the verdict (#200)
+internal/wardenproc/ runs the warden's rules in a process of their own, with no secrets and a memory and time limit
 internal/openai/    the one OpenAI call chuck makes: the warden's review
 internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114), and `repoadd`, which plans and applies a repo's setup (#115)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat

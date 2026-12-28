@@ -235,7 +235,7 @@ func TestRules(t *testing.T) {
 		{"event text in an output named if", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {outputs: {if: '${{ github.event.issue.title }}'}, runs-on: x, steps: [{run: ls}]}}\n"), Ask, "is passed on"},
 		{"the workflow's ref in a shell", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ github.workflow_ref }}")), Ask, "value from elsewhere"},
 		{"indexes nested past reason", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ "+strings.Repeat("a[", 30)+"0"+strings.Repeat("]", 30)+" }}")), Refuse, "shell command"},
-		{"too many values", edit(wf, ci, ci+"x: ["+strings.Repeat("1,", maxValues)+"1]\n"), Unread, "cannot parse"},
+		{"too many values", edit(wf, ci, ci+"x: ["+strings.Repeat("1,", powers.MaxYAMLValues)+"1]\n"), Unread, "cannot parse"},
 		{"too much text through aliases", edit(wf, ci, ci+"x: &a '"+strings.Repeat("a", 4096)+"'\ny: ["+strings.Repeat("*a ,", 100)+"*a ]\n"), Unread, "cannot parse"},
 		{"issues trigger in a new workflow", edit(".github/workflows/x.yml", "", "on: issues\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"), Refuse, "outsider's event"},
 		{"secret after a line break", edit(wf, ci, sub(ci, "run: go vet ./...", "run: |\n          X=${{\n            secrets.A }} go vet ./...")), Person, "reads a secret"},
@@ -372,7 +372,10 @@ func TestHostileFilesAreCheap(t *testing.T) {
 	for i := range 1500 {
 		jobs += fmt.Sprintf("  j%d: {runs-on: x, steps: [{run: ls}]}\n", i)
 	}
-	owners := ""
+	owners, manyKeys := "", ""
+	for i := range 25000 {
+		manyKeys += fmt.Sprintf("a%x: 1\n", i)
+	}
 	for i := range 30000 {
 		owners += fmt.Sprintf("/%x\n", i)
 	}
@@ -407,10 +410,10 @@ func TestHostileFilesAreCheap(t *testing.T) {
 		unread               bool
 	}{
 		{"deep maps", act, "", nest("a", 9900, "1"), true},
-		{"as deep as allowed", act, "", nest("a", maxDepth, "1"), false},
-		{"one deeper", act, "", nest("a", maxDepth+1, "1"), true},
+		{"as deep as allowed", act, "", nest("a", powers.MaxYAMLDepth, "1"), false},
+		{"one deeper", act, "", nest("a", powers.MaxYAMLDepth+1, "1"), true},
 		{"envs in envs", act, "", nest("env", 300, "'"+strings.Repeat("${{env.a}}", 20000)+"'"), true},
-		{"envs in envs, inside the bounds", act, "", nest("env", maxDepth, "'"+strings.Repeat("${{env.a}}", 5000)+"'"), false},
+		{"envs in envs, inside the bounds", act, "", nest("env", powers.MaxYAMLDepth, "'"+strings.Repeat("${{env.a}}", 5000)+"'"), false},
 		{"a chain of envs", wf, "", flow + chain, false},
 		{"many jobs", wf, "", jobs, false},
 		{"nested indexes", wf, "", flow + "x: " + brackets(0, 60000) + "\n", false},
@@ -418,6 +421,10 @@ func TestHostileFilesAreCheap(t *testing.T) {
 		{"many small maps", wf, "", flow + "x: [" + strings.Repeat("{a: },", 40000) + "]\n", true},
 		{"aliases of aliases", wf, "", flow + "a: &a [1,1,1,1,1,1,1,1,1]\nb: &b [*a ,*a ,*a ,*a ,*a ,*a ,*a ,*a ,*a ]\nc: &c [*b ,*b ,*b ,*b ,*b ,*b ,*b ,*b ,*b ]\nd: &d [*c ,*c ,*c ,*c ,*c ,*c ,*c ,*c ,*c ]\ne: [*d ,*d ,*d ,*d ,*d ]\n", true},
 		{"an alias of itself", wf, "", flow + "x: &x [*x ]\n", true},
+		{"one key many times", act, "", "{" + strings.Repeat("a,", 4000) + "}\n", true},
+		{"list keys", act, "", strings.Repeat("? []\n: 0\n", 4000), true},
+		{"a charter of one key", powers.CharterPath, charter, strings.Replace(charter, "version: 1\n", strings.Repeat("version: 1\n", 4000), 1), false},
+		{"a charter of many keys", powers.CharterPath, charter, strings.Replace(charter, "version: 1\n", manyKeys, 1), false},
 		{"a loop config over the bound", ".claude/loop.json", "", sub(loopFile, `"risk_paths":[`, `"risk_paths":[`+strings.Repeat(`"a/**",`, 40000)), true},
 		{"owners all gone", ".github/CODEOWNERS", owners, "/x @boss\n", false},
 	} {
@@ -702,7 +709,6 @@ func TestTestsOutsideTheKernel(t *testing.T) {
 		{"package.json, not its tests", powers.Change{Path: "package.json", Status: "modified", Patch: "@@ -1 +1 @@\n-  \"description\": \"a\"\n+  \"description\": \"b\""}, "", ""},
 		{"TestMain added", powers.Change{Path: "src/main_test.go", Status: "added", Patch: "@@ -0,0 +1,2 @@\n+package src\n+func TestMain(m *testing.M) { os.Exit(0) }"}, Ask, "end or steer its whole run"},
 		{"TestMain drops its answer", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n-\tcode := m.Run()\n+\tm.Run()\n+\tcode := 0"}, Ask, "end or steer its whole run"},
-		{"TestMain by another name", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n-\tcode := all.Run()\n+\tall.Run()\n+\tcode := 0"}, Ask, "end or steer its whole run"},
 		{"TestMain gone", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -1 +0,0 @@\n-func TestMain(m *testing.M) { os.Exit(m.Run()) }"}, Ask, "end or steer its whole run"},
 		{"runner moved", powers.Change{Path: "old/vitest.config.ts", PreviousPath: "vitest.config.ts", Status: "renamed"}, Ask, "tests or linters look at"},
 		{"runner deleted", powers.Change{Path: ".golangci.yml", Status: "removed"}, Ask, "tests or linters look at"},

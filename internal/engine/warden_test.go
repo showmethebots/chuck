@@ -76,6 +76,7 @@ func wardenFixture(t *testing.T) (*fixture, *github.PR, *fakeReviewer) {
 	fx.gh.blobs[github.LoopConfigPath+"@base1"] = github.Blob{SHA: "l1", Content: []byte(validLoop)}
 	r := &fakeReviewer{answer: "clear", usage: &openai.Usage{Input: 1000, Output: 100}}
 	fx.e.Reviewer, fx.e.Warden = r, wardenConfig()
+	fx.e.Examine = func(_ context.Context, in warden.Input) (warden.Examined, error) { return warden.Examine(in), nil }
 	return fx, pr, r
 }
 
@@ -128,39 +129,29 @@ func TestWardenJudgesEachHeadOnce(t *testing.T) {
 	}
 }
 
-// The rules read files a builder wrote. If one ever stops chuck, the next
-// start must not judge it again: that would stop it for good.
-func TestWardenDoesNotJudgeAgainWhatStoppedIt(t *testing.T) {
+// The rules run elsewhere (wardenproc). Trouble there is tried again; an
+// answer that they ran out of memory or time is not, until the next push.
+func TestWardenRulesThatDoNotFinish(t *testing.T) {
 	fx, pr, rev := wardenFixture(t)
-	fx.now = fx.now.Add(time.Minute)
-	fx.e.init()
-	rec := memory.Warden{ItemID: fx.item(memory.KindPR, 6).ID, HeadSHA: head, BaseRef: pr.Base.Ref, Version: warden.Version,
-		Verdict: string(warden.Undecided), ModelState: string(warden.ModelJudging), ReportJSON: `{"verdict":"undecided","model":"judging"}`}
-	rec.CheckedAt = fx.e.started.Add(-time.Second) // an earlier chuck's
-	if err := fx.store.SaveWarden(fx.ctx, rec); err != nil {
-		t.Fatal(err)
-	}
-	fx.wardenOnce(48 * time.Hour)
-	fx.gh.blobs[powers.CharterPath+"@main"] = github.Blob{SHA: "c1", Content: []byte(testCharter)}
-	fx.wardenOnce(time.Hour) // nor with a new charter: the files are the same
-	if _, r := wardenOf(t, fx); r.Model != warden.ModelJudging || len(rev.asked) != 0 {
-		t.Errorf("%+v", r)
-	}
-	// This chuck's own, left by an error, is tried again.
-	rec.CheckedAt = fx.e.started
-	if err := fx.store.SaveWarden(fx.ctx, rec); err != nil {
-		t.Fatal(err)
+	calls, fail := 0, errors.New("cannot start")
+	examine := fx.e.Examine
+	fx.e.Examine = func(ctx context.Context, in warden.Input) (warden.Examined, error) {
+		if calls++; calls == 1 {
+			return warden.Examined{}, fail
+		}
+		return warden.Unfinished(in), nil
 	}
 	fx.wardenOnce(0)
-	if _, r := wardenOf(t, fx); r.Model != warden.ModelDone {
-		t.Errorf("%+v", r)
+	if _, ok, _ := fx.store.LatestWarden(fx.ctx, fx.item(memory.KindPR, 6).ID); ok {
+		t.Error("saved a report of a check that never ran")
 	}
-	// And so is a new head.
-	rec.CheckedAt = fx.e.started.Add(-time.Second)
-	if err := fx.store.SaveWarden(fx.ctx, rec); err != nil {
-		t.Fatal(err)
+	for range 3 {
+		fx.wardenOnce(24 * time.Hour)
 	}
-	pr.Head.SHA = newHead
+	if _, r := wardenOf(t, fx); r.Verdict != warden.Undecided || calls != 2 || len(rev.asked) != 0 {
+		t.Errorf("%d calls: %+v", calls, r)
+	}
+	pr.Head.SHA, fx.e.Examine = newHead, examine
 	fx.wardenOnce(0)
 	if w, r := wardenOf(t, fx); w.HeadSHA != newHead || r.Model != warden.ModelDone {
 		t.Errorf("%+v %+v", w, r)

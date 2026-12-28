@@ -58,6 +58,9 @@ const (
 
 // RunWarden runs the warden until ctx ends.
 func (e *Engine) RunWarden(ctx context.Context) {
+	if e.Examine == nil {
+		return
+	}
 	e.init()
 	t := time.NewTicker(wardenEvery)
 	defer t.Stop()
@@ -176,9 +179,6 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 	if err != nil {
 		return err
 	}
-	if had && prev.Version == warden.Version && warden.ModelState(prev.ModelState) == warden.ModelJudging && prev.CheckedAt.Before(e.started) {
-		return nil // an earlier chuck stopped in the middle of it
-	}
 	same := had && prev.BaseRef == pr.Base.Ref && prev.CharterSHA == ch.sha && prev.Version == warden.Version
 	if same && !e.wardenAgain(prev) {
 		return nil
@@ -213,14 +213,13 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 	if same {
 		rec.Calls = prev.Calls
 	}
-	// The rules read files a builder wrote. Should one ever bring chuck down,
-	// this row keeps the next start from judging it again.
-	if err := e.saveWarden(ctx, rec, warden.Report{Version: warden.Version, Verdict: warden.Undecided, Model: warden.ModelJudging}); err != nil {
+	ex, err := e.Examine(ctx, in)
+	if err != nil {
 		return err
 	}
-	rep := warden.Check(in)
+	rep := ex.Report
 	if rep.NeedsReviewer() {
-		if rep, err = e.wardenAsk(ctx, in, rep, &rec); err != nil {
+		if rep, err = e.wardenAsk(ctx, ex, &rec); err != nil {
 			return err
 		}
 	}
@@ -235,9 +234,6 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 // wardenAgain says whether a head's report is worth making again: its
 // review did not happen, and now it might.
 func (e *Engine) wardenAgain(prev memory.Warden) bool {
-	if warden.ModelState(prev.ModelState) == warden.ModelJudging {
-		return prev.Calls < wardenCalls
-	}
 	if e.Reviewer == nil || e.Warden == nil {
 		return false
 	}
@@ -266,11 +262,10 @@ func (e *Engine) saveWarden(ctx context.Context, rec memory.Warden, rep warden.R
 // month's cap. The call is recorded at the most it can cost before it is
 // made, so a crash or an unread answer never leaves it uncounted. Whatever
 // goes wrong, the report stays undecided.
-func (e *Engine) wardenAsk(ctx context.Context, in warden.Input, rep warden.Report, rec *memory.Warden) (warden.Report, error) {
-	req, notShown, err := warden.Prompt(in, rep)
-	rep.NotShown = notShown
-	if err != nil {
-		rep.Model, rep.ModelErr = warden.ModelSkipped, err.Error()
+func (e *Engine) wardenAsk(ctx context.Context, ex warden.Examined, rec *memory.Warden) (warden.Report, error) {
+	req, rep := ex.Request, ex.Report
+	if ex.Err != "" {
+		rep.Model, rep.ModelErr = warden.ModelSkipped, ex.Err
 		return rep, nil
 	}
 	if e.Reviewer == nil || e.Warden == nil {

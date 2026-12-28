@@ -352,6 +352,7 @@ in the spec's "Identities", "Who can merge", "The Claude proxy" and
 | `internal/memory/**` | client-data |
 | `internal/powers/**` | client-data, supply-chain |
 | `internal/warden/**` | authorization, client-data, supply-chain |
+| `internal/wardenproc/**` | secrets, client-data |
 | `internal/openai/**` | secrets, client-data |
 | `internal/loop/**` | authorization, client-data |
 | `internal/engine/**` | authorization, client-data, secrets |
