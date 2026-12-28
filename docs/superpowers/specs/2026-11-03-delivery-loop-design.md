@@ -1096,6 +1096,40 @@ secrets). Strict decoding, every error reported at once, as today.
 A JSON Schema ships in chuck and is vendored to consumers. A repo whose
 file fails to decode shows as "config invalid" and launches nothing.
 
+### `.claude/charter.md` (per repo, a risk path; shadow, #196)
+
+A repo's charter is a page of prose for people and exactly one fenced
+block with the info string `charter`, strict YAML, for chuck:
+
+```charter
+version: 1
+hosts: [api.resend.com, "*.notify.windows.com"]  # outbound hosts the code may call
+frames: [prs.example.com]       # hosts the CSP may frame or load
+env: [DB, RESEND_KEY]           # secrets and bindings it may read; plain config vars need no entry
+scopes: ["read:user"]           # OAuth scopes and permissions it may ask for
+dependencies: [hono, "@cloudflare/*"]  # packages it may add; a trailing * is a prefix
+install_scripts: [esbuild]      # packages allowed to run install scripts
+sends: [webpush, webhook]       # providers it may send or charge through
+triggers: ["* * * * *"]         # crons and routes it may have
+kernel: ["test/charter/**"]     # more files that count as the referee, beyond .claude/** and .github/**
+min_age_days: 14                # parsed; not checked yet
+```
+
+Each tick, for every open PR whose current head has no report against the
+charter on the default branch, chuck reads the PR's files and patches and
+each manifest (`package.json`, `go.mod`, `requirements.txt`,
+`wrangler.json(c)`) whole at the base and the head, and `internal/powers`
+lists what the change can newly do: a new outbound host or CSP host, a new
+secret or binding read, a scope, a dependency or install script, a
+migration that loses data (a SQLite table rebuild does not), a way to send
+or charge, a cron or route, an edit to kernel files, and any file it could
+not read. Each finding is inside the charter or not; a migration that loses
+data, a kernel edit and an unread file never are. The verdict is `inside`,
+`outside`, `kernel` (only kernel files are outside: a builder habit, shown
+apart), `no-charter` or `bad-charter`. The report is stored per head and
+shown on the PR's card and page. Nothing decides from it: the gate is still
+risk paths and reviews until a change to the gate says otherwise.
+
 ## Failure handling
 
 One rule covers most of it: state is committed before effects run, a

@@ -80,6 +80,9 @@ type fakeGitHub struct {
 	// GitHub's 404, as for a private App.
 	users map[int64]github.User
 	apps  map[string]github.AppInfo
+	// blobs answer ReadFile for any other path, by "path@ref"; a missing
+	// one is GitHub's 404.
+	blobs map[string]github.Blob
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -90,6 +93,7 @@ func newFakeGitHub() *fakeGitHub {
 		statuses: map[string][]github.Status{}, wfRuns: map[string][]github.WorkflowRun{},
 		fail: map[string]error{}, calls: map[string]int{},
 		users: map[int64]github.User{}, apps: map[string]github.AppInfo{},
+		blobs: map[string]github.Blob{},
 	}
 }
 
@@ -317,7 +321,13 @@ func (f *fakeGitHub) ReadFile(_ context.Context, path, ref string) (github.Blob,
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if path != github.LoopConfigPath || ref != "main" {
+	if path != github.LoopConfigPath {
+		if b, ok := f.blobs[path+"@"+ref]; ok {
+			return b, nil
+		}
+		return github.Blob{}, fmt.Errorf("%s at %s: %w", path, ref, github.ErrNotFound)
+	}
+	if ref != "main" {
 		return github.Blob{}, fmt.Errorf("read %s at %s", path, ref)
 	}
 	if f.loopJSON == "" {

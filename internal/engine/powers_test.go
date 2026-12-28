@@ -1,0 +1,138 @@
+package engine
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/showmethebots/chuck/internal/github"
+	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/powers"
+)
+
+const testCharter = "# Charter\n\n```charter\nversion: 1\nhosts: [api.good.io]\ndependencies: [hono]\n```\n"
+
+func powersOf(t *testing.T, fx *fixture, n int) (memory.Powers, powers.Report) {
+	t.Helper()
+	p, ok, err := fx.store.LatestPowers(fx.ctx, fx.item(memory.KindPR, n).ID)
+	if err != nil || !ok {
+		t.Fatalf("no report: %v", err)
+	}
+	var r powers.Report
+	if err := json.Unmarshal([]byte(p.ReportJSON), &r); err != nil {
+		t.Fatal(err)
+	}
+	return p, r
+}
+
+func TestPowersScanStoresAReportPerHead(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindIssue, 5, 0, "building")
+	fx.seed(memory.KindPR, 6, 5, "awaiting-merge")
+	pr := fx.gh.openPR(6, 5)
+	pr.Base.SHA = "base1"
+	fx.gh.files[6] = []github.File{
+		{Name: "src/a.ts", Status: "modified", Patch: "@@ -1,1 +1,2 @@\n x\n+fetch(\"https://api.good.io/x\"); fetch(\"https://api.evil.io\")"},
+		{Name: "package.json", Status: "modified", Patch: "@@ -1 +1 @@\n-{}\n+{}"},
+	}
+	fx.gh.blobs["package.json@base1"] = github.Blob{SHA: "p1", Content: []byte(`{"dependencies":{}}`)}
+	fx.gh.blobs["package.json@"+head] = github.Blob{SHA: "p2", Content: []byte(`{"dependencies":{"hono":"^4","left-pad":"1"}}`)}
+
+	// No charter yet: the report says so and lists everything.
+	fx.tick()
+	p, r := powersOf(t, fx, 6)
+	if p.HeadSHA != head || r.Verdict != powers.VerdictNoCharter || len(r.Findings) != 4 {
+		t.Fatalf("%+v %+v", p, r)
+	}
+
+	// The same head and charter are not scanned again.
+	files := fx.gh.count("PRFiles")
+	fx.tick()
+	if fx.gh.count("PRFiles") != files {
+		t.Error("scanned the same head twice")
+	}
+
+	// A charter on the default branch: scanned again against it.
+	fx.gh.blobs[powers.CharterPath+"@main"] = github.Blob{SHA: "c1", Content: []byte(testCharter)}
+	fx.tick()
+	p, r = powersOf(t, fx, 6)
+	if p.CharterSHA != "c1" || r.Verdict != powers.VerdictOutside {
+		t.Fatalf("%+v %+v", p, r)
+	}
+	for _, f := range r.Findings {
+		if want := f.What == "api.good.io" || f.What == "hono"; f.Inside != want {
+			t.Errorf("%+v", f)
+		}
+	}
+
+	// A new head gets its own report; the old one stays.
+	pr.Head.SHA = newHead
+	fx.gh.files[6] = []github.File{{Name: "src/a.ts", Status: "modified", Patch: "@@ -1,1 +1,2 @@\n x\n+fetch(\"https://api.good.io/y\")"}}
+	fx.tick()
+	p, r = powersOf(t, fx, 6)
+	if p.HeadSHA != newHead || r.Verdict != powers.VerdictInside {
+		t.Fatalf("%+v %+v", p, r)
+	}
+	if _, ok, _ := fx.store.PowersOf(fx.ctx, fx.item(memory.KindPR, 6).ID, head); !ok {
+		t.Error("the old head's report is gone")
+	}
+}
+
+func TestPowersScanIsShadow(t *testing.T) {
+	// The same PR with and without a report that says it is far outside
+	// the charter moves the same way: the check decides nothing.
+	run := func(withCharter bool) (string, int, int) {
+		fx := newFixture(t)
+		fx.discover()
+		fx.seed(memory.KindIssue, 5, 0, "building")
+		fx.seed(memory.KindPR, 6, 5, "awaiting-merge")
+		fx.gh.openPR(6, 5)
+		fx.gh.files[6] = []github.File{{Name: "migrations/1.sql", Status: "added", Patch: "@@ -0,0 +1 @@\n+DROP TABLE cards;"}}
+		if withCharter {
+			fx.gh.blobs[powers.CharterPath+"@main"] = github.Blob{SHA: "c1", Content: []byte(testCharter)}
+		}
+		fx.tick()
+		fx.tick()
+		if _, r := powersOf(t, fx, 6); withCharter && r.Verdict != powers.VerdictOutside {
+			t.Errorf("verdict %s", r.Verdict)
+		}
+		return fx.state(memory.KindPR, 6), fx.gh.count("SetStatus"), fx.gh.count("Comment")
+	}
+	s1, st1, c1 := run(false)
+	s2, st2, c2 := run(true)
+	if s1 != s2 || st1 != st2 || c1 != c2 {
+		t.Errorf("without a charter %s/%d/%d, with %s/%d/%d", s1, st1, c1, s2, st2, c2)
+	}
+}
+
+func TestPowersScanSkipsClosedAndTerminal(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindPR, 7, 0, "done")
+	pr := fx.gh.openPR(8, 0)
+	fx.seed(memory.KindPR, 8, 0, "awaiting-merge")
+	pr.State = "closed"
+	fx.gh.openPR(7, 0)
+	fx.tick()
+	for _, n := range []int{7, 8} {
+		if _, ok, _ := fx.store.LatestPowers(fx.ctx, fx.item(memory.KindPR, n).ID); ok {
+			t.Errorf("PR %d scanned", n)
+		}
+	}
+}
+
+func TestPowersCharterReadFailureScansNothing(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindPR, 6, 0, "awaiting-merge")
+	fx.gh.openPR(6, 0)
+	fx.gh.setFail("ReadFile", &github.APIError{Status: 500, Message: "boom"})
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.e.syncPowers(fx.ctx, rc, []memory.Item{fx.item(memory.KindPR, 6)})
+	if _, ok, _ := fx.store.LatestPowers(fx.ctx, fx.item(memory.KindPR, 6).ID); ok {
+		t.Error("scanned without knowing the charter")
+	}
+}

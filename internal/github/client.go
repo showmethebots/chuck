@@ -145,7 +145,10 @@ type PR struct {
 		Repo *RepoRef `json:"repo"`
 	} `json:"head"`
 	Base struct {
-		Ref  string   `json:"ref"`
+		Ref string `json:"ref"`
+		// SHA is the base branch's head as GitHub last computed it; the
+		// powers check reads manifests there (#196).
+		SHA  string   `json:"sha"`
 		Repo *RepoRef `json:"repo"`
 	} `json:"base"`
 }
@@ -183,6 +186,9 @@ type File struct {
 	Name         string `json:"filename"`
 	PreviousName string `json:"previous_filename"`
 	Status       string `json:"status"`
+	// Patch is the file's unified diff, "" when GitHub shows none (a
+	// binary file, or one too large). Only the powers check reads it.
+	Patch string `json:"patch"`
 }
 
 // ErrTooManyFiles is a PR whose file list GitHub truncates at 3000.

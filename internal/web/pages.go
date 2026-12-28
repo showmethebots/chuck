@@ -51,6 +51,7 @@ type PageStore interface {
 	ItemByNumber(ctx context.Context, repoID int64, kind string, number int) (memory.Item, error)
 	InsertAnswer(ctx context.Context, a memory.Answer, at time.Time) error
 	Tryouts(ctx context.Context, repoID int64) (map[int64]memory.Tryout, error)
+	LatestPowers(ctx context.Context, itemID int64) (memory.Powers, bool, error)
 	RecordTryout(ctx context.Context, t memory.Tryout, at time.Time) (bool, error)
 	Transitions(ctx context.Context, itemID int64) ([]memory.Transition, error)
 	AllRunsForItem(ctx context.Context, itemID int64) ([]memory.Run, error)
@@ -584,6 +585,10 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		v := prViewOf(rp, it, issues, runs)
+		if v.Powers, err = p.powersOf(ctx, it); err != nil {
+			p.fail(w, r, err)
+			return
+		}
 		pr = &v
 		t, err := p.Store.LatestTransition(ctx, it.ID)
 		if err != nil {

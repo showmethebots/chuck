@@ -103,6 +103,9 @@ make skills-check
   tests, and `make validate` has to keep passing on the shipped `config/`.
 - A change to the Go version has to touch `go.mod` and both Dockerfiles
   together.
+- The powers check (`internal/powers`) is shadow. A change that lets its
+  report reach `loop.Transition`, a status, a label or a prompt is a
+  change to the merge gate, and is reviewed as one.
 
 ## Not findings
 
@@ -337,6 +340,7 @@ in the spec's "Identities", "Who can merge", "The Claude proxy" and
 | `internal/github/**` | secrets, authorization, client-data |
 | `internal/setupapp/**` | auth-session, authorization, secrets, client-data |
 | `internal/memory/**` | client-data |
+| `internal/powers/**` | client-data, supply-chain |
 | `internal/loop/**` | authorization, client-data |
 | `internal/engine/**` | authorization, client-data, secrets |
 | `internal/doctor/**` | authorization, secrets |

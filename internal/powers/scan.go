@@ -1,0 +1,440 @@
+package powers
+
+import (
+	"cmp"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Version is the scanner's version. A report made by another version is
+// made again, so a better scanner re-reads every open PR.
+const Version = 1
+
+// Kind is what a finding says the change can newly do.
+type Kind string
+
+// The kinds of power, in the order a card lists them.
+const (
+	KindDestructive   Kind = "destructive-migration"
+	KindSend          Kind = "send"
+	KindHost          Kind = "host"
+	KindFrame         Kind = "frame"
+	KindEnv           Kind = "env"
+	KindScope         Kind = "scope"
+	KindDependency    Kind = "dependency"
+	KindInstallScript Kind = "install-script"
+	KindTrigger       Kind = "trigger"
+	KindUnread        Kind = "unread"
+	KindKernel        Kind = "kernel"
+)
+
+var kindOrder = []Kind{KindDestructive, KindSend, KindHost, KindFrame, KindEnv, KindScope,
+	KindDependency, KindInstallScript, KindTrigger, KindUnread, KindKernel}
+
+// Finding is one power the change adds. What is the host, name, package,
+// provider or path, made only of characters its kind allows, so nothing a
+// builder wrote reaches the dashboard but a name.
+type Finding struct {
+	Kind   Kind   `json:"kind"`
+	What   string `json:"what"`
+	File   string `json:"file,omitempty"`
+	Line   int    `json:"line,omitempty"` // in the PR's version of File
+	Note   string `json:"note,omitempty"` // fixed words from this package
+	Inside bool   `json:"inside"`
+}
+
+// Verdict is the report's one word.
+type Verdict string
+
+// Verdicts.
+const (
+	// Inside: every power the change adds, if any, is in the charter.
+	VerdictInside Verdict = "inside"
+	// Outside: at least one power the change adds is not.
+	VerdictOutside Verdict = "outside"
+	// Kernel: the only thing outside is an edit to kernel files.
+	VerdictKernel Verdict = "kernel"
+	// NoCharter: the repo has no charter on its default branch.
+	VerdictNoCharter Verdict = "no-charter"
+	// BadCharter: the repo's charter could not be read.
+	VerdictBadCharter Verdict = "bad-charter"
+)
+
+// Report is what the check says of one head of a PR.
+type Report struct {
+	Version    int       `json:"version"`
+	Verdict    Verdict   `json:"verdict"`
+	CharterSHA string    `json:"charter_sha,omitempty"`
+	CharterErr string    `json:"charter_err,omitempty"`
+	MinAgeDays int       `json:"min_age_days,omitempty"`
+	Findings   []Finding `json:"findings"`
+}
+
+// Change is one file a PR changes, as GitHub lists it.
+type Change struct {
+	Path, PreviousPath, Status string
+	// Patch is GitHub's unified diff of the file; "" when GitHub showed
+	// none (a binary file, or one too large).
+	Patch string
+}
+
+// Manifest is a dependency or platform file read whole at the PR's base and
+// head, since a patch's few lines of context cannot say which block a line
+// is in.
+type Manifest struct {
+	Path       string
+	Base, Head []byte
+	// BaseMissing and HeadMissing mean the file does not exist there.
+	BaseMissing, HeadMissing bool
+	// Err is set when chuck could not read it; the scan says so.
+	Err string
+}
+
+// Input is what the engine read for one head of a PR.
+type Input struct {
+	Changes []Change
+	// TooManyFiles is a PR GitHub lists only part of.
+	TooManyFiles bool
+	Manifests    []Manifest
+	// Charter is the file at CharterPath on the default branch; nil when
+	// there is none. CharterSHA is its blob sha.
+	Charter    []byte
+	CharterSHA string
+}
+
+// manifestNames are the files read whole: their base name.
+var manifestNames = map[string]bool{
+	"package.json": true, "go.mod": true, "requirements.txt": true,
+	"wrangler.json": true, "wrangler.jsonc": true,
+}
+
+// IsManifest says whether the engine should read a changed file whole.
+func IsManifest(p string) bool {
+	return manifestNames[path.Base(p)] && !strings.Contains("/"+p, "/node_modules/")
+}
+
+// Scan judges one head of a PR.
+func Scan(in Input) Report {
+	r := Report{Version: Version, CharterSHA: in.CharterSHA}
+	var ch *Charter
+	switch {
+	case in.Charter == nil:
+		r.Verdict = VerdictNoCharter
+	default:
+		c, err := ParseCharter(in.Charter)
+		if err != nil {
+			r.Verdict, r.CharterErr = VerdictBadCharter, clip(err.Error(), 600)
+		} else {
+			ch, r.MinAgeDays = c, c.MinAgeDays
+		}
+	}
+	s := &scan{charter: ch, plainVars: map[string]bool{}, removed: map[string]map[string]bool{}}
+	for _, m := range in.Manifests {
+		s.manifest(m)
+	}
+	for _, c := range in.Changes {
+		s.removedOf(c)
+	}
+	for _, c := range in.Changes {
+		s.change(c)
+	}
+	if in.TooManyFiles {
+		s.add(Finding{Kind: KindUnread, What: "the whole PR", Note: "GitHub lists at most 3000 files"})
+	}
+	r.Findings = s.findings()
+	if r.Verdict == "" {
+		r.Verdict = verdictOf(r.Findings)
+	}
+	return r
+}
+
+func verdictOf(fs []Finding) Verdict {
+	kernel := false
+	for _, f := range fs {
+		if f.Inside {
+			continue
+		}
+		if f.Kind != KindKernel {
+			return VerdictOutside
+		}
+		kernel = true
+	}
+	if kernel {
+		return VerdictKernel
+	}
+	return VerdictInside
+}
+
+// scan gathers findings for one PR.
+type scan struct {
+	charter *Charter
+	// plainVars are config values the platform files declare: reading one
+	// is not reading a secret.
+	plainVars map[string]bool
+	// removed are, by kind, what the PR's removed lines already had: a
+	// host or name that only moved is not new.
+	removed map[string]map[string]bool
+	found   []Finding
+}
+
+func (s *scan) add(f Finding) {
+	f.What = clip(f.What, maxEntry)
+	f.Inside = s.charter.allows(f)
+	s.found = append(s.found, f)
+}
+
+// findings are the scan's findings, one per kind and what (the first place
+// it was seen), in card order.
+func (s *scan) findings() []Finding {
+	seen := map[string]bool{}
+	out := []Finding{}
+	for _, f := range s.found {
+		k := string(f.Kind) + "\x00" + f.What
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, f)
+	}
+	slices.SortStableFunc(out, func(a, b Finding) int {
+		return cmp.Compare(slices.Index(kindOrder, a.Kind), slices.Index(kindOrder, b.Kind))
+	})
+	return out
+}
+
+func (s *scan) wasRemoved(kind Kind, what string) bool { return s.removed[string(kind)][what] }
+
+func (s *scan) markRemoved(kind Kind, what string) {
+	if s.removed[string(kind)] == nil {
+		s.removed[string(kind)] = map[string]bool{}
+	}
+	s.removed[string(kind)][what] = true
+}
+
+// fileClass says how much of a file the line scanners read.
+type fileClass int
+
+const (
+	classCode     fileClass = iota
+	classConfig             // json, toml, yaml: also bare hosts
+	classDoc                // prose: nothing but a kernel edit
+	classLock               // lockfiles: install scripts only
+	classVendored           // vendored skills: kernel only
+)
+
+var (
+	docExt    = map[string]bool{".md": true, ".mdx": true, ".markdown": true, ".txt": true, ".rst": true, ".adoc": true}
+	configExt = map[string]bool{".json": true, ".jsonc": true, ".json5": true, ".toml": true, ".yaml": true, ".yml": true}
+	lockNames = map[string]bool{"package-lock.json": true, "npm-shrinkwrap.json": true, "yarn.lock": true,
+		"pnpm-lock.yaml": true, "bun.lock": true, "bun.lockb": true, "go.sum": true, "Cargo.lock": true,
+		"poetry.lock": true, "Pipfile.lock": true, "composer.lock": true, "Gemfile.lock": true, "uv.lock": true}
+	binaryExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".ico": true,
+		".svgz": true, ".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".eot": true, ".pdf": true,
+		".zip": true, ".gz": true, ".tgz": true, ".mp3": true, ".mp4": true, ".webm": true, ".wasm": true, ".lockb": true}
+)
+
+func classOf(p string) fileClass {
+	base := path.Base(p)
+	ext := strings.ToLower(path.Ext(p))
+	switch {
+	case lockNames[base]:
+		return classLock
+	case strings.HasPrefix(p, ".claude/skills/"):
+		return classVendored
+	case docExt[ext], strings.HasPrefix(p, "docs/"), base == "LICENSE", base == "CHANGELOG":
+		return classDoc
+	case configExt[ext]:
+		return classConfig
+	}
+	return classCode
+}
+
+func isWranglerTOML(p string) bool { return path.Base(p) == "wrangler.toml" }
+
+// isMigration says whether a file is a database migration.
+func isMigration(p string) bool {
+	return strings.HasSuffix(strings.ToLower(p), ".sql") || strings.Contains("/"+p, "/migrations/")
+}
+
+// hunk is "@@ -a,b +c,d @@".
+var hunkRe = regexp.MustCompile(`^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@`)
+
+// line is one line of a patch: added, removed or context, with its line
+// number in the PR's version (0 for a removed line).
+type line struct {
+	op   byte // '+', '-' or ' '
+	text string
+	num  int
+}
+
+func patchLines(patch string) []line {
+	var out []line
+	num := 0
+	for _, raw := range strings.Split(patch, "\n") {
+		if m := hunkRe.FindStringSubmatch(raw); m != nil {
+			num, _ = strconv.Atoi(m[1])
+			continue
+		}
+		if raw == "" {
+			continue
+		}
+		switch raw[0] {
+		case '+':
+			out = append(out, line{'+', raw[1:], num})
+			num++
+		case '-':
+			out = append(out, line{'-', raw[1:], 0})
+		case ' ':
+			out = append(out, line{' ', raw[1:], num})
+			num++
+		}
+	}
+	return out
+}
+
+// removedOf records what a file's removed lines held.
+func (s *scan) removedOf(c Change) {
+	if isWranglerTOML(c.Path) {
+		s.wranglerTOMLVars(patchLines(c.Patch))
+	}
+	cl := classOf(c.Path)
+	if cl == classDoc || cl == classLock || cl == classVendored {
+		return
+	}
+	for _, l := range patchLines(c.Patch) {
+		if l.op != '-' {
+			continue
+		}
+		for _, h := range hostsIn(l.text, cl == classConfig) {
+			s.markRemoved(KindHost, h)
+			s.markRemoved(KindFrame, h)
+		}
+		for _, n := range envReads(l.text) {
+			s.markRemoved(KindEnv, n)
+		}
+		for _, p := range sendsIn(l.text) {
+			s.markRemoved(KindSend, p)
+		}
+		for _, sc := range scopesIn(l.text) {
+			s.markRemoved(KindScope, sc)
+		}
+	}
+}
+
+// change scans one changed file.
+func (s *scan) change(c Change) {
+	for _, p := range []string{c.Path, c.PreviousPath} {
+		if p != "" && isKernel(s.charter, p) {
+			s.add(Finding{Kind: KindKernel, What: c.Path, File: c.Path, Note: kernelNote(c.Status)})
+			break
+		}
+	}
+	cl := classOf(c.Path)
+	if isMigration(c.Path) || isMigration(c.PreviousPath) {
+		s.migration(c)
+		return
+	}
+	if c.Status == "removed" || cl == classDoc || cl == classVendored {
+		return
+	}
+	if c.Patch == "" {
+		if !binaryExt[strings.ToLower(path.Ext(c.Path))] && !IsManifest(c.Path) && cl != classLock && c.Status != "renamed" {
+			s.add(Finding{Kind: KindUnread, What: c.Path, File: c.Path, Note: "GitHub showed no diff for it"})
+		}
+		return
+	}
+	lines := patchLines(c.Patch)
+	if cl == classLock {
+		s.lockfile(c.Path, lines)
+		return
+	}
+	if isWranglerTOML(c.Path) {
+		s.wranglerTOML(c.Path, lines)
+	}
+	csp := false
+	for _, l := range lines {
+		if l.op == '-' {
+			continue
+		}
+		onCSP := cspLine.MatchString(l.text)
+		if l.op == ' ' {
+			csp = cspState(csp, onCSP, l.text)
+			continue
+		}
+		inCSP := csp || onCSP
+		csp = cspState(csp, onCSP, l.text)
+		if isComment(l.text) {
+			// A comment calls nothing: a docs link there is not a host.
+			continue
+		}
+		for _, h := range hostsIn(l.text, cl == classConfig) {
+			k := KindHost
+			if inCSP {
+				k = KindFrame
+			}
+			if !s.wasRemoved(k, h) {
+				s.add(Finding{Kind: k, What: h, File: c.Path, Line: l.num})
+			}
+		}
+		if cl == classCode {
+			for _, n := range envReads(l.text) {
+				if !s.plainVars[n] && !commonEnv[n] && !s.wasRemoved(KindEnv, n) {
+					s.add(Finding{Kind: KindEnv, What: n, File: c.Path, Line: l.num, Note: "read in code"})
+				}
+			}
+			for _, p := range sendsIn(l.text) {
+				if !s.wasRemoved(KindSend, p) {
+					s.add(Finding{Kind: KindSend, What: p, File: c.Path, Line: l.num})
+				}
+			}
+		}
+		for _, sc := range scopesIn(l.text) {
+			if !s.wasRemoved(KindScope, sc) {
+				s.add(Finding{Kind: KindScope, What: sc, File: c.Path, Line: l.num})
+			}
+		}
+	}
+}
+
+func kernelNote(status string) string {
+	switch status {
+	case "added":
+		return "added"
+	case "removed":
+		return "removed"
+	case "renamed":
+		return "renamed"
+	}
+	return "changed"
+}
+
+// isComment says whether a line is only a comment, in the comment styles
+// of the languages chuck's repos use.
+func isComment(text string) bool {
+	t := strings.TrimSpace(text)
+	for _, p := range []string{"//", "#", "/*", "* ", "<!--"} {
+		if strings.HasPrefix(t, p) {
+			return true
+		}
+	}
+	return t == "*"
+}
+
+// cspLine is a line naming a CSP directive that loads or frames a host.
+var cspLine = regexp.MustCompile(`(?i)\b(?:default|script|style|img|font|connect|media|object|frame|child|worker|manifest|prefetch)-?src\b|\bframe-?ancestors\b|\bform-?action\b`)
+
+// cspState carries a CSP directive across the lines of a list it opens:
+// a directive line with more [ than ] starts one, a line closing it ends it.
+func cspState(in, onCSP bool, text string) bool {
+	open := strings.Count(text, "[") - strings.Count(text, "]")
+	switch {
+	case onCSP && open > 0:
+		return true
+	case in && open < 0:
+		return false
+	}
+	return in
+}

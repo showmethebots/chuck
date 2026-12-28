@@ -277,6 +277,14 @@ details.passed .checklist { margin-top: .3rem; }
 .pr-facts { list-style: none; padding: 0; margin: 0 0 .7rem; display: flex; flex-direction: column; gap: .2rem; font-size: .9rem; }
 .pr-facts li { overflow-wrap: anywhere; }
 .pr-facts .size { font-family: var(--font-mono); font-size: .85em; color: var(--muted); }
+.powers { background: var(--paper-2); border-radius: 12px; border-left: 5px solid var(--muted); padding: .7rem .8rem; margin: 0 0 .7rem; overflow-wrap: anywhere; }
+.powers.inside { border-left-color: var(--ok); }
+.powers.outside, .powers.bad-charter { border-left-color: var(--hot); }
+.powers.kernel, .powers.no-charter { border-left-color: var(--warn); }
+.powers-line { margin: 0 0 .5rem; font-weight: 600; }
+.powers-note { margin: .4rem 0 0; color: var(--muted); font-size: .9em; }
+.powers details.passed { margin-top: .4rem; }
+.powers details.kernel summary { color: var(--muted); }
 .desc { border-top: 1px solid var(--line); padding-top: .6rem; }
 .desc .kicker { color: var(--muted); }
 .prose .ph { font-weight: 800; margin: .7rem 0 .2rem; }
