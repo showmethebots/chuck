@@ -378,8 +378,10 @@ Clark settled these on 2026-12-28. **None of the powers below is granted yet,**
 and an answer here approves no issue. Before one is used, Clark moves it up
 into Powers, in a change to this file. A builder whose approved issue needs one
 asks for that (last section) and does not edit this file. The rules above hold
-for each of them once it is built, with one exception: rule 6 describes the
-warden in shadow, so the change that lets it decide has to rewrite that rule.
+for each of them once it is built, except where the warden clears a change.
+Rule 6 describes it in shadow, and under rules 1 to 3 only a trusted person's
+approval releases a risk path. So the change that lets it decide has to rewrite
+rules 1 to 3 as well as rule 6, here and in `AGENTS.md`.
 
 | Decision | Power it will add | From |
 | --- | --- | --- |
