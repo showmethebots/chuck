@@ -72,7 +72,11 @@ func itemButtons(rp memory.Repo, it memory.Item, open *memory.Run, reviewedSHA s
 			if to == string(loop.StateMerging) {
 				to = string(loop.StateAwaitingMerge)
 			}
-			bs = append(bs, button{Action: loop.ActionRequeue, Label: "Re-queue to " + to})
+			label := "Re-queue to " + to
+			if to == string(loop.StateValidating) {
+				label = "Check it again" // #185: the press reruns the after-merge checks
+			}
+			bs = append(bs, button{Action: loop.ActionRequeue, Label: label})
 		}
 		bs = append(bs, button{Action: loop.ActionCloseOut, Label: "Close out",
 			Confirm: "Close this item out of the loop?"})

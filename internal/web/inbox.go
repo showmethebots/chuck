@@ -89,6 +89,8 @@ type card struct {
 	// FollowUp, on a Try it card (#179), opens a new GitHub issue that
 	// follows up the shipped work.
 	FollowUp string
+	// PR is what a pull request's card says of the PR itself (#185).
+	PR *prView
 }
 
 // answerTo is the box that answers chuck's questions on an issue.
@@ -480,12 +482,15 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 	c := card{Repo: rp, Item: it, Since: it.StateSince, Title: titleOf(it, issues), Link: ghLink(rp, it),
 		Ref: fmt.Sprintf("#%d", it.Number)}
 	reviewed := ""
-	if loop.State(it.State) == loop.StateAwaitingMerge && it.Kind == memory.KindPR {
-		runs, err := p.Store.AllRunsForItem(ctx, it.ID)
-		if err != nil {
+	var runs []memory.Run
+	if it.Kind == memory.KindPR {
+		var err error
+		if runs, err = p.Store.AllRunsForItem(ctx, it.ID); err != nil {
 			return c, err
 		}
-		reviewed = reviewedSHAOf(runs)
+		if loop.State(it.State) == loop.StateAwaitingMerge {
+			reviewed = reviewedSHAOf(runs)
+		}
 	}
 	reason := ""
 	if loop.State(it.State) != loop.StateAwaitingApproval {
@@ -497,27 +502,20 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		reason = clipKeep(proseMax, t.Reason)
 	}
 	v, hasIntake := b.intake[it.ID]
-	switch loop.State(it.State) {
-	case loop.StateAwaitingMerge:
-		c.Kind = kindMerge
+	if it.Kind == memory.KindPR {
+		pv := prViewOf(rp, it, issues, runs)
+		c.PR = &pv
 		if it.IssueNumber != 0 {
 			c.Ref = fmt.Sprintf("PR %d for #%d", it.Number, it.IssueNumber)
 		} else {
 			c.Ref = fmt.Sprintf("PR %d", it.Number)
 		}
-		c.Why = "chuck will not merge this on its own review."
-		if hs := holdsOf(clip(detailClip, reason)); hs != nil {
-			c.Why = "chuck held it for you:"
-			c.Holds = hs
-		} else if reason != "" {
-			c.Why = "chuck held it: " + reason
-		}
-		if rv, ok := b.review[it.ID]; ok {
-			c.Facts = append(c.Facts, fmt.Sprintf("Review: %d findings", rv.FindingsCount))
-		}
-		if reviewed != "" {
-			c.Facts = append(c.Facts, "Reviewed "+shortSHA(reviewed))
-		} else {
+	}
+	switch loop.State(it.State) {
+	case loop.StateAwaitingMerge:
+		c.Kind = kindMerge
+		c.Why, c.Holds = prStatus(it, reason, *c.PR)
+		if reviewed == "" {
 			c.Detail = append(c.Detail, "No review of the current head yet, so there is nothing to approve here.")
 		}
 		if canAct && sendBackable(rp, it) {
@@ -583,8 +581,13 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		if reason != "" {
 			c.Why = "chuck stopped: " + reason
 		}
-		if it.EscalatedFrom != "" {
-			c.Facts = append(c.Facts, "Was "+it.EscalatedFrom)
+		if c.PR != nil {
+			c.Why, _ = prStatus(it, reason, *c.PR)
+			if reason != "" && len(c.PR.Checks) > 0 {
+				c.Detail = append(c.Detail, "What chuck recorded:\n\n"+reason)
+			}
+		} else if it.EscalatedFrom != "" {
+			c.Facts = append(c.Facts, "Was "+wordsOf(it.EscalatedFrom))
 		}
 		if canAct && it.Kind == memory.KindIssue && it.EscalatedFrom == string(loop.StateIntake) {
 			c.Answer = answerTo(fmt.Sprintf("One GitHub sign-in, then your answer is added to #%d as you and chuck reads the issue again.", it.Number))
@@ -609,6 +612,9 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 	case loop.StateAwaitingProdApproval:
 		c.Kind = kindDeploy
 		c.Why = "It merged and passed its checks. Production waits for you."
+		if reason != "" {
+			c.Detail = append(c.Detail, "What chuck recorded:\n\n"+reason)
+		}
 	default:
 		c.Kind = kindStart
 		c.Why = fmt.Sprintf("chuck holds the %s run until you start it.", it.PendingStage)
@@ -638,6 +644,9 @@ func effectOf(bt button, it memory.Item) string {
 	case loop.ActionCloseApproach:
 		return fmt.Sprintf("Closes #%d out of the loop. Nothing in it is built.", it.Number)
 	case loop.ActionRequeue:
+		if it.EscalatedFrom == string(loop.StateValidating) {
+			return "Runs chuck's after-merge checks again."
+		}
 		return "Sends it back into the loop where it stopped."
 	case loop.ActionCloseOut:
 		return "Takes it out of the loop. Nothing more is built or merged."

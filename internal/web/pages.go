@@ -119,19 +119,21 @@ var refresh = map[string]int{"home": 30, "repos": 30, "item": 30, "run": 30}
 
 func (p *Pages) parse() error {
 	funcs := template.FuncMap{
-		"ago":     func(t time.Time) string { return since(p.now(), t) },
-		"stamp":   stamp,
-		"usd":     func(v float64) string { return fmt.Sprintf("$%.2f", v) },
-		"short":   shortSHA,
-		"clip":    func(s string) string { return clip(titleClip, s) },
-		"spans":   spans,
-		"fold":    fold,
-		"prose":   proseOf,
-		"whole":   proseWhole,
-		"pretty":  prettyJSON,
-		"ms":      func(n int64) string { return (time.Duration(n) * time.Millisecond).String() },
-		"ghIssue": func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/issues/%d", o, r, n) },
-		"ghPR":    func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/pull/%d", o, r, n) },
+		"ago":        func(t time.Time) string { return since(p.now(), t) },
+		"stamp":      stamp,
+		"usd":        func(v float64) string { return fmt.Sprintf("$%.2f", v) },
+		"short":      shortSHA,
+		"clip":       func(s string) string { return clip(titleClip, s) },
+		"spans":      spans,
+		"fold":       fold,
+		"prose":      proseOf,
+		"whole":      proseWhole,
+		"pretty":     prettyJSON,
+		"ms":         func(n int64) string { return (time.Duration(n) * time.Millisecond).String() },
+		"ghIssue":    func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/issues/%d", o, r, n) },
+		"ghPR":       func(o, r string, n int) string { return fmt.Sprintf("https://github.com/%s/%s/pull/%d", o, r, n) },
+		"stateLabel": stateLabel,
+		"wordsOf":    wordsOf,
 	}
 	p.tmpl = map[string]*template.Template{}
 	for _, name := range pageNames {
@@ -563,8 +565,28 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	if p.Actions != nil {
 		buttons = brief.approachButtons(it, buttons)
 	}
-	lines, err := brief.lines(ctx, it, len(buttons) > 0)
-	if err != nil {
+	var lines []briefLine
+	var pr *prView
+	var why string
+	var holds []string
+	if it.Kind == memory.KindPR {
+		// A PR's page says what the PR is and why it waits (#185), not
+		// the intake brief of the issue it builds.
+		issues := map[int]memory.Item{}
+		for _, o := range all {
+			if o.Kind == memory.KindIssue {
+				issues[o.Number] = o
+			}
+		}
+		v := prViewOf(rp, it, issues, runs)
+		pr = &v
+		t, err := p.Store.LatestTransition(ctx, it.ID)
+		if err != nil {
+			p.fail(w, r, err)
+			return
+		}
+		why, holds = prStatus(it, clipKeep(proseMax, t.Reason), v)
+	} else if lines, err = brief.lines(ctx, it, len(buttons) > 0); err != nil {
 		p.fail(w, r, err)
 		return
 	}
@@ -572,7 +594,7 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(trs, func(i, j int) bool { return trs[i].ID > trs[j].ID })
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
 		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
-		"Open": open, "Buttons": buttons, "Brief": lines, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
+		"Open": open, "Buttons": buttons, "Brief": lines, "PR": pr, "Why": why, "Holds": holds, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
 		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 

@@ -127,14 +127,17 @@ func splitOptions(s string) []askOption {
 	return out
 }
 
-// span is a run of text, Code when intake wrote it between backticks.
+// span is a run of text, Code when intake wrote it between backticks and
+// Bold between double asterisks (#185).
 type span struct {
 	Text string
 	Code bool
+	Bold bool
 }
 
-// spans cuts s at its backticks so a template shows `x` as code. An
-// unclosed backtick is left as text.
+// spans cuts s at its backticks so a template shows `x` as code, and the
+// text between them at its double asterisks so it shows **x** as bold.
+// An unclosed mark is left as text.
 func spans(s string) []span {
 	var out []span
 	for {
@@ -147,12 +150,38 @@ func spans(s string) []span {
 			break
 		}
 		if i > 0 {
-			out = append(out, span{Text: s[:i]})
+			out = append(out, bolds(s[:i])...)
 		}
 		if j > 0 {
 			out = append(out, span{Text: s[i+1 : i+1+j], Code: true})
 		}
 		s = s[i+2+j:]
+	}
+	if s != "" {
+		out = append(out, bolds(s)...)
+	}
+	return out
+}
+
+// bolds cuts plain text at its double asterisks.
+func bolds(s string) []span {
+	var out []span
+	for {
+		i := strings.Index(s, "**")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(s[i+2:], "**")
+		if j < 0 {
+			break
+		}
+		if i > 0 {
+			out = append(out, span{Text: s[:i]})
+		}
+		if j > 0 {
+			out = append(out, span{Text: s[i+2 : i+2+j], Bold: true})
+		}
+		s = s[i+4+j:]
 	}
 	if s != "" {
 		out = append(out, span{Text: s})

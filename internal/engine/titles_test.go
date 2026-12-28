@@ -128,3 +128,25 @@ func TestTitleBackfillsThatFailGoLast(t *testing.T) {
 		t.Errorf("read after the second tick = %d", got)
 	}
 }
+
+// A PR waiting on a person keeps its description and size current for its
+// card (#185); a PR not waiting is not read again.
+func TestPRTextKeptForItsCard(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindIssue, 5, 0, "in-pr")
+	fx.seed(memory.KindPR, 6, 5, "awaiting-merge")
+	pr := fx.gh.openPR(6, 5)
+	pr.Title, pr.Body = "Do the thing (#5)", "## What changed\n\n- a thing"
+	pr.Additions, pr.Deletions, pr.ChangedFiles, pr.Commits = 40, 2, 3, 1
+	fx.tick()
+	got := fx.item(memory.KindPR, 6)
+	if got.Title != "Do the thing (#5)" || got.PR != (memory.PRText{Body: "## What changed\n\n- a thing", Additions: 40, Deletions: 2, Files: 3, Commits: 1}) {
+		t.Fatalf("PR = %q %+v", got.Title, got.PR)
+	}
+	pr.Body, pr.Additions = "longer", 41
+	fx.tick()
+	if got := fx.item(memory.KindPR, 6).PR; got.Body != "longer" || got.Additions != 41 {
+		t.Errorf("not reread: %+v", got)
+	}
+}

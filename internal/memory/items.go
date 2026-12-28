@@ -121,8 +121,11 @@ type Item struct {
 	NudgedAt      time.Time // when chuck nudged the builder in this state; zero if not
 	Criteria      string    // the issue body as approved; "" before approval
 	Approved      bool      // Criteria was recorded, even if the body was empty
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// PR is a pull request's description and size as chuck last read
+	// them (#185); zero for an issue, and display only.
+	PR        PRText
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Item kinds.
@@ -283,7 +286,8 @@ func (s *Store) RecordEffects(ctx context.Context, transitionID int64, effectsJS
 }
 
 const itemCols = `id, repo_id, kind, number, title, issue_number, ratchet_of, state, state_since,
-	escalated_from, pending_stage, created_at, updated_at, builder, nudged_at, criteria, criteria_count, superseded`
+	escalated_from, pending_stage, created_at, updated_at, builder, nudged_at, criteria, criteria_count, superseded,
+	pr_body, pr_additions, pr_deletions, pr_files, pr_commits`
 
 func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 	var it Item
@@ -291,7 +295,8 @@ func scanItem(row interface{ Scan(...any) error }) (Item, error) {
 	var esc, pending, builder, nudged, criteria sql.NullString
 	var since, created, updated string
 	if err := row.Scan(&it.ID, &it.RepoID, &it.Kind, &it.Number, &it.Title, &issue, &ratchet,
-		&it.State, &since, &esc, &pending, &created, &updated, &builder, &nudged, &criteria, &it.CriteriaCount, &it.Superseded); err != nil {
+		&it.State, &since, &esc, &pending, &created, &updated, &builder, &nudged, &criteria, &it.CriteriaCount, &it.Superseded,
+		&it.PR.Body, &it.PR.Additions, &it.PR.Deletions, &it.PR.Files, &it.PR.Commits); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return it, ErrNotFound
 		}
