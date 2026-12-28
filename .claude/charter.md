@@ -46,12 +46,16 @@ this list does not name, it is a decision for Clark.
   token holds more than that (`github.ChuckPermissions`): write on contents,
   issues, pull requests, statuses and actions, and read on checks and metadata.
   GitHub asks for contents write to merge, and it could also push code. What
-  stops that is chuck's code, not GitHub: nothing in chuck calls those
-  endpoints. A call that writes a file, a branch, a tag or a release with it is
-  a decision. It never holds administration, workflows or secrets.
+  stops that is chuck's code, not GitHub: nothing in chuck makes such a call
+  with this token. One that writes a file, a branch, a tag or a release with it
+  is a decision. It never holds administration, workflows or secrets.
 - **GitHub, for a worker.** One repo, one stage, minted per run
-  (`github.StagePermissions`): intake may write issues, review may comment on
-  the pull request, validate only reads. Nothing sets a status or writes code.
+  (`github.StagePermissions`): intake may write issues, review may write pull
+  requests, validate only reads. None can set a status or write code. Review
+  uses its token only to comment, but GitHub would also let it approve, close,
+  edit or retarget a pull request. What limits that is the gate: `chuck/loop`
+  never comes from a worker, and an App's approval never counts as a code
+  owner's.
 - **GitHub, as a person.** Only with a fresh sign-in, for the one thing they
   pressed, and the token is revoked in the same step.
   - Through chuck's App: add `loop:ready`, add an answer to an issue, comment
@@ -60,13 +64,15 @@ this list does not name, it is a decision for Clark.
     and set up a repo (labels, Allow auto-merge, `merge-gate`, one pull
     request). It also reads every repo that person's sign-in can see, to say
     which are ready, and keeps the result for that person alone. The App may
-    read the names of secrets, never their values, and environments, and may
-    write administration, contents, issues, pull requests, workflows and org
-    properties (`internal/setupapp/manifest.json`).
+    write a repo's administration, contents, issues, pull requests, workflows
+    and properties, write the org's administration (which edits the rulesets
+    every repo's gate rests on), administer the org's properties, and read
+    Actions, environments, metadata and the names of secrets, never their
+    values (`internal/setupapp/manifest.json`).
   - **Planned, and granted here** (#144, #145, #143): create a new repo as that
-    person, private unless they ask for a public one, set its labels and gate,
-    and push its one first commit. Never into a repo that already has commits,
-    and never by loosening an org ruleset.
+    person, private unless they ask for a public one, turn on Allow auto-merge,
+    set its labels and gate, and push its one first commit. Never into a repo
+    that already has commits, and never by loosening an org ruleset.
 - **Claude.** Messages and token counting at `api.anthropic.com`, with chuck's
   own key or subscription token, inside the spend caps. A worker reaches Claude
   only through chuck.
@@ -215,8 +221,9 @@ confines a worker or gates another repo; the page templates, since they hold
 the approve forms and the words a person reads before pressing; and the docs
 that say how chuck is designed or give a person commands to run on production.
 What is left outside is the pages' CSS and images, the other docs, the
-end-to-end tests and migrations that only add. The way to free more is to move
-display code out of the packages above, not to shorten the list.
+end-to-end tests, migrations that only add, and `go.mod` and `go.sum`, where
+only raising a listed module's version is free (Powers). The way to free more
+is to move display code out of the packages above, not to shorten the list.
 
 ## Rules
 
@@ -241,8 +248,8 @@ What merges
 4. An approval does not outlive what it was given on: a push, a retarget or a
    close withdraws it.
    Held by: `TestReviewInvalidation`, `TestRetryChecksBaseBeforeSuccessAndMerge`,
-   `TestMergeNotRetriedWhenHeadMoved`, `TestWithdrawalSurvivesSupersedingClose`
-   (a close that follows a retarget; nothing tests a close alone).
+   `TestMergeNotRetriedWhenHeadMoved`, `TestTransitionTable`,
+   `TestWithdrawalSurvivesSupersedingClose`.
 5. `internal/loop` does no I/O, and never reads the powers report.
    Held by: `TestPackageImportsNoIO`, `TestLoopNeverImportsPowers`.
 6. State is saved before any effect, and every effect is safe to run twice.
@@ -334,12 +341,12 @@ State and secrets
     Held by: `TestOpenUsesWAL` (the WAL half; nothing tests the rest).
 25. Run tokens and sessions are stored only as hashes.
     Held by: `TestMachineEnvIsOnlyTheRunVariables`,
-    `TestVerdictOnlyOnceAndOnlyWhileRunning` (run tokens; nothing tests
-    sessions).
+    `TestVerdictOnlyOnceAndOnlyWhileRunning`,
+    `TestSessionsSlideRevokeAndExpire`, `TestLoopEnumsAreChecked`.
 26. Config is strict, reports every mistake at once, and never holds or prints
     a secret.
     Held by: `TestParseChuckUnknownField`, `TestParseChuckReportsEveryProblem`,
-    `TestResolveReportsEveryUnsetVar`.
+    `TestResolveReportsEveryUnsetVar`, `TestResolveChecksValues`.
 27. chuck runs on exactly one Machine and does not start without a backup.
     Held by: no test.
 

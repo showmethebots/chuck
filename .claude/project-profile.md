@@ -43,7 +43,7 @@ make skills-check
 | `cmd/chuck/main.go` `retiredConfig` | `config/README.md` |
 | `internal/setupapp/manifest.json` (the `chuck-setup` App's permissions) | this profile's `## Identity model` paragraph on GitHub identity |
 | `cmd/chuck/main.go` (env vars and defaults) | its package doc comment, `Dockerfile` `ENV`, `deploy/entrypoint.sh`, `deploy/litestream.yml`, `deploy/smoke-restore.sh`, `deploy/fly.toml` `[env]`, `Makefile` `run`, `docs/phase-0-human-steps.md` (secret and env names), `.env.example` (names checked against the doc comment by `cmd/chuck/dotenv_test.go`), `README.md` "Running locally" |
-| `AGENTS.md` invariants, `internal/github/app.go` permissions, `cmd/chuck/main.go` env vars, `go.mod` modules, public routes, image and CI tools | `.claude/charter.md` (what chuck may do; Clark signs any change to it, and its `Held by` test names are checked by `TestCharterRulesNameRealTests`) |
+| `AGENTS.md` invariants, `internal/github/app.go` permissions, `internal/setupapp/manifest.json`, `cmd/chuck/main.go` env vars, `go.mod` modules, public routes, image and CI tools, `.github/workflows/` job permissions and the secrets they name | `.claude/charter.md` (what chuck may do; Clark signs any change to it, and its `Held by` test names are checked by `TestCharterRulesNameRealTests`) |
 | `Makefile` targets | `README.md` "Development", this profile's `## Mechanical checks` |
 | `AGENTS.md` invariants, `internal/github/webhook.go` (the order and scope of the webhook checks), `internal/github/app.go` `StagePermissions`, `.github/workflows/hook-ranges.yml` | `README.md` "Design choices worth a look" |
 | Top-level and `internal/` directories, `cmd/chuck` subcommands | `README.md` "Layout" |
