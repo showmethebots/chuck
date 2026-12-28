@@ -15,9 +15,11 @@
   // calls), and a home screen app has no loading bar, so the pressed
   // button says it is working and a bar runs along the top until the
   // next page arrives (#187). A second tap on the same form while it works
-  // sends nothing.
+  // sends nothing, for up to 45 seconds.
   var busyText = "Working\u2026";
+  var busyTimer = 0;
   var clearBusy = function () {
+    window.clearTimeout(busyTimer);
     root.classList.remove("sending");
     var forms = document.querySelectorAll("form[data-busy]");
     for (var i = 0; i < forms.length; i++) {
@@ -54,6 +56,10 @@
       button.textContent = busyText;
       button.classList.add("busy");
     }
+    // A press that has had no answer for this long (a lost connection,
+    // with no reload in a home screen app) can be tried again.
+    window.clearTimeout(busyTimer);
+    busyTimer = window.setTimeout(clearBusy, 45000);
   });
   // Back from GitHub's sign-in shows this page as it was left, so it
   // stops saying it is working and can be pressed again.
