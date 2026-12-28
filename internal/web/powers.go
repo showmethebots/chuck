@@ -35,7 +35,7 @@ type powerRow struct {
 }
 
 var kindWords = map[powers.Kind]string{
-	powers.KindDestructive:   "Loses data",
+	powers.KindDestructive:   "Loses or writes data",
 	powers.KindSend:          "Sends or charges",
 	powers.KindHost:          "New outbound host",
 	powers.KindFrame:         "New host in the CSP",

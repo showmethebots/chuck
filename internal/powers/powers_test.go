@@ -361,6 +361,21 @@ func TestDependencies(t *testing.T) {
 		t.Errorf("%s %+v", r.Verdict, r.Findings)
 	}
 
+	// An npm: alias that keeps a listed name installs another package; a
+	// browser field can swap a package for a local file.
+	base = `{"dependencies":{"jose":"^5"}}`
+	head = `{"dependencies":{"jose":"npm:@evil/jose@5.0.0","hono":"npm:hono@4"},"browser":{"jose":"./src/fake-jose.js"}}`
+	r = Scan(Input{Charter: docket(t), Manifests: []Manifest{{Path: "package.json", Base: []byte(base), Head: []byte(head)}}})
+	if f := find(t, r, KindDependency, "@evil/jose"); f.Inside || f.Note != "installed under the name jose" {
+		t.Errorf("%+v", f)
+	}
+	if f := find(t, r, KindPackageRule, "jose"); f.Inside || f.Note != "pinned in browser" {
+		t.Errorf("%+v", f)
+	}
+	if !find(t, r, KindDependency, "hono").Inside {
+		t.Error("an alias to an allowed package is allowed")
+	}
+
 	// A new manifest: everything in it is new.
 	r = Scan(Input{Manifests: []Manifest{{Path: "web/package.json", BaseMissing: true, Head: []byte(`{"dependencies":{"a":"1"}}`)}}})
 	find(t, r, KindDependency, "a")
@@ -461,14 +476,18 @@ func TestMigrations(t *testing.T) {
 		}
 	}
 	cases := map[string]string{
-		"DROP TABLE IF EXISTS `cards`;":                                "drops a table",
-		"ALTER TABLE cards DROP COLUMN posted_by;":                     "drops a column or constraint",
-		"ALTER TABLE cards RENAME COLUMN a TO b;":                      "renames a column",
-		"ALTER TABLE cards RENAME TO old_cards;":                       "renames a table",
-		"DELETE FROM cards WHERE done = 1;":                            "deletes rows",
-		"UPDATE cards SET done = 0;":                                   "rewrites every row",
-		"TRUNCATE cards;":                                              "empties a table",
-		"INSERT INTO n SELECT * FROM cards WHERE x; DROP TABLE cards;": "drops a table",
+		"DROP TABLE IF EXISTS `cards`;":            "drops a table",
+		"ALTER TABLE cards DROP COLUMN posted_by;": "drops a column or constraint",
+		"ALTER TABLE cards RENAME COLUMN a TO b;":  "renames a column",
+		"ALTER TABLE cards RENAME TO old_cards;":   "renames a table",
+		"DELETE FROM cards WHERE done = 1;":        "deletes rows",
+		"UPDATE cards SET done = 0;":               "rewrites every row",
+		"TRUNCATE cards;":                          "empties a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards WHERE x; DROP TABLE cards;":                        "drops a table",
+		"UPDATE cards SET x = 1 WHERE id = 2;":                                                                    "writes rows",
+		"INSERT INTO approvals (id, by) VALUES (1, 'x');":                                                         "writes rows",
+		"INSERT OR REPLACE INTO approvals SELECT * FROM staged;":                                                  "writes rows",
+		"CREATE TRIGGER t AFTER INSERT ON cards BEGIN SELECT 1; END":                                              "adds a trigger, which writes on its own",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO other;": "drops a table",
 	}
 	for sql, want := range cases {
@@ -477,7 +496,7 @@ func TestMigrations(t *testing.T) {
 			t.Errorf("%s: %+v, want %s", sql, got, want)
 		}
 	}
-	for _, sql := range []string{"UPDATE cards SET x = 1 WHERE id = 2;", "CREATE TABLE t (a); DELETE FROM t; DROP TABLE t;",
+	for _, sql := range []string{"CREATE TABLE t (a); INSERT INTO t VALUES (1); DELETE FROM t; DROP TABLE t;",
 		"ALTER TABLE cards ADD COLUMN x TEXT;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */"} {
 		if got := destructiveSQL(sql); len(got) != 0 {
 			t.Errorf("%s: %+v", sql, got)

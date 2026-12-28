@@ -7,7 +7,8 @@ import (
 
 // migration judges a change to a migration file. A migration that shipped
 // (it exists on the base) is history: editing, renaming or removing it is
-// destructive. In the added SQL, anything that loses data is destructive,
+// destructive. In the added SQL, anything that loses or writes data is
+// named (a written row could be an approval no person gave),
 // except a table rebuild: SQLite (D1) changes a table by creating a new
 // one, copying every row into it, dropping the old and renaming the new.
 // Only a copy of every column (SELECT * into no column list) counts: a
@@ -62,6 +63,8 @@ var (
 	sqlUpdate       = regexp.MustCompile(`(?i)^UPDATE\s+(?:OR\s+\w+\s+)?` + ident + `\s+SET\b`)
 	sqlCopy         = regexp.MustCompile(`(?i)^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+` + ident + `\b.*?\bSELECT\b.*?\bFROM\s+` + ident + `(.*)$`)
 	sqlCopyAll      = regexp.MustCompile(`(?i)^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+` + ident + `\s+SELECT\s+\*\s+FROM\s+` + ident + `(.*)$`)
+	sqlInsert       = regexp.MustCompile(`(?i)^(?:INSERT|REPLACE)\s+(?:OR\s+\w+\s+)?INTO\s+` + ident)
+	sqlTrigger      = regexp.MustCompile(`(?i)^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?` + ident)
 	sqlWhere        = regexp.MustCompile(`(?i)\b(?:WHERE|LIMIT|JOIN)\b`)
 )
 
@@ -128,10 +131,23 @@ func destructiveSQL(sql string) []sqlLoss {
 			if t := norm(sqlDelete.FindStringSubmatch(st)[1]); !created[t] {
 				out = append(out, sqlLoss{"deletes rows", t})
 			}
-		case sqlUpdate.MatchString(st) && !sqlWhere.MatchString(st):
+		case sqlUpdate.MatchString(st):
 			if t := norm(sqlUpdate.FindStringSubmatch(st)[1]); !created[t] {
-				out = append(out, sqlLoss{"rewrites every row", t})
+				if sqlWhere.MatchString(st) {
+					out = append(out, sqlLoss{"writes rows", t})
+				} else {
+					out = append(out, sqlLoss{"rewrites every row", t})
+				}
 			}
+		case sqlInsert.MatchString(st):
+			// A rebuild's copy into its new table is not a write; a row
+			// written into a table that already holds data is (it could be
+			// an approval no person gave).
+			if t := norm(sqlInsert.FindStringSubmatch(st)[1]); !created[t] {
+				out = append(out, sqlLoss{"writes rows", t})
+			}
+		case sqlTrigger.MatchString(st):
+			out = append(out, sqlLoss{"adds a trigger, which writes on its own", norm(sqlTrigger.FindStringSubmatch(st)[1])})
 		}
 	}
 	return out

@@ -1121,8 +1121,10 @@ each manifest (`package.json`, `go.mod`, `requirements.txt`,
 `wrangler.json(c)`) whole at the merge base (what the patches are against)
 and the head, and `internal/powers` lists what the change can newly do: a
 new outbound host or CSP host, a new secret or binding read, a scope, a
-dependency or install script, a change to `package.json` scripts or an
-`overrides` or `resolutions` entry, a migration that loses data, a way to
+dependency or install script (an `npm:` alias names the package it
+installs), a change to `package.json` scripts or an `overrides`,
+`resolutions` or `browser` entry, a migration that loses or writes data
+(an `UPDATE`, an `INSERT` into a table it did not create, a trigger), a way to
 send or charge, a cron or route, an edit to kernel files, and any file it
 could not read. A SQLite table rebuild loses nothing only when it copies
 `INSERT INTO new SELECT * FROM old` with no `WHERE`: one that copies a

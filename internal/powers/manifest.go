@@ -58,6 +58,19 @@ var installHooks = []string{"preinstall", "install", "postinstall", "prepare"}
 // else (git, a URL, a file, a tarball) installs code from somewhere else.
 var registrySpec = regexp.MustCompile(`^(?:npm:[^\s]+|workspace:.*|[\^~><=| 0-9A-Za-z.*+-]*)$`)
 
+// npmAlias is the package an npm: spec installs.
+func npmAlias(spec string) (string, bool) {
+	rest, ok := strings.CutPrefix(spec, "npm:")
+	if !ok || rest == "" {
+		return "", false
+	}
+	// The version follows the last @ that is not the scope's.
+	if i := strings.LastIndex(rest, "@"); i > 0 {
+		rest = rest[:i]
+	}
+	return rest, true
+}
+
 type packageFile struct {
 	Name    string            `json:"name"`
 	Scripts map[string]string `json:"scripts"`
@@ -81,7 +94,14 @@ func parsePackage(b []byte, missing bool) (packageFile, bool) {
 	_ = json.Unmarshal(raw["scripts"], &p.Scripts)
 	var pnpm map[string]json.RawMessage
 	_ = json.Unmarshal(raw["pnpm"], &pnpm)
-	for where, r := range map[string]json.RawMessage{"overrides": raw["overrides"], "resolutions": raw["resolutions"], "pnpm.overrides": pnpm["overrides"]} {
+	// The browser field can swap a package for a local file when a bundler
+	// builds for the browser or a worker: it is a pin too.
+	for where, r := range map[string]json.RawMessage{"overrides": raw["overrides"], "resolutions": raw["resolutions"],
+		"pnpm.overrides": pnpm["overrides"], "browser": raw["browser"]} {
+		if where == "browser" && len(r) > 0 && r[0] == '"' {
+			p.pins[where+"\x00(main)"] = string(r)
+			continue
+		}
 		var pins map[string]json.RawMessage
 		if len(r) > 0 && json.Unmarshal(r, &pins) != nil {
 			return p, false
@@ -122,6 +142,11 @@ func (s *scan) packageJSON(m Manifest) bool {
 			s.add(Finding{Kind: KindDependency, What: name, File: m.Path, Note: note})
 		case spec != old && !registrySpec.MatchString(spec):
 			s.add(Finding{Kind: KindDependency, What: name, File: m.Path, Note: "now installed from outside the registry"})
+		}
+		// An npm: alias installs another package under this name: the
+		// package it names is the dependency the charter must allow.
+		if target, ok := npmAlias(spec); ok && (!had || spec != old) {
+			s.add(Finding{Kind: KindDependency, What: target, File: m.Path, Note: "installed under the name " + clip(name, 60)})
 		}
 	}
 	own := head.Name
