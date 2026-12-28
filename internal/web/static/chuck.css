@@ -100,6 +100,19 @@ dd { margin: 0; }
 .evidence img { display: block; max-width: 20rem; max-height: 12rem; border: 1px solid var(--line); margin-bottom: .3rem; }
 button { font: inherit; background: var(--volt); color: #0d0d12; border: 2px solid var(--ink); padding: .15rem .7rem; cursor: pointer; }
 
+/* A pressed button while its next page loads (#187): it says Working with
+ * a spinner, and a bar runs along the top of the window, below the
+ * status bar of a home screen app. Without motion both stand still. */
+button.busy { cursor: progress; opacity: .8; }
+button.busy::before { content: ""; display: inline-block; width: .9em; height: .9em; margin-right: .5em; vertical-align: -.12em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: chuck-spin .7s linear infinite; }
+html.sending body::before { content: ""; position: fixed; z-index: 100; top: env(safe-area-inset-top, 0); left: 0; right: 0; height: 4px; background: linear-gradient(90deg, transparent, var(--hot) 35%, var(--volt) 65%, transparent) no-repeat; background-size: 40% 100%; animation: chuck-slide 1.1s ease-in-out infinite; pointer-events: none; }
+@keyframes chuck-spin { to { transform: rotate(360deg); } }
+@keyframes chuck-slide { from { background-position: -70% 0; } to { background-position: 170% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  button.busy::before { animation: none; border-right-color: currentColor; border-style: dotted; }
+  html.sending body::before { animation: none; background: var(--hot); }
+}
+
 /* Action forms and the refused-press notice. */
 form.act { display: inline-block; margin: 0 .5rem .5rem 0; }
 .actions { margin: 1rem 0; }
