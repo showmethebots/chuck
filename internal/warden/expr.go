@@ -48,7 +48,7 @@ func nested(e string) (deepest int) {
 			n++
 			deepest = max(deepest, n)
 		case ']':
-			n--
+			n = max(n-1, 0) // one that closes nothing hides nothing
 		}
 	}
 	return deepest

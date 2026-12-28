@@ -1208,7 +1208,9 @@ saved, and one whose new head leaves the kernel alone shows no report.
    new workflow secret, a builder, an egress host, `auto_merge`, or any
    change to the charter's block).
    *Unread*: chuck could not read or parse something (a workflow with a key
-   that is not a string, or with over 10,000 values or 256 KB of text, counts),
+   that is not a string, or over 20,000 keys and values, 256 KB of text or
+   20 levels with its aliases written out, counts, and so does any file with
+   rules of its own over 256 KB, or a change's kernel files past 8 MB),
    GitHub shows no diff for a kernel file, a test or a runner's settings, or
    there are more than 40 questions or 60 kernel files.
    *Ask*: everything code can see but not judge (any workflow or job key
@@ -1244,7 +1246,9 @@ saved, and one whose new head leaves the kernel alone shows no report.
 A call is recorded at the most it can cost (a token for every byte sent and
 the whole output allowance) before it is sent, and corrected
 from the usage OpenAI reports, under `warden.monthly_usd`. A failed one is
-tried again after an hour, at most three paid calls for a head. Without
+tried again after an hour, at most three paid calls for a head. A head is
+also recorded before its files are parsed, so one that ever brought chuck
+down is not judged again at the next start. Without
 `OPENAI_API_KEY` the reviewer is off and every verdict that needs it is
 `undecided`.
 

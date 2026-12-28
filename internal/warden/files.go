@@ -173,6 +173,9 @@ var (
 	// every test beside it: Go's TestMain and init, or an exit that reports
 	// success.
 	wholeRunRe = regexp.MustCompile(`\bfunc\s+(TestMain|init)\s*\(|\b\w+\.Exit\s*\(|\bflag\.Set\s*\(|\bprocess\.(exit|exitCode)\b|\b(sys\.exit|os\._exit|pytest\.exit)\s*\(`)
+	// goRunRe is where a TestMain runs the tests: a change to that line can
+	// drop what they said.
+	goRunRe = regexp.MustCompile(`\bm\.Run\s*\(`)
 	// runnerRe names files that choose what tests and linters look at.
 	runnerRe = regexp.MustCompile(`(^|/)([^/]*\.config\.[^/]+|[jt]sconfig[^/]*\.json|(GNU)?[Mm]akefile|[^/]*\.mk|[Jj]ustfile|\.justfile|[Tt]askfile\.ya?ml|package\.json|` +
 		`vitest\.workspace\.[^/]+|\.mocharc[^/]*|\.nycrc[^/]*|karma\.conf\.[^/]+|pytest\.ini|\.pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|noxfile\.py|` +
@@ -254,7 +257,7 @@ func (k *check) tests() {
 		}
 		skips, runner := 0, 0
 		asserts := map[string]int{} // by the line's text
-		skipLine, runnerLine, wholeLine := 0, 0, 0
+		skipLine, runnerLine, wholeLine, whole := 0, 0, 0, false
 		gate := map[string]int{}
 		for _, l := range powers.PatchLines(c.Patch) {
 			d := 0
@@ -267,8 +270,8 @@ func (k *check) tests() {
 				continue
 			}
 			if isTest(c.Path) {
-				if d > 0 && wholeLine == 0 && wholeRunRe.MatchString(l.Text) {
-					wholeLine = l.Num
+				if !whole && (d > 0 && wholeRunRe.MatchString(l.Text) || goRunRe.MatchString(l.Text)) {
+					whole, wholeLine = true, l.Num
 				}
 				if skipRe.MatchString(l.Text) {
 					if skips += d; d > 0 && skipLine == 0 {
@@ -302,7 +305,7 @@ func (k *check) tests() {
 		if kernel && slices.ContainsFunc(slices.Collect(maps.Values(asserts)), func(n int) bool { return n < 0 }) {
 			k.add(Ask, "a kernel test drops or changes an assertion: does it still prove as much?", "", c.Path)
 		}
-		if wholeLine > 0 {
+		if whole {
 			k.addAt(Ask, "a test file can end or steer its whole run: do the tests beside it still run, and still fail it?", "", c.Path, wholeLine)
 		}
 		if runner > 0 {

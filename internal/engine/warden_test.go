@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -123,6 +125,66 @@ func TestWardenJudgesEachHeadOnce(t *testing.T) {
 	fx.wardenOnce(time.Hour)
 	if w, _ = wardenOf(t, fx); w.CharterSHA != "c1" || len(rev.asked) != 3 || w.Calls != 1 || w.CostUSD != 2*(1000*8+100*40)/1e6 {
 		t.Errorf("%+v after %d calls", w, len(rev.asked))
+	}
+}
+
+// The rules read files a builder wrote. If one ever stops chuck, the next
+// start must not judge it again: that would stop it for good.
+func TestWardenDoesNotJudgeAgainWhatStoppedIt(t *testing.T) {
+	fx, pr, rev := wardenFixture(t)
+	fx.now = fx.now.Add(time.Minute)
+	fx.e.init()
+	rec := memory.Warden{ItemID: fx.item(memory.KindPR, 6).ID, HeadSHA: head, BaseRef: pr.Base.Ref, Version: warden.Version,
+		Verdict: string(warden.Undecided), ModelState: string(warden.ModelJudging), ReportJSON: `{"verdict":"undecided","model":"judging"}`}
+	rec.CheckedAt = fx.e.started.Add(-time.Second) // an earlier chuck's
+	if err := fx.store.SaveWarden(fx.ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	fx.wardenOnce(48 * time.Hour)
+	if _, r := wardenOf(t, fx); r.Model != warden.ModelJudging || len(rev.asked) != 0 {
+		t.Errorf("%+v", r)
+	}
+	// This chuck's own, left by an error, is tried again.
+	rec.CheckedAt = fx.e.started
+	if err := fx.store.SaveWarden(fx.ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	fx.wardenOnce(0)
+	if _, r := wardenOf(t, fx); r.Model != warden.ModelDone {
+		t.Errorf("%+v", r)
+	}
+	// And so is a new head.
+	rec.CheckedAt = fx.e.started.Add(-time.Second)
+	if err := fx.store.SaveWarden(fx.ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	pr.Head.SHA = newHead
+	fx.wardenOnce(0)
+	if w, r := wardenOf(t, fx); w.HeadSHA != newHead || r.Model != warden.ModelDone {
+		t.Errorf("%+v %+v", w, r)
+	}
+}
+
+// What the kernel files hold together is bounded too, past which the rest
+// are not read.
+func TestWardenReadsOnlySoMuch(t *testing.T) {
+	fx, _, rev := wardenFixture(t)
+	fx.gh.files[6] = nil
+	for i := range 12 {
+		name := fmt.Sprintf(".claude/%d.md", i)
+		fx.gh.files[6] = append(fx.gh.files[6], github.File{Name: name, Status: "added", Patch: "@@ -0,0 +1 @@\n+x"})
+		fx.gh.blobs[name+"@"+head] = github.Blob{SHA: name, Content: bytes.Repeat([]byte("x"), 1<<20)}
+	}
+	fx.wardenOnce(0)
+	_, r := wardenOf(t, fx)
+	n := 0
+	for _, f := range r.Findings {
+		if strings.Contains(f.Rule, "too large together") {
+			n++
+		}
+	}
+	if r.Verdict != warden.Undecided || n != 3 || len(rev.asked) != 0 {
+		t.Errorf("%d unread: %+v", n, r)
 	}
 }
 

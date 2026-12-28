@@ -99,6 +99,8 @@ func undecidedWhy(r warden.Report) string {
 	switch r.Model {
 	case warden.ModelOff:
 		return "its reviewer is off, so nothing has cleared this change."
+	case warden.ModelJudging:
+		return "chuck stopped while judging it."
 	case warden.ModelAsking:
 		return "its reviewer has not answered yet."
 	case warden.ModelSkipped, warden.ModelCapped, warden.ModelFailed:

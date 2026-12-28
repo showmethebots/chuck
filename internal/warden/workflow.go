@@ -30,53 +30,65 @@ type flow struct {
 // document or anything but a map is an error. So is a key that is not a
 // string, anywhere: GitHub reads it as one, and the rules would miss the
 // whole map it is in. So is a file with more in it than any real one, its
-// aliases written out: the rules compare parts with parts, and must not keep
-// chuck's one CPU busy.
+// aliases written out, which is checked before it is: the rules compare
+// parts with parts, and a small file made for it could use up chuck's memory.
 func parseYAML(b []byte) (map[string]any, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
-	var m map[string]any
-	if err := dec.Decode(&m); err != nil {
+	var doc, more yaml.Node
+	if err := dec.Decode(&doc); err != nil {
 		return nil, err
 	}
-	var more any
 	if err := dec.Decode(&more); !errors.Is(err, io.EOF) {
 		return nil, errors.New("more than one document")
 	}
 	values, size := 0, 0
-	if !readable(m, &values, &size) {
-		return nil, errors.New("too much in it, or a key that is not a string")
+	if !bounded(&doc, 0, &values, &size) {
+		return nil, errors.New("too much in it")
+	}
+	var m map[string]any
+	if err := doc.Decode(&m); err != nil {
+		return nil, err
+	}
+	if !stringKeys(m) {
+		return nil, errors.New("a key that is not a string")
 	}
 	return m, nil
 }
 
-// Bounds on a workflow or an action: how many values it holds, and how much
-// text.
+// Bounds on a workflow or an action: how many values it holds, how much
+// text, and how deep they nest.
 const (
-	maxValues = 10_000
+	maxValues = 20_000 // keys count too
 	maxText   = 256 << 10
+	maxDepth  = 20
 )
 
-// readable says whether a YAML tree has only string keys and stays within
-// those bounds; values and size count what it has seen.
-func readable(v any, values, size *int) bool {
-	if *values++; *values > maxValues || *size > maxText {
-		return false
+// bounded says whether a YAML tree stays within those bounds; values and
+// size count what it has seen. It stops as soon as one is passed, so an
+// alias inside itself ends too.
+func bounded(n *yaml.Node, depth int, values, size *int) bool {
+	if n.Kind == yaml.AliasNode {
+		return bounded(n.Alias, depth, values, size)
 	}
+	*values++
+	*size += len(n.Value)
+	return *values <= maxValues && *size <= maxText && depth <= maxDepth+1 &&
+		!slices.ContainsFunc(n.Content, func(c *yaml.Node) bool { return !bounded(c, depth+1, values, size) })
+}
+
+func stringKeys(v any) bool {
 	switch t := v.(type) {
-	case nil, bool, int, int64, uint64, float64, time.Time:
+	case nil, string, bool, int, int64, uint64, float64, time.Time:
 		return true
-	case string:
-		*size += len(t)
-		return *size <= maxText
 	case map[string]any:
-		for k, e := range t {
-			if *size += len(k); !readable(e, values, size) {
+		for _, e := range t {
+			if !stringKeys(e) {
 				return false
 			}
 		}
 		return true
 	case []any:
-		return !slices.ContainsFunc(t, func(e any) bool { return !readable(e, values, size) })
+		return !slices.ContainsFunc(t, func(e any) bool { return !stringKeys(e) })
 	}
 	return false
 }

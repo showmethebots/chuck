@@ -104,6 +104,9 @@ type Engine struct {
 	// wardenOutside is, by item id, what the warden last read of a PR that
 	// does not touch the kernel. Only WardenOnce uses it, without mu.
 	wardenOutside map[int64]string
+	// started is when this chuck did: a report an earlier one left
+	// unfinished is older.
+	started time.Time
 }
 
 type hookFailure struct {
@@ -129,6 +132,7 @@ func (e *Engine) init() {
 		e.configs = map[int64]*config.Loop{}
 		e.configSHA = map[int64]string{}
 		e.wardenOutside = map[int64]string{}
+		e.started = e.now()
 		if e.Log == nil {
 			e.Log = slog.New(slog.DiscardHandler)
 		}

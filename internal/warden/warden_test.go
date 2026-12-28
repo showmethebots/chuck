@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/build"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -349,36 +350,81 @@ func TestComparedTextIsNotPassedOn(t *testing.T) {
 	}
 }
 
-// The largest file the rules read still takes them seconds at most (the bound
-// is loose: the race detector slows them many times over):
-// chuck's one CPU also serves its webhooks and its dashboard.
-func TestLargeWorkflowsAreQuick(t *testing.T) {
-	const head = "on: push\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"
-	var chain, jobs strings.Builder
-	chain.WriteString("env:\n  A0: '${{ github.head_ref }}'\n")
-	for i := 1; i < 4000; i++ {
-		fmt.Fprintf(&chain, "  A%d: '${{ env.A%d }}'\n", i, i-1)
+// A file made to be slow or large to read costs chuck little, whether it is
+// refused or stays just inside the bounds: its one CPU and 512 MB also serve
+// the merge gate. The bounds here are loose, since the race detector slows
+// the rules many times over.
+func TestHostileFilesAreCheap(t *testing.T) {
+	const wf, act = ".github/workflows/x.yml", ".github/actions/a/action.yml"
+	const flow = "on: push\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"
+	nest := func(key string, depth int, inner string) string {
+		return strings.Repeat("{"+key+": ", depth) + inner + strings.Repeat("}", depth) + "\n"
 	}
-	jobs.WriteString("on: push\npermissions: {}\nenv: {X: '" + strings.Repeat("${{ secrets.A }}", 5000) + "'}\njobs:\n")
-	for i := range 1000 {
-		fmt.Fprintf(&jobs, "  j%d: {runs-on: x, steps: [{run: ls}]}\n", i)
+	expr := func(e string) string { return "'${{ " + e + " }}'" }
+	brackets := func(before, depth int) string {
+		return expr(strings.Repeat("]", before) + strings.Repeat("a[", depth) + "0" + strings.Repeat("]", depth))
 	}
-	for name, wf := range map[string]string{"a chain of envs": head + chain.String(), "many jobs": jobs.String(),
-		"nested indexes": head + "x: '${{ " + strings.Repeat("a[", 60000) + strings.Repeat("]", 60000) + " }}'\n"} {
-		if _, err := parseFlow([]byte(wf)); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		start := time.Now()
-		Check(input(edit(".github/workflows/x.yml", "", wf)))
-		if d := time.Since(start); d > 30*time.Second {
-			t.Errorf("%s: %s", name, d)
-		}
+	chain := "env:\n  A0: '${{ github.head_ref }}'\n"
+	for i := 1; i < 5000; i++ {
+		chain += fmt.Sprintf("  A%d: '${{ env.A%d }}'\n", i, i-1)
 	}
-	owners := "a @x\n" + strings.Repeat("b\n", 20000)
-	start := time.Now()
-	Check(input(edit(".github/CODEOWNERS", owners, "a @x\n")))
-	if d := time.Since(start); d > 30*time.Second {
-		t.Errorf("owners: %s", d)
+	jobs := "on: push\npermissions: {}\nenv: {X: '" + strings.Repeat("${{ secrets.A }}", 5000) + "'}\njobs:\n"
+	for i := range 1500 {
+		jobs += fmt.Sprintf("  j%d: {runs-on: x, steps: [{run: ls}]}\n", i)
+	}
+	owners := ""
+	for i := range 30000 {
+		owners += fmt.Sprintf("/%x\n", i)
+	}
+	for _, c := range []struct {
+		name, path, was, now string
+		unread               bool
+	}{
+		{"deep maps", act, "", nest("a", 9900, "1"), true},
+		{"as deep as allowed", act, "", nest("a", maxDepth, "1"), false},
+		{"one deeper", act, "", nest("a", maxDepth+1, "1"), true},
+		{"envs in envs", act, "", nest("env", 300, "'"+strings.Repeat("${{env.a}}", 20000)+"'"), true},
+		{"envs in envs, inside the bounds", act, "", nest("env", maxDepth, "'"+strings.Repeat("${{env.a}}", 5000)+"'"), false},
+		{"a chain of envs", wf, "", flow + chain, false},
+		{"many jobs", wf, "", jobs, false},
+		{"nested indexes", wf, "", flow + "x: " + brackets(0, 60000) + "\n", false},
+		{"nested indexes behind closing ones", wf, "", flow + "x: " + brackets(60000, 60000) + "\n", false},
+		{"many small maps", wf, "", flow + "x: [" + strings.Repeat("{a: },", 40000) + "]\n", true},
+		{"aliases of aliases", wf, "", flow + "a: &a [1,1,1,1,1,1,1,1,1]\nb: &b [*a ,*a ,*a ,*a ,*a ,*a ,*a ,*a ,*a ]\nc: &c [*b ,*b ,*b ,*b ,*b ,*b ,*b ,*b ,*b ]\nd: &d [*c ,*c ,*c ,*c ,*c ,*c ,*c ,*c ,*c ]\ne: [*d ,*d ,*d ,*d ,*d ]\n", true},
+		{"an alias of itself", wf, "", flow + "x: &x [*x ]\n", true},
+		{"a loop config over the bound", ".claude/loop.json", "", sub(loopFile, `"risk_paths":[`, `"risk_paths":[`+strings.Repeat(`"a/**",`, 40000)), true},
+		{"owners all gone", ".github/CODEOWNERS", owners, "/x @boss\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := input(edit(c.path, c.was, c.now))
+			var m runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&m)
+			before, peak := m.HeapAlloc, m.HeapAlloc
+			done, start := make(chan Report), time.Now()
+			go func() { done <- Check(in) }()
+			var r Report
+			for waiting := true; waiting; {
+				select {
+				case r = <-done:
+					waiting = false
+				case <-time.After(time.Millisecond):
+				}
+				runtime.ReadMemStats(&m)
+				peak = max(peak, m.HeapAlloc)
+			}
+			took, mb := time.Since(start), (peak-before)>>20
+			t.Log(took, mb, "MB")
+			if took > 30*time.Second || mb > 150 {
+				t.Errorf("%s, %d MB", took, mb)
+			}
+			if has(r.Findings, Unread) != c.unread {
+				t.Errorf("unread is not %v: %+v", c.unread, r.Findings)
+			}
+			if len(r.Findings) > MaxFindings {
+				t.Errorf("%d findings", len(r.Findings))
+			}
+		})
 	}
 }
 
@@ -621,7 +667,8 @@ func TestTestsOutsideTheKernel(t *testing.T) {
 		{"a workspace file", powers.Change{Path: "vitest.workspace.ts", Status: "added", Patch: "@@ -0,0 +1 @@\n+export default []"}, Ask, "tests or linters look at"},
 		{"package.json, not its tests", powers.Change{Path: "package.json", Status: "modified", Patch: "@@ -1 +1 @@\n-  \"description\": \"a\"\n+  \"description\": \"b\""}, "", ""},
 		{"TestMain added", powers.Change{Path: "src/main_test.go", Status: "added", Patch: "@@ -0,0 +1,2 @@\n+package src\n+func TestMain(m *testing.M) { os.Exit(0) }"}, Ask, "end or steer its whole run"},
-		{"TestMain gone", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -1 +0,0 @@\n-func TestMain(m *testing.M) { os.Exit(m.Run()) }"}, "", ""},
+		{"TestMain drops its answer", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n-\tcode := m.Run()\n+\tm.Run()\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain gone", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -1 +0,0 @@\n-func TestMain(m *testing.M) { os.Exit(m.Run()) }"}, Ask, "end or steer its whole run"},
 		{"runner moved", powers.Change{Path: "old/vitest.config.ts", PreviousPath: "vitest.config.ts", Status: "renamed"}, Ask, "tests or linters look at"},
 		{"runner deleted", powers.Change{Path: ".golangci.yml", Status: "removed"}, Ask, "tests or linters look at"},
 		{"ordinary file with no diff", powers.Change{Path: "src/a.go", Status: "modified", Lines: 9000}, "", ""},

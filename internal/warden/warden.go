@@ -86,7 +86,10 @@ type ModelState string
 
 // Model states.
 const (
-	ModelOff     ModelState = "off"     // no key is configured
+	ModelOff ModelState = "off" // no key is configured
+	// ModelJudging is a report saved before the rules ran: still there,
+	// it says chuck stopped while judging.
+	ModelJudging ModelState = "judging"
 	ModelSkipped ModelState = "skipped" // the rules had already settled it
 	ModelAsking  ModelState = "asking"  // sent, and not answered yet
 	ModelCapped  ModelState = "capped"  // the month's cap has no room
@@ -291,8 +294,9 @@ func Check(in Input) Report {
 	case has(r.Findings, Unread):
 		r.Model = ModelSkipped
 	}
+	r.More = k.more
 	if n := len(r.Findings) - MaxFindings; n > 0 {
-		r.Findings, r.More = r.Findings[:MaxFindings], n
+		r.Findings, r.More = r.Findings[:MaxFindings], r.More+n
 	}
 	return r
 }
@@ -307,7 +311,13 @@ type check struct {
 	charter *powers.Charter
 	found   []Finding
 	seen    map[Finding]bool // found, without their lines
+	count   map[Level]int
+	more    int // findings past maxPerLevel
 }
+
+// maxPerLevel bounds what a file made of nothing but findings makes the
+// check hold. A level needs only one of them to count.
+const maxPerLevel = 500
 
 func (k *check) add(l Level, rule, what, file string) { k.addAt(l, rule, what, file, 0) }
 
@@ -317,8 +327,13 @@ func (k *check) addAt(l Level, rule, what, file string, line int) {
 		return
 	}
 	if k.seen == nil {
-		k.seen = map[Finding]bool{}
+		k.seen, k.count = map[Finding]bool{}, map[Level]int{}
 	}
+	if k.count[l] == maxPerLevel {
+		k.more++
+		return
+	}
+	k.count[l]++
 	k.seen[f] = true
 	f.Line = line
 	k.found = append(k.found, f)
@@ -409,6 +424,8 @@ func (k *check) kernel() {
 					g := f
 					g.Head, g.HeadMissing = nil, true
 					r.run(k, g)
+				} else if !f.HeadMissing && max(len(f.Base), len(f.Head)) > maxSpecial {
+					k.add(Unread, "a kernel file too large for its rules", "", f.Path)
 				} else {
 					r.run(k, f)
 				}
@@ -419,6 +436,9 @@ func (k *check) kernel() {
 		}
 	}
 }
+
+// maxSpecial bounds a file that has rules of its own, in bytes.
+const maxSpecial = 256 << 10
 
 // fileRule is the rule for one kind of kernel file.
 type fileRule struct {

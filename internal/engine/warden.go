@@ -29,6 +29,9 @@ const (
 	wardenEvery = 10 * time.Minute
 	// wardenFiles bounds the kernel files one review reads whole.
 	wardenFiles = 60
+	// wardenBytes bounds what those files hold together: chuck has 512 MB,
+	// and a review can take far less than this anyway.
+	wardenBytes = 8 << 20
 	// wardenOutput bounds a review's reasoning and answer, in tokens.
 	wardenOutput = 16000
 	// wardenCalls bounds the paid calls for one head, and wardenRetry is
@@ -207,6 +210,11 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 	if same {
 		rec.Calls = prev.Calls
 	}
+	// The rules read files a builder wrote. Should one ever bring chuck down,
+	// this row keeps the next start from judging it again.
+	if err := e.saveWarden(ctx, rec, warden.Report{Version: warden.Version, Verdict: warden.Undecided, Model: warden.ModelJudging}); err != nil {
+		return err
+	}
 	rep := warden.Check(in)
 	if rep.NeedsReviewer() {
 		if rep, err = e.wardenAsk(ctx, in, rep, &rec); err != nil {
@@ -222,8 +230,12 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 }
 
 // wardenAgain says whether a head's report is worth making again: its
-// review did not happen, and now it might.
+// review did not happen, and now it might. One that was never finished is,
+// unless chuck itself stopped in the middle of it.
 func (e *Engine) wardenAgain(prev memory.Warden) bool {
+	if warden.ModelState(prev.ModelState) == warden.ModelJudging {
+		return !prev.CheckedAt.Before(e.started) && prev.Calls < wardenCalls
+	}
 	if e.Reviewer == nil || e.Warden == nil {
 		return false
 	}
@@ -318,8 +330,14 @@ func (e *Engine) wardenInput(ctx context.Context, rc *repoCtx, pr github.PR, pin
 			return in, err
 		}
 	}
+	size := 0
 	for i, c := range kernel {
 		f := warden.File{Change: c}
+		if size > wardenBytes {
+			f.Unread = "the change's kernel files are too large together"
+			in.Kernel = append(in.Kernel, f)
+			continue
+		}
 		if base == "" || i >= wardenFiles {
 			f.Unread = "the change has too many kernel files"
 			if base == "" {
@@ -343,6 +361,7 @@ func (e *Engine) wardenInput(ctx context.Context, rc *repoCtx, pr github.PR, pin
 		if f.Unread = headNote; f.Unread == "" {
 			f.Unread = baseNote
 		}
+		size += len(f.Base) + len(f.Head)
 		in.Kernel = append(in.Kernel, f)
 	}
 	if base == "" {
