@@ -267,8 +267,9 @@ What merges
 5. `internal/loop` does no I/O, and never reads the powers report.
    Held by: `TestPackageImportsNoIO`, `TestLoopNeverImportsPowers`.
 6. The warden decides nothing, writes nothing to GitHub and sees no prose from
-   an issue or a pull request. Anything it could not read or have answered is
-   never a pass, and its rules run in a process with none of chuck's secrets.
+   an issue or a pull request. It never passes a change with a kernel, test or
+   runner file it could not read, or with a question the model left
+   unanswered, and its rules run in a process with none of chuck's secrets.
    Held by: `TestLoopNeverImportsWarden`, `TestWardenIsShadow`,
    `TestInputHasNoRoomForProse`, `TestWardenPromptHoldsNoProse`,
    `TestWardenNeverPassesWithoutAnAnswer`, `TestUnreadIsNeverCleared`,
@@ -377,7 +378,8 @@ Clark settled these on 2026-12-28. **None of the powers below is granted yet,**
 and an answer here approves no issue. Before one is used, Clark moves it up
 into Powers, in a change to this file. A builder whose approved issue needs one
 asks for that (last section) and does not edit this file. The rules above hold
-for each of them once it is built.
+for each of them once it is built, with one exception: rule 6 describes the
+warden in shadow, so the change that lets it decide has to rewrite that rule.
 
 | Decision | Power it will add | From |
 | --- | --- | --- |
