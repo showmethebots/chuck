@@ -16,8 +16,8 @@ production runs the loop of every other repo chuck delivers. There is no dev
 copy. So a change to chuck is a change to the gate those repos trust, and this
 charter is stricter than theirs.
 
-Clark decides this whole file: the powers, the rules, the open questions and
-the known gaps. Builders read it and never edit it.
+Clark decides this whole file: the powers, the rules, what is decided or still
+open, and the known gaps. Builders read it and never edit it.
 
 ## Architecture
 
@@ -350,31 +350,41 @@ State and secrets
 27. chuck runs on exactly one Machine and does not start without a backup.
     Held by: no test.
 
+## Decided, not built
+
+Clark settled these on 2026-12-28. **None of the powers below is granted yet,**
+and an answer here approves no issue. Each one is built only once its issue is
+approved, and the pull request that builds it moves its row up into Powers.
+
+| Decision | Power it will add | From |
+| --- | --- | --- |
+| A risky press is proved with one Face ID box. chuck runs it, and only Clark's inbox app, Docket, may show it inside its own page | A store of passkeys, and one address allowed to frame that box | #129 |
+| A reviewer from another model family clears changes to rules, CI and config, instead of Clark. chuck is the last repo to switch, after Docket and minions, and only after two weeks in shadow with nothing missed and one ruleset change by Clark. A new power still goes to Clark | A call to a second model provider with its own key and cap; later an App and a required status of its own | #200 |
+| The review worker looks up how old a package is. chuck's own server never talks to a package site | Calls to package registries, from a review worker | #197 |
+| Workers lose open internet access repo by repo, Docket first. A site the repo does not list fails the run | None: it takes one away. #68 lands first, then a switch per repo | #62, #68 |
+| Private security findings stay in chuck's database and show on the dashboard until closed | Unfixed security findings, kept and shown to signed-in people | #131 |
+| Builders never edit rule files. They propose the change, and it goes through the reviewer above | A way to land a rule file change that reviewer cleared | #122 |
+| A scheduled agent may be a builder, with a GitHub App of its own that Clark creates. chuck reviews it like any other. Its sessions may also hold a person's GitHub login, and only its instructions stop it using that | A new trusted id in `config/chuck.yaml` | no issue yet |
+| People who host chuck themselves run workers in Docker on their own server. A worker there still holds only its run token and stays behind the same wall. Clark's chuck stays on Fly | Starting containers on its own server, in a self-hosted copy only | no issue yet |
+| One running copy of chuck holds one owner's data | None. No customer accounts in chuck | no issue yet |
+| The whole engine is open source under Apache 2.0, and no safety feature is held back. Code for hosting other people's copies does not go in this repo | None. It is MIT until the license change lands | no issue yet |
+
 ## Open questions
 
-Work that is open but not decided, and the power each would need. **None of
-this is granted.** Building any of it waits for Clark's answer, and then for an
-edit to this file.
+Not decided, and **not granted.** Building either waits for Clark's answer, and
+then for an edit to this file.
 
 | Question | Power it would add | From |
 | --- | --- | --- |
-| Should a risky press need a passkey? | A store of passkeys, and maybe a confirm box another app may frame | #129 |
-| May a reviewer from another model family clear kernel changes, and when? | A call to `api.openai.com` with a new key and its own cap; later its own App and required status | #200 |
-| Who looks up how old a package is? | Calls to package registries, from chuck or from a worker | #197 |
 | When does the powers check start to decide? | This file becomes a gate. #199's gaps close first | #196, #199 |
-| When do workers lose open internet access? | None added: the allowed hosts become a wall. #68 lands first | #62, #68 |
-| Where do private review findings live? | Unfixed security findings kept in chuck's database and shown to signed-in people | #131 |
-| Who may change rule files? | Builders editing `.claude/`, or a check that clears their proposal | #122 |
 | May chuck ask its questions, and take answers, in another app? | A new host, and trust in an answer given outside chuck | no issue yet |
-| What can start a worker besides Fly? | Starting containers on its own server, or a repo's Actions | no issue yet |
-| Is a hosted chuck many separate copies or one shared service? | Shared: many owners' data in one database | no issue yet |
-| Does chuck keep the MIT license? | None: it changes what others may do with the code | no issue yet |
-| May a scheduled agent be a builder with its own App? | A new trusted id in `config/chuck.yaml` | no issue yet |
+| Where does the reviewer from another model family run, and who holds its keys? | A key that can clear a gate, in chuck's process or in an app of its own | #200 |
 
 Open work that needs no new power, so only its issue has to be approved: #52
 (GitHub's webhook ranges), #130 (a clean shutdown), #156 (counted findings),
-#176 (hold an issue until what it needs is merged), #184 (release a stuck
-issue) and #191 (keep a repo's own CI and code owners on setup).
+#176 (an issue waits until those it needs are merged, or are in the same
+roll-up), #184 (release a stuck issue) and #191 (setting up a repo never
+overwrites its own CI or code owner rules).
 
 ## Known gaps
 
@@ -386,17 +396,18 @@ issue) and #191 (keep a repo's own CI and code owners on setup).
   `config/chuck.yaml`, a new HTTP route, a GitHub permission, a host built from
   parts, or a program started. `cmd/**`, `config/**` and the packages that do
   these are kernel for that reason. #199 lists the check's other gaps.
-- **Package age is not checked** (#197).
-- **Kernel changes wait for Clark.** Clark wants a stronger check than a person
-  reading code. Until one exists and Clark switches to it, a person's review is
-  what holds them. Whatever clears the kernel later may not decide this file,
+- **Package age is not checked** (#197, decided above).
+- **Kernel changes wait for Clark.** A reviewer from another model family takes
+  that over, and chuck is the last repo to switch (decided above). Until then a
+  person's review is what holds them. Whatever clears the kernel later may not decide this file,
   a power by its effect, or the gates themselves: `risk_paths` and every
   setting in `loop.json` but `limits`, `max_turns` and `machines`,
   `CODEOWNERS`, the required checks and rulesets, and the review instructions
   in the project profile. Adding to a gate is not a decision. Removing from one
   or narrowing it is.
 - **Worker egress is not enforced.** The allowed hosts are logged, not blocked,
-  so a tricked worker can still send what it holds to any host (#62, #68).
+  so a tricked worker can still send what it holds to any host, until the wall
+  decided above is switched on (#62, #68).
 - **Base images and system packages move.** Docker bases are tags, not digests,
   and apt and apk packages have no pins, so "14 days old" does not hold there.
 
