@@ -251,7 +251,9 @@ func (p *Pages) tried(w http.ResponseWriter, r *http.Request) {
 	p.Log.Info("dashboard try it", "outcome", outcome, "repo", rp.Owner+"/"+rp.Name, "number", n,
 		"login", sess.Login, "refused", !recorded)
 	if !recorded {
-		back += "?refused=1"
+		p.refuse(w, r, back, refusal{Why: "Nothing changed: #" + strconv.Itoa(n) + " has no Try it card waiting any more (it was answered, or what it waited on moved).",
+			Do: "What you see now is where it stands."})
+		return
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }

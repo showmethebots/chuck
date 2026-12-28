@@ -102,6 +102,11 @@ type Pages struct {
 	// plans holds each Set up plan in memory (#141).
 	plansMu sync.Mutex
 	plans   map[planKey]shownPlan
+	// refusals holds why a press was refused, for the page it goes back
+	// to (refusal.go).
+	refusalsMu sync.Mutex
+	refusals   map[string]heldRefusal
+	refusalSeq uint64
 }
 
 func (p *Pages) now() time.Time {
@@ -348,7 +353,7 @@ func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 		open = append(open, openRun{Run: run, Item: it, Repo: byRepo[it.RepoID]})
 	}
 	p.render(w, r, "repos", "repos", map[string]any{"Repos": rows, "Unstaffed": unstaffed, "Running": open,
-		"CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
+		"CanAct": p.Actions != nil, "Refused": p.refusedNotice(r),
 		"CanRefresh": p.canRefresh(), "RefreshFailed": r.URL.Query().Get("refresh") == "failed",
 		"NotRevoked": r.URL.Query().Get("revoke") == "failed"})
 }
@@ -463,7 +468,7 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
 		"Repo": rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
-		"CanAct": canAct, "Refused": r.URL.Query().Has("refused"), "Outside": outside,
+		"CanAct": canAct, "Refused": p.refusedNotice(r), "Outside": outside,
 		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
@@ -594,7 +599,7 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(trs, func(i, j int) bool { return trs[i].ID > trs[j].ID })
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
 		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
-		"Open": open, "Buttons": buttons, "Brief": lines, "PR": pr, "Why": why, "Holds": holds, "CanAct": p.Actions != nil, "Refused": r.URL.Query().Has("refused"),
+		"Open": open, "Buttons": buttons, "Brief": lines, "PR": pr, "Why": why, "Holds": holds, "CanAct": p.Actions != nil, "Refused": p.refusedNotice(r),
 		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
 
@@ -653,7 +658,7 @@ func (p *Pages) run(w http.ResponseWriter, r *http.Request) {
 	p.render(w, r, "run", fmt.Sprintf("run %d", run.ID), map[string]any{
 		"Repo": rp, "Item": it, "Run": run, "Verdict": prettyJSON(run.VerdictJSON), "Parts": verdictParts(run.VerdictJSON), "Evidence": rows,
 		"CanCancel": p.Actions != nil && rp.Enabled && (run.Status == memory.RunLaunching || run.Status == memory.RunRunning),
-		"Refused":   r.URL.Query().Has("refused")})
+		"Refused":   p.refusedNotice(r)})
 }
 
 func (p *Pages) evidence(w http.ResponseWriter, r *http.Request) {

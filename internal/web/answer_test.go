@@ -160,7 +160,7 @@ func TestAnswerRefusals(t *testing.T) {
 		{"a long answer", "/r/showmethebots/demos/i/31/answer", strings.Repeat("é", maxAnswer+1), http.StatusBadRequest, ""},
 	} {
 		rec := f.postForm(c.path, f.form("answer", c.text, "back", "home"))
-		if rec.Code != c.code || rec.Header().Get("Location") != c.loc {
+		if rec.Code != c.code || !sameLoc(rec.Header().Get("Location"), c.loc) {
 			t.Errorf("%s: %d %q", c.name, rec.Code, rec.Header().Get("Location"))
 		}
 	}
@@ -235,11 +235,11 @@ func TestAPlanBeingWrittenAgainAsksNothing(t *testing.T) {
 			t.Errorf("%s: the repo page offers to approve a part", when)
 		}
 		rec := f.postForm("/r/showmethebots/demos/i/31/act", f.form("action", "approve"))
-		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/r/showmethebots/demos/i/31?refused=1" {
+		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !refusedTo(loc, "/r/showmethebots/demos/i/31") {
 			t.Errorf("%s: approving a part: %d %q", when, rec.Code, loc)
 		}
 		rec = f.postForm("/r/showmethebots/demos/i/30/act", f.form("action", "approve_all", "numbers", "33,31"))
-		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !strings.HasSuffix(loc, "refused=1") {
+		if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || !strings.Contains(loc, "?refused=") {
 			t.Errorf("%s: Approve all: %d %q", when, rec.Code, loc)
 		}
 		if sc, _, _, _ := f.pressAnswer(31, "x"); sc != nil {
