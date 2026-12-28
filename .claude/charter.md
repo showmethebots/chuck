@@ -1,0 +1,368 @@
+# chuck charter
+
+What chuck is, and every power it holds. The question this file answers is not
+"which files did a change touch" but "what can chuck do now that it could not
+do before".
+
+**Status: draft, in shadow.** Nothing enforces this file. The powers check
+(#196) shows what each pull request would need under it, and that is all.
+Today's gate still decides: `risk_paths` in `.claude/loop.json`, and Clark's
+code-owner review on every pull request here. Clark signs version 1 by
+approving the pull request that adds this file. The file's git history is its
+version history.
+
+**What "ships" means here.** A merge to `main` deploys production at once, and
+production runs the loop of every other repo chuck delivers. There is no dev
+copy. So a change to chuck is a change to the gate those repos trust, and this
+charter is stricter than theirs.
+
+Clark decides this whole file: the powers, the rules, the open questions and
+the known gaps. Builders read it and never edit it.
+
+## Architecture
+
+- One Go binary, `chuck`, on exactly one Fly Machine, with one SQLite database
+  on its volume. Litestream copies the database to a Tigris bucket.
+- Each stage of the loop (intake, review, validate) runs Claude Code on a
+  short-lived Fly Machine in a second app, `chuck-workers`, on its own network.
+  `chuck-worker` runs there, and the Machine is destroyed at the end.
+- Plain Go code decides every step (`internal/loop`). A model only reports.
+- Builders are separate GitHub Apps. They write code; chuck never does.
+- People use a dashboard rendered by the server, signed in with GitHub, or the
+  `chuck` command line.
+- One public host, `chuck.fly.dev`.
+
+## Powers
+
+The `charter` block is what the powers check reads. The list says the same for
+people, and covers what the check cannot see. A power is judged by its effect,
+whatever file, flag or setting makes it: if a change lets chuck do something
+this list does not name, it is a decision for Clark.
+
+- **GitHub, as chuck's App.** Labels, comments, issues, the `chuck/loop`
+  status, draft and auto-merge settings, merges, and starting a repo's deploy
+  workflow (`github.ChuckPermissions`). It merges only a head its own gate
+  passed. It never holds administration, workflows or secrets.
+- **GitHub, for a worker.** One repo, one stage, minted per run
+  (`github.StagePermissions`): intake may write issues, review may comment on
+  the pull request, validate only reads. Nothing sets a status or writes code.
+- **GitHub, as a person.** Only with a fresh sign-in, for the one thing they
+  pressed, and the token is revoked in the same step.
+  - Through chuck's App: add `loop:ready`, add an answer to an issue, comment
+    on a held pull request, approve the exact commit that was reviewed.
+  - Through `chuck-setup`: set an org's gates (`merge-gate` and its rulesets)
+    and set up a repo (labels, Allow auto-merge, `merge-gate`, one pull
+    request).
+  - **Planned, and granted here** (#144, #145, #143): create a new repo as that
+    person, set its labels and gate, and push its one first commit. Never into
+    a repo that already has commits, and never by loosening an org ruleset.
+- **Claude.** Messages and token counting at `api.anthropic.com`, with chuck's
+  own key or subscription token, inside the spend caps. A worker reaches Claude
+  only through chuck.
+- **Fly.** Start, watch and destroy Machines in `chuck-workers`. Nothing in any
+  other app.
+- **Outbound calls.** From chuck: GitHub, Claude and Fly's Machines API. From
+  Litestream: the Tigris bucket. From a worker: GitHub, chuck, and what the
+  repo's `loop.json` lists (here, the Go module proxy and its checksum
+  database), though that list only logs today (Known gaps).
+- **Public routes.** `GET /healthz`, `POST /webhooks/github`, the run API under
+  `/api/runs/`, and the sign-in pages with their static files and icons. Every
+  other route needs a signed-in person from `humans`. A new route that answers
+  without one is a decision.
+- **Data.** One SQLite database. A migration may add a table, a column with a
+  default, or an index, and nothing else. Any `DROP`, `DELETE`, `UPDATE`,
+  `INSERT`, `REPLACE` or `RENAME`, a trigger or a view, a table rebuild (a new
+  loop state needs one, for the `CHECK` on `items`), and any edit to a
+  migration that shipped, is a decision: a written row could be an approval
+  nobody gave.
+- **Secrets.** The names in `env`, plus the bucket credentials Litestream
+  reads, and one set of throwaway test credentials per repo
+  (`LOOP_ENV_<OWNER>_<REPO>`). A new secret is a decision, and so is giving an
+  existing one to a new place.
+- **Sending.** Nothing but GitHub comments and issues. No email, chat, push,
+  webhook or payment.
+- **Starting programs.** The daemon starts none, except a local worker in
+  development (`CHUCK_WORKER_LOCAL_BIN`). `chuck repo doctor`, run by a person
+  on their own computer, reads through their `gh`. A worker starts git, the
+  repo's `validate.setup` and Claude Code, all confined.
+- **Dependencies.** The modules listed, from the Go module proxy. Without a
+  decision a change may only raise the version of a listed module in the root
+  `go.mod` (with the `go.sum` lines that follow), to a release at least 14 days
+  old. Anything else in `go.mod` (a new module, `replace`, `exclude`, `tool`,
+  `godebug`, the Go version), another `go.mod`, a `go.work`, a `vendor/`
+  folder, cgo and `go:linkname` are decisions.
+- **Images and CI.** The two images hold Litestream, Claude Code, Playwright
+  with Chromium, git, curl, gh, Go and Node. CI runs chuck's own code,
+  `actions/checkout`, `actions/setup-go`, `golangci-lint`, `govulncheck`,
+  `flyctl` and, for the vendored skills, `npm@11` and `agent-skills`. A pin may
+  move without a decision only up, to a release of the same project at least 14
+  days old. Any other change to an image, or to a job that names a secret or an
+  environment, is a decision. So is anything new that runs in CI or an agent
+  session, and any wider job permission.
+- **What chuck gives other repos.** The files a setup writes
+  (`internal/preset`) and the checks doctor makes (`internal/doctor`) set the
+  gates of other people's repos. Weakening either is a decision.
+- **License.** MIT. Changing it, or adding code under another license, is a
+  decision.
+
+```charter
+version: 1
+hosts:
+  - api.github.com
+  - github.com
+  - codeload.github.com
+  - objects.githubusercontent.com
+  - api.anthropic.com
+  - api.machines.dev
+  - chuck.fly.dev
+  - proxy.golang.org
+  - sum.golang.org
+frames: []
+env:
+  - GITHUB_APP_ID
+  - GITHUB_APP_PRIVATE_KEY
+  - GITHUB_APP_WEBHOOK_SECRET
+  - GITHUB_OAUTH_CLIENT_ID
+  - GITHUB_OAUTH_CLIENT_SECRET
+  - CHUCK_SETUP_CLIENT_ID
+  - CHUCK_SETUP_CLIENT_SECRET
+  - ANTHROPIC_API_KEY
+  - CLAUDE_CODE_OAUTH_TOKEN
+  - FLY_WORKERS_API_TOKEN
+scopes: []
+dependencies:
+  - github.com/joho/godotenv
+  - github.com/santhosh-tekuri/jsonschema/v6
+  - go.yaml.in/yaml/v3
+  - golang.org/x/net
+  - modernc.org/sqlite
+  - github.com/dustin/go-humanize
+  - github.com/google/uuid
+  - github.com/mattn/go-isatty
+  - github.com/ncruces/go-strftime
+  - github.com/remyoudompheng/bigfft
+  - golang.org/x/sys
+  - golang.org/x/text
+  - modernc.org/libc
+  - modernc.org/mathutil
+  - modernc.org/memory
+min_age_days: 14
+install_scripts: []
+sends: []
+triggers: []
+kernel:
+  - ".claude/**"
+  - ".github/**"
+  - "**/.*"
+  - "**/.*/**"
+  - "**/AGENTS.md"
+  - "**/CLAUDE.md"
+  - "**/CLAUDE.local.md"
+  - "LICENSE"
+  - "**/Makefile"
+  - "**/makefile"
+  - "**/GNUmakefile"
+  - "**/Dockerfile"
+  - "**/*.Dockerfile"
+  - "**/go.work"
+  - "**/go.work.sum"
+  - "**/vendor/**"
+  - "config/**"
+  - "deploy/**"
+  - "cmd/**"
+  - "internal/config/**"
+  - "internal/doctor/**"
+  - "internal/egress/**"
+  - "internal/engine/**"
+  - "internal/github/**"
+  - "internal/loop/**"
+  - "internal/memory/*.go"
+  - "internal/powers/**"
+  - "internal/preset/**"
+  - "internal/setupapp/**"
+  - "internal/warden/**"
+  - "internal/worker/**"
+  - "internal/web/*.go"
+  - "internal/web/static/*.js"
+  - "docs/superpowers/specs/**"
+```
+
+**The kernel is most of chuck, on purpose.** In the repos chuck delivers, the
+kernel is the few files that decide what merges. Here that is the product. The
+list is the code that decides a merge, knows who a person is, holds a secret,
+confines a worker or gates another repo, and the design spec that says how.
+What is left outside is the pages' HTML and CSS, the other docs, the end-to-end
+tests and migrations that only add. The way to free more is to move display
+code out of the packages above, not to shorten the list.
+
+## Rules
+
+From `AGENTS.md`, which keeps the reasons and the detail; where the two differ,
+the stricter one holds until Clark settles it. Each rule names the tests that
+hold it today. Those tests sit beside the code and a builder can edit them
+(Known gaps).
+
+What merges
+
+1. `chuck/loop` turns `success` only on the exact commit a clean review saw,
+   with nothing holding it, or on a trusted person's approval of that commit.
+   Held by: `TestCleanVerdictNeedsACleanComment`, `TestNoHumanMerge`,
+   `TestVerdictCannotSubstituteNewHead`.
+2. Every hold is a fact code checks, never a model's confidence. A risk path
+   holds, and so does a file list GitHub cut short.
+   Held by: `TestRiskPathHold`, `TestTooManyFilesIsARiskPath`,
+   `TestAWaitedCleanReviewIsHeldAgain`.
+3. `.claude/**` and `.github/**` are risk paths in every repo, whatever its
+   config says.
+   Held by: `TestLoopConfigIsAlwaysARiskPath`.
+4. An approval does not outlive what it was given on: a push, a retarget or a
+   close withdraws it.
+   Held by: `TestReviewInvalidation`, `TestRetryChecksBaseBeforeSuccessAndMerge`,
+   `TestMergeNotRetriedWhenHeadMoved`.
+5. `internal/loop` does no I/O, and never reads the powers report.
+   Held by: `TestPackageImportsNoIO`, `TestLoopNeverImportsPowers`.
+6. State is saved before any effect, and every effect is safe to run twice.
+   Held by: `TestCommitWritesStateAndTransitionTogether`,
+   `TestEffectFailureKeepsStateAndTickRetries`.
+
+Who may do what
+
+7. A label, push or approval counts only from a person in `humans`, by numeric
+   GitHub id. A builder's handoff counts only for the issue chuck gave it.
+   Held by: `TestLabelsNeedAHumanAndTheRightState`,
+   `TestHandoffNotTakenFromOthers`.
+8. chuck never pushes to a builder's branch, and no worker token can write code
+   or set a status.
+   Held by: `TestNoWorkerTokenCarriesStatusesAndValidateIsReadOnly`,
+   `TestWorkerTokenCarriesExactlyTheStageSet`.
+9. What a person does on the dashboard on GitHub is done with their own fresh
+   sign-in, and refused when GitHub names someone else.
+   Held by: `TestApproveLabelsAsThePersonThenApproves`,
+   `TestAnAnswerFromAnotherPersonsSignInIsRefused`,
+   `TestApproveMergeIsThePersonsReviewThenTheMerge`.
+10. The setup App acts only as a person. chuck holds no key for it, and revokes
+    the token however the work ends.
+    Held by: `TestCannotMintInstallationTokens`, `TestSetupAppHoldsNoKey`,
+    `TestApplyRevokesAfterPanic`.
+11. A setup writes only the plan the person saw.
+    Held by: `TestSetupApplyOfAChangedRepo`.
+12. Setting up an org never leaves a repo without a gate.
+    Held by: `TestPlanApplyAndRunAgain`, `TestStopsAtTheFirstFailure`.
+13. Every page but sign-in needs a session, and every press needs its form
+    token.
+    Held by: `TestPagesNeedALogin`, `TestActionsNeedCSRF`,
+    `TestRemovedHumanLosesTheSession`.
+14. A webhook is checked for its sender, then its signature, before anything
+    acts on it. An empty secret refuses all of them.
+    Held by: `TestWebhookChecksTheSenderBeforeReading`,
+    `TestWebhookRejectsBadSignatures`,
+    `TestWebhookRejectsEverythingWithEmptySecret`.
+
+Workers
+
+15. A worker's Machine gets three variables and none of chuck's secrets.
+    Held by: `TestMachineEnvIsOnlyTheRunVariables`.
+16. Everything a worker starts runs confined and never as root. A run that
+    cannot be confined starts nothing.
+    Held by: `TestConfineRootEndToEnd`,
+    `TestConfinedRunStartsEveryCommandThroughStart`,
+    `TestConfineFailurePostsErrorWithoutRunning`.
+17. A run's token works only for that run, and only while it runs.
+    Held by: `TestWrongTokenIsRefusedEverywhere`,
+    `TestVerdictOnlyOnceAndOnlyWhileRunning`.
+18. The Claude proxy forwards two calls and nothing else, swaps the credential
+    in, and counts every call's cost. No run starts past a spend cap.
+    Held by: `TestProxyRefusesWithoutForwarding`,
+    `TestProxySwapsTheRunTokenForTheAPIKey`,
+    `TestProxyMetersACallThatGotNoResponse`,
+    `TestSpendCapEscalatesBeforeAnyLaunch`.
+19. Workers are destroyed, never left stopped.
+    Held by: `TestFlyStartAsksForAnEphemeralMachine`, `TestDestroyForCancel`.
+
+Text nobody vouched for
+
+20. No prompt carries a comment. Issue text goes in fenced as data, and after
+    approval the criteria are the issue as it was approved.
+    Held by: `TestUntrustedTextStaysFenced`, `TestPromptCarriesTheApprovedIssue`,
+    `TestTickReplayRefusesAnEditedBody`.
+21. Only answers chuck recorded from a signed-in person count as answers.
+    Held by: `TestIntakeIsGivenTheRecordedAnswers`.
+22. Evidence is served by what its bytes are, never by what a worker said they
+    are.
+    Held by: `TestEvidenceIsServedBySniffedType`,
+    `TestEvidenceRouteServesBySniffedType`.
+23. Pages run no inline script and load nothing from another host.
+    Held by: `TestPageSetsCSPAndNosniff`.
+
+State and secrets
+
+24. The database runs in WAL mode on one connection, and a migration that
+    shipped is never edited.
+    Held by: `TestOpenUsesWAL` (the WAL half; nothing tests the rest).
+25. Run tokens and sessions are stored only as hashes.
+    Held by: no test.
+26. Config is strict, reports every mistake at once, and never holds or prints
+    a secret.
+    Held by: `TestParseChuckUnknownField`, `TestParseChuckReportsEveryProblem`,
+    `TestResolveReportsEveryUnsetVar`.
+27. chuck runs on exactly one Machine and does not start without a backup.
+    Held by: no test.
+
+## Open questions
+
+Work that is open but not decided, and the power each would need. **None of
+this is granted.** Building any of it waits for Clark's answer, and then for an
+edit to this file.
+
+| Question | Power it would add | From |
+| --- | --- | --- |
+| Should a risky press need a passkey? | A store of passkeys, and maybe a confirm box another app may frame | #129 |
+| May a reviewer from another model family clear kernel changes, and when? | A call to `api.openai.com` with a new key and its own cap; later its own App and required status | #200 |
+| Who looks up how old a package is? | Calls to package registries, from chuck or from a worker | #197 |
+| When does the powers check start to decide? | This file becomes a gate. #199's gaps close first | #196, #199 |
+| When do workers lose open internet access? | None added: the allowed hosts become a wall. #68 lands first | #62, #68 |
+| Where do private review findings live? | Unfixed security findings kept in chuck's database and shown to signed-in people | #131 |
+| Who may change rule files? | Builders editing `.claude/`, or a check that clears their proposal | #122 |
+| May chuck ask its questions, and take answers, in another app? | A new host, and trust in an answer given outside chuck | no issue yet |
+| What can start a worker besides Fly? | Starting containers on its own server, or a repo's Actions | no issue yet |
+| Is a hosted chuck many separate copies or one shared service? | Shared: many owners' data in one database | no issue yet |
+| Does chuck keep the MIT license? | None: it changes what others may do with the code | no issue yet |
+| May a scheduled agent be a builder with its own App? | A new trusted id in `config/chuck.yaml` | no issue yet |
+
+Open work that needs no new power, so only its issue has to be approved: #52
+(GitHub's webhook ranges), #130 (a clean shutdown), #156 (counted findings),
+#176 (hold an issue until what it needs is merged), #184 (release a stuck
+issue) and #191 (keep a repo's own CI and code owners on setup).
+
+## Known gaps
+
+- **The rules' tests are not locked.** They sit in packages a builder may edit,
+  so a change could loosen a rule and its test together. Locked copies would go
+  in `test/charter/`, owned by Clark. Until then today's risk paths hold.
+- **The powers check sees chuck only in part.** It does not see a variable read
+  through the `getenv` argument `cmd/chuck` uses, a `${VAR}` in
+  `config/chuck.yaml`, a new HTTP route, a GitHub permission, a host built from
+  parts, or a program started. `cmd/**`, `config/**` and the packages that do
+  these are kernel for that reason. #199 lists the check's other gaps.
+- **Package age is not checked** (#197).
+- **Kernel changes wait for Clark.** Clark wants a stronger check than a person
+  reading code. Until one exists and Clark switches to it, a person's review is
+  what holds them. Whatever clears the kernel later may not decide this file,
+  a power by its effect, or the gates themselves: `risk_paths` and every
+  setting in `loop.json` but `limits`, `max_turns` and `machines`,
+  `CODEOWNERS`, the required checks and rulesets, and the review instructions
+  in the project profile. Adding to a gate is not a decision. Removing from one
+  or narrowing it is.
+- **Worker egress is not enforced.** The allowed hosts are logged, not blocked,
+  so a tricked worker can still send what it holds to any host (#62, #68).
+- **Base images and system packages move.** Docker bases are tags, not digests,
+  and apt and apk packages have no pins, so "14 days old" does not hold there.
+
+## What a builder does with this
+
+- Build anything inside the powers. Leave this file, the other `.claude/`
+  files and `AGENTS.md` alone, even to note what you built: that goes in the
+  README.
+- If the work needs a power that is not here, or a rule here is wrong, say so
+  in the pull request under "Charter change needed", in one or two plain
+  sentences. That is a question for Clark, not something to work around.
