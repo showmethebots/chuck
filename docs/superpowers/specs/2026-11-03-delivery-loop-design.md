@@ -264,7 +264,15 @@ review saw. So one merge at a time lands
 on dev: each check tests its own merge, and no merge's deploy cancels
 another's. A merge-only repo has no dev and never waits. A wait counts
 toward `stale_hours` like any `merging`, and leaving `merging` while it
-waits fails `chuck/loop` on the waited head as it would an approval.
+waits fails `chuck/loop` on the waited head as it would an approval. A
+wait that came from a clean review, not a human's approval, has the holds
+that can change since the review (risk paths against the current
+`loop.json`, `auto_merge`, a failed check on the head) checked again
+before it is approved; if one holds now, it goes to `awaiting-merge` with
+`chuck/loop` pending naming it, as a fresh review would. A Re-queue back
+to `merged`, `validating` or `promoting` (Check it again) takes a turn the
+same way: while another PR is on dev it is refused, "waiting for #N to
+finish on dev".
 
 ### Transition table
 
@@ -324,10 +332,11 @@ them. Every row below applies to every repo.
 | tick, or a merge into the default branch (#172), with GitHub reporting the PR conflicts with its base (`mergeable` false, `mergeable_state` `dirty`) | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge, destroy an open review run, and a `conflict_comment` naming the builder, the base and the head; from `merging`, fail `chuck/loop` on the approved commit; from `awaiting-merge` at the WIP limit, or with no builder, → `needs-human`. `mergeable` null (GitHub has not worked it out) and every other `mergeable_state` (`blocked`, `behind`, `unstable`, `clean`) change nothing |
 | tick | `building` or `changes-requested` older than `stale_hours`, `nudged_at` unset | stays; mention the builder, set `nudged_at` |
 | tick | `building` or `changes-requested`, `nudged_at` older than `stale_hours` | → `needs-human` |
-| tick | `merging` waiting for its turn on dev, no other PR on dev, PR open and not a draft, head = reviewed sha, base = default branch = `runs.base_ref` | stays; `chuck/loop` success on the head, enable auto-merge (#193) |
+| tick | `merging` waiting for its turn on dev, no other PR on dev, PR open and not a draft, head = reviewed sha, base = default branch = `runs.base_ref`; for a wait from a clean review, nothing holds it now (risk paths, `auto_merge`, a failed check) | stays; `chuck/loop` success on the head, enable auto-merge (#193) |
+| tick | the same, a wait from a clean review, and one of those holds it now | → `awaiting-merge`, withdraw (fails the waited head), `chuck/loop` pending naming the holds |
 | tick | any other active state older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
-| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room when it goes back to a state that holds a slot (so Check it again on a merged PR, back to `validating`, never waits for one, #189, #193) | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
+| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room when it goes back to a state that holds a slot (so Check it again on a merged PR, back to `validating`, never waits for one, #189; it waits for its turn on dev instead, #193) | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
 | anything else | | no transition; reason on the webhook row |
@@ -819,7 +828,8 @@ one input token per 4 bytes of its body, at the dearest listed price.
 So cutting a call short never makes it free. A credential a prompt-injected worker exfiltrates is
 therefore the run token, which stops working at the verdict. The proxy
 is a `httputil.ReverseProxy` with streaming on; with `wip_limit: 1` the
-traffic is one session's. The run page shows requests and tokens through
+traffic is at most one review session's and, since merges take turns on
+dev (#193), one validate session's, besides any intake runs. The run page shows requests and tokens through
 the proxy.
 
 ### Trusted text

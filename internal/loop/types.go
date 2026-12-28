@@ -280,9 +280,15 @@ type Facts struct {
 	// itself included. Ready is every ready item in the repo, oldest first.
 	ActiveCount int
 	Ready       []Item
-	// OnDev lists the other PRs of the repo that are on dev (State.OnDev),
-	// by number, lowest first. A PR waits in merging while it has any.
+	// OnDev lists the other PRs of the repo that hold dev (#193): on dev
+	// (State.OnDev), or approved in merging. By number, lowest first. A PR
+	// waits in merging while it has any.
 	OnDev []int
+	// WaitApproved is set for a PR waiting in merging for its turn on dev
+	// that a human approved (it came from awaiting-merge). A wait that
+	// came from a clean review has its fact holds checked again before
+	// the tick approves it.
+	WaitApproved bool
 	// Attempts used per stage for this item, counting DISTINCT attempt.
 	Attempts map[config.Stage]int
 	// Builders. BuilderActive counts the repo's items holding a WIP slot

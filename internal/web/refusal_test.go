@@ -44,6 +44,7 @@ func TestExplainSaysWhyAndWhatToDo(t *testing.T) {
 	}{
 		{"WIP limit 1 reached", "showmethebots/docket builds and reviews 1 item at a time, and 2 are in progress: #34 building, #78 review.", "Press it again once 2 of them finish.", true},
 		{"WIP limit 2 reached", "builds and reviews 2 items at a time, and 2 are in progress", "Press it again once one of them finishes.", true},
+		{"waiting for #80 to finish on dev", "#80 is on dev now, and merged PRs take turns there", "Press it again once #80 finishes on dev.", false},
 		{"WIP limit 3 reached", "builds and reviews 3 items at a time, and that many are in progress.", "once a slot frees", false},
 		{"run 8 is still open; cancel it before re-queueing", "run 8 is still open", "Cancel that run", false},
 		{"run 6 is not the open run 7", "showed run 6, but run 7", "", false},

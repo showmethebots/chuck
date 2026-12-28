@@ -74,6 +74,21 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 	return f, items, nil
 }
 
+// cameFromApproval says whether an item in merging got there by a human's
+// approval in awaiting-merge, rather than by a clean review (#193).
+func (e *Engine) cameFromApproval(ctx context.Context, id int64) (bool, error) {
+	history, err := e.Store.Transitions(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if h := history[i]; h.To == string(loop.StateMerging) && h.From != string(loop.StateMerging) {
+			return h.From == string(loop.StateAwaitingMerge), nil
+		}
+	}
+	return false, nil
+}
+
 // onDev lists, lowest first, the repo's PRs other than item that hold
 // dev (#193): one deployed to it, checked there or promoted, or one in
 // merging whose head chuck approved, which GitHub may merge at any time.
@@ -212,6 +227,11 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 		f.ReviewedSHA, f.ReviewedBase = rv.Review.ReviewedSHA, run.BaseRef
 	case !errors.Is(err, memory.ErrNotFound):
 		return f, err
+	}
+	if state == loop.StateMerging {
+		if f.WaitApproved, err = e.cameFromApproval(ctx, item.ID); err != nil {
+			return f, err
+		}
 	}
 	if state == loop.StateReview || state == loop.StateNeedsHuman {
 		tr, err := e.Store.LatestTransition(ctx, item.ID)

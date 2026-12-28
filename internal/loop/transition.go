@@ -1076,6 +1076,17 @@ func (t *txn) mergeWhenDevFree(it Item) (approved bool, wait string) {
 	if pr.Draft || pr.HeadSHA == "" || pr.HeadSHA != t.f.ReviewedSHA || t.baseProblem(pr, t.f.ReviewedBase) != "" {
 		return false, ""
 	}
+	if !t.f.WaitApproved {
+		// Nothing but a clean review approved this head, hours ago maybe:
+		// the facts that hold a merge for a human must still be clear.
+		// The review's own facts (its comment, findings, skills) are fixed.
+		if held := t.factHolds(pr); len(held) > 0 {
+			reason := "waiting for human approval: " + strings.Join(held, "; ")
+			t.move(it, StateAwaitingMerge, reason, false)
+			t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, BaseRef: pr.BaseRef, Status: StatusPending, Text: truncate(reason, 140)})
+			return true, ""
+		}
+	}
 	t.res.Reason = "dev is free: merging " + short(pr.HeadSHA)
 	t.approveHead(it, pr, "reviewed head approved; dev is free")
 	return true, ""
@@ -1118,6 +1129,22 @@ func (t *txn) holds(pr *PRFacts, v *ReviewVerdict) []string {
 	if v != nil && len(v.SkillsNotRun) > 0 {
 		// The skill names are the worker's words, so only the count shows.
 		why = append(why, fmt.Sprintf("the review did not run %d of its skills", len(v.SkillsNotRun)))
+	}
+	if pr.ChecksFailed {
+		why = append(why, "a check on the head failed")
+	}
+	if !t.cfg.AutoMerge {
+		why = append(why, "auto_merge is off")
+	}
+	return why
+}
+
+// factHolds are the holds that can change after the review: the risk
+// paths (loop.json can change), auto_merge, and a failed check on the head.
+func (t *txn) factHolds(pr *PRFacts) []string {
+	var why []string
+	if risk := t.riskPaths(); len(risk) > 0 {
+		why = append(why, "risk paths "+strings.Join(risk, ", "))
 	}
 	if pr.ChecksFailed {
 		why = append(why, "a check on the head failed")
@@ -1372,9 +1399,14 @@ func (t *txn) requeue(item *Item) {
 		to = StateAwaitingMerge
 	}
 	// Checking a merged PR again (#189) takes no slot: validating does not
-	// hold one, so only a state before the merge waits for WIP.
+	// hold one, so only a state before the merge waits for WIP. It takes
+	// a turn on dev instead (#193), like a merge.
 	if to.HoldsSlot() && t.active >= t.cfg.WIPLimit {
 		t.skip("WIP limit %d reached", t.cfg.WIPLimit)
+		return
+	}
+	if why := t.devBusy(); to.OnDev() && why != "" {
+		t.skip("%s", why)
 		return
 	}
 	if item.EscalatedFrom == StateMerging {

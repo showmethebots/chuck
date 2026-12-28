@@ -102,6 +102,7 @@ func (p *Pages) refusedNotice(r *http.Request) *refusal {
 var (
 	reWIP        = regexp.MustCompile(`^WIP limit (\d+) reached`)
 	reRunOpen    = regexp.MustCompile(`^run (\d+) is still open`)
+	reDevTurn    = regexp.MustCompile(`^waiting for #(\d+) to finish on dev`)
 	reNotOpenRun = regexp.MustCompile(`^run (\d+) is not the open run (\d+)`)
 	reItemIs     = regexp.MustCompile(`^item is ([a-z-]+)`)
 	reAlready    = regexp.MustCompile(`^PR already ([a-z-]+)`)
@@ -129,6 +130,10 @@ func explain(reason string, rp memory.Repo, it *memory.Item, items []memory.Item
 			do = fmt.Sprintf("Press it again once %d of them finish.", need)
 		}
 		return refusal{Why: why, Do: do}
+	}
+	if m := reDevTurn.FindStringSubmatch(reason); m != nil {
+		return refusal{Why: "Nothing changed: #" + m[1] + " is on dev now, and merged PRs take turns there, so each check tests its own merge.",
+			Do: "Press it again once #" + m[1] + " finishes on dev."}
 	}
 	if m := reRunOpen.FindStringSubmatch(reason); m != nil {
 		return refusal{Why: "Nothing changed: run " + m[1] + " is still open for this item.",
