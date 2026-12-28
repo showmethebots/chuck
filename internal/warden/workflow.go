@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -24,7 +25,9 @@ type flow struct {
 }
 
 // parseYAML reads one YAML document as a map; duplicate keys, a second
-// document or anything but a map is an error.
+// document or anything but a map is an error. So is a key that is not a
+// string, anywhere: GitHub reads it as one, and the rules would miss the
+// whole map it is in.
 func parseYAML(b []byte) (map[string]any, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	var m map[string]any
@@ -35,7 +38,27 @@ func parseYAML(b []byte) (map[string]any, error) {
 	if err := dec.Decode(&more); !errors.Is(err, io.EOF) {
 		return nil, errors.New("more than one document")
 	}
+	if !stringKeys(m) {
+		return nil, errors.New("a key that is not a string")
+	}
 	return m, nil
+}
+
+func stringKeys(v any) bool {
+	switch t := v.(type) {
+	case nil, string, bool, int, int64, uint64, float64, time.Time:
+		return true
+	case map[string]any:
+		for _, e := range t {
+			if !stringKeys(e) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		return !slices.ContainsFunc(t, func(e any) bool { return !stringKeys(e) })
+	}
+	return false
 }
 
 func parseFlow(b []byte) (*flow, error) {
@@ -105,7 +128,9 @@ func (k *check) workflow(f File) {
 	}
 	k.triggers(f.Path, base, head, isNew)
 	k.permissions(f.Path, base, head, isNew)
-	if !isNew {
+	if isNew {
+		k.add(Ask, "a new workflow: does a job take the name of a check a merge waits for, or do more than the rules allow?", "", f.Path)
+	} else {
 		for _, key := range changedKeys(base.tree, head.tree, "on", "permissions", "jobs") {
 			k.add(Ask, "a workflow-wide setting changes: do its jobs still check what they did?", key, f.Path)
 		}
@@ -145,7 +170,9 @@ func (k *check) action(f File) {
 		base, _ = parseYAML(f.Base)
 	}
 	k.commands(f.Path, base, head)
-	if !f.BaseMissing {
+	if f.BaseMissing {
+		k.add(Ask, "a new local action: does it do more than the rules allow?", "", f.Path)
+	} else {
 		k.add(Ask, "a local action changed: does every check it ran still run, and still fail the job?", "", f.Path)
 	}
 }
@@ -411,20 +438,17 @@ func (k *check) commands(path string, base, head map[string]any) {
 			k.add(Person, "a workflow reads a secret it did not", s, path)
 		}
 	}
-	// What a shell or a script step runs.
-	shell := func(tree map[string]any) (out []string) {
-		for _, key := range []string{"run", "script", "shell"} {
-			out = append(out, values(tree, key)...)
-		}
-		return
-	}
-	left := outsiderText(shell(base))
-	for _, p := range outsiderText(shell(head)) {
-		if i := slices.Index(left, p); i >= 0 {
-			left = slices.Delete(left, i, i+1)
-			continue
-		}
+	baseTaint, headTaint := taintedEnv(base), taintedEnv(head)
+	for _, p := range added(outsiderText(shell(base), baseTaint), outsiderText(shell(head), headTaint)) {
 		k.add(Refuse, "text an outsider writes goes into a shell command", p, path)
+	}
+	for _, p := range added(handedOver(shell(base)), handedOver(shell(head))) {
+		k.add(Ask, "a value from elsewhere goes into a shell command: can an outsider write it?", p, path)
+	}
+	// Anywhere else it is only passed on: into an env, an action's input,
+	// an agent's prompt.
+	if len(added(outsiderText(passed(base), baseTaint), outsiderText(passed(head), headTaint))) > 0 {
+		k.add(Ask, "text an outsider writes is passed on: can it end up in a command, a script or an agent's prompt?", "", path)
 	}
 	was, now := strings.Join(values(base, "run"), "\n"), strings.Join(values(head, "run"), "\n")
 	if len(swallow.FindAllString(now, -1)) > len(swallow.FindAllString(was, -1)) {
@@ -432,7 +456,61 @@ func (k *check) commands(path string, base, head map[string]any) {
 	}
 }
 
-// values are the strings under key anywhere in a YAML tree, sorted.
+// shellKeys hold what a shell or a script step runs.
+var shellKeys = []string{"run", "script", "shell"}
+
+func shell(tree map[string]any) (out []string) {
+	for _, key := range shellKeys {
+		out = append(out, values(tree, key)...)
+	}
+	return
+}
+
+// passed are the strings of a YAML tree that no shell runs, but for
+// conditions and concurrency groups, which GitHub only compares.
+func passed(tree map[string]any) (out []string) {
+	var walk func(parent string, v any)
+	walk = func(parent string, v any) {
+		switch t := v.(type) {
+		case string:
+			out = append(out, t)
+		case []any:
+			for _, e := range t {
+				walk(parent, e)
+			}
+		case map[string]any:
+			for key, e := range t {
+				_, isText := e.(string)
+				free := parent == "with" || parent == "env" // keys an author picks
+				switch {
+				case isText && slices.ContainsFunc(shellKeys, func(s string) bool { return strings.EqualFold(s, key) }):
+				case key == "if" && !free, key == "group" && parent == "concurrency":
+				default:
+					walk(key, e)
+				}
+			}
+		}
+	}
+	walk("", tree)
+	return
+}
+
+// added are what now has beyond was, counting repeats.
+func added(was, now []string) []string {
+	var out []string
+	left := slices.Clone(was)
+	for _, p := range now {
+		if i := slices.Index(left, p); i >= 0 {
+			left = slices.Delete(left, i, i+1)
+		} else {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// values are the strings under key, in any case, anywhere in a YAML tree,
+// sorted. Runners do not tell the case of an action's input names.
 func values(v any, key string) []string {
 	var out []string
 	var walk func(any)
@@ -440,7 +518,7 @@ func values(v any, key string) []string {
 		switch t := v.(type) {
 		case map[string]any:
 			for k, e := range t {
-				if s, ok := e.(string); ok && k == key {
+				if s, ok := e.(string); ok && strings.EqualFold(k, key) {
 					out = append(out, s)
 					continue
 				}

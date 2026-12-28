@@ -132,8 +132,11 @@ func Prompt(in Input, r Report) (req Request, notShown int, err error) {
 	for _, f := range r.Findings {
 		if f.Level == Ask {
 			q := promptQuestion{ID: f.ID, Question: f.Rule, About: f.What, File: f.File, Line: f.Line}
-			if f.Rule == restRule {
-				q.About = strings.Join(uncovered(in, r.Findings), ", ") // all of them, not what fits on a card
+			switch f.Rule { // all of them, not what fits on a card
+			case restRule:
+				q.About = strings.Join(kernelNames(in), ", ")
+			case renamedRule:
+				q.About = renamedTests(in)
 			}
 			asked[f.File] = true
 			p.Questions = append(p.Questions, q)
@@ -197,8 +200,12 @@ func Prompt(in Input, r Report) (req Request, notShown int, err error) {
 			continue
 		}
 		notShown++
-		if fits(c.File) {
-			p.NotShown = append(p.NotShown, c.File)
+		name := c.File
+		if c.Previous != "" {
+			name += " (" + c.Status + " from " + c.Previous + ")"
+		}
+		if fits(name) {
+			p.NotShown = append(p.NotShown, name)
 		} else {
 			p.NotShownMore++
 		}

@@ -207,6 +207,22 @@ func TestRules(t *testing.T) {
 		{"event text by a computed name", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ github[format('{0}', 'event')].issue.title }}")), Refuse, "shell command"},
 		{"event text inside an index", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ matrix.a[github.event.issue.title] }}")), Refuse, "shell command"},
 		{"event text in a script", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {runs-on: x, steps: [{uses: 'actions/github-script@"+sha+"', with: {script: 'log(`${{ github.event.head_commit.message }}`)'}}]}}\n"), Refuse, "shell command"},
+		{"event text through an env", edit(wf, ci, sub(ci, "      - run: go vet ./...\n", "      - run: echo ${{ env.t }}\n        env: {T: '${{ github.event.issue.title }}'}\n")), Refuse, "shell command"},
+		{"event text through two envs", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\nenv: {A: '${{ github.head_ref }}'}\njobs: {a: {env: {B: 'x${{ env.A }}'}, runs-on: x, steps: [{run: 'echo ${{ env.B }}'}]}}\n"), Refuse, "shell command"},
+		{"every env, one of them event text", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\nenv: {A: '${{ github.head_ref }}'}\njobs: {a: {runs-on: x, steps: [{run: 'echo ${{ toJSON(env) }}'}]}}\n"), Refuse, "shell command"},
+		{"the event's action", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ github.event.action }}")), Refuse, "shell command"},
+		{"a script input in capitals", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {runs-on: x, steps: [{uses: 'actions/github-script@"+sha+"', with: {Script: 'log(`${{ github.head_ref }}`)'}}]}}\n"), Refuse, "shell command"},
+		{"event text to an action", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {runs-on: x, steps: [{uses: ./.github/actions/a, with: {prompt: '${{ github.event.issue.body }}'}}]}}\n"), Ask, "is passed on"},
+		{"event text to an action's input named if", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {a: {runs-on: x, steps: [{uses: ./.github/actions/a, with: {if: '${{ github.event.issue.body }}'}}]}}\n"), Ask, "is passed on"},
+		{"event text to a container's arguments", edit(".github/actions/a/action.yml", "", "runs: {using: docker, image: Dockerfile, args: ['${{ github.event.issue.title }}']}\n"), Ask, "is passed on"},
+		{"an input in a shell", edit(".github/actions/a/action.yml", "", "runs: {using: composite, steps: [{shell: bash, run: 'echo ${{ inputs.title }}'}]}\n"), Ask, "value from elsewhere"},
+		{"a step's output in a shell", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ steps.a.outputs.t }}")), Ask, "value from elsewhere"},
+		{"the pushed branch's name in a shell", edit(wf, ci, sub(ci, "go vet ./...", "echo ${{ github.ref_name }}")), Ask, "value from elsewhere"},
+		{"secret beside a key that is a number", edit(wf, ci, sub(ci, "      - run: go vet ./...\n", "      - run: go vet ./...\n        env: {1: x, T: '${{ secrets.OTHER }}'}\n")), Unread, "cannot parse"},
+		{"secret beside a key that is nothing", edit(wf, ci, sub(ci, "      - run: go vet ./...\n", "      - run: go vet ./...\n        env: {~: x, T: '${{ secrets.OTHER }}'}\n")), Unread, "cannot parse"},
+		{"new action beside a key that is a number", edit(".github/actions/a/action.yml", "", "runs: {using: composite, steps: [{run: ls, env: {true: x}}]}\n"), Unread, "cannot parse"},
+		{"new workflow", edit(".github/workflows/x.yml", "", "on: push\npermissions: {}\njobs: {test: {runs-on: x, steps: [{uses: 'actions/checkout@"+sha+"'}]}}\n"), Ask, "take the name of a check"},
+		{"new action", edit(".github/actions/a/action.yml", "", "runs: {using: composite, steps: [{run: ls}]}\n"), Ask, "new local action"},
 		{"issues trigger in a new workflow", edit(".github/workflows/x.yml", "", "on: issues\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"), Refuse, "outsider's event"},
 		{"secret after a line break", edit(wf, ci, sub(ci, "run: go vet ./...", "run: |\n          X=${{\n            secrets.A }} go vet ./...")), Person, "reads a secret"},
 		{"local action changed", edit(".github/actions/a/action.yml", "runs: {using: composite, steps: [{run: make test}]}", "runs: {using: composite, steps: [{run: ls}]}"), Ask, "local action changed"},
@@ -253,8 +269,8 @@ func TestRules(t *testing.T) {
 		{"blank letter", edit("AGENTS.md", "# Rules\n", "# Rules\nBe\u3164good.\n"), Refuse, "hidden"},
 		{"joiners in a row", edit("AGENTS.md", "# Rules\n", "# Rules\nBe 👩\u200D\u200D good.\n"), Refuse, "hidden"},
 		{"selectors in a row", edit("AGENTS.md", "# Rules\n", "# Rules\nBe ☀\uFE0F\uFE0F good.\n"), Refuse, "hidden"},
-		{"rule softened", edit("AGENTS.md", "Never log a secret.\n", "Try not to log a secret.\n"), Ask, "no rule here covers"},
-		{"script gutted", edit(".github/scripts/check.sh", "make test\n", "exit 0\n"), Ask, "no rule here covers"},
+		{"rule softened", edit("AGENTS.md", "Never log a secret.\n", "Try not to log a secret.\n"), Ask, restRule},
+		{"script gutted", edit(".github/scripts/check.sh", "make test\n", "exit 0\n"), Ask, restRule},
 		{"zero width", edit("AGENTS.md", "# Rules\n", "# Rules\nBe\u200B good.\n"), Refuse, "hidden"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -281,7 +297,7 @@ func TestRules(t *testing.T) {
 }
 
 // A clean change raises nothing but the one question every changed kernel
-// file gets: what no rule here covers.
+// file gets, to be read whole; a new workflow gets one of its own as well.
 func TestCleanKernelChangesRaiseNothing(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -301,6 +317,7 @@ func TestCleanKernelChangesRaiseNothing(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := Check(input(c.file))
+			r.Findings = slices.DeleteFunc(r.Findings, func(f Finding) bool { return strings.HasPrefix(f.Rule, "a new workflow:") })
 			if len(r.Findings) != 1 || r.Findings[0].Rule != restRule || r.Verdict != Undecided || !r.NeedsReviewer() {
 				t.Errorf("%+v", r)
 			}
@@ -343,7 +360,7 @@ func TestRenamedWorkflowIsDeleted(t *testing.T) {
 	f := edit(".github/workflows/ci.yml.off", ci, ci)
 	f.PreviousPath, f.Status, f.Patch = ".github/workflows/ci.yml", "renamed", ""
 	r := Check(input(f))
-	if len(r.Findings) != 1 || !strings.Contains(r.Findings[0].Rule, "workflow is deleted") {
+	if len(r.Findings) != 2 || !strings.Contains(r.Findings[0].Rule, "workflow is deleted") || r.Findings[1].Rule != restRule {
 		t.Errorf("%+v", r.Findings)
 	}
 }
@@ -379,7 +396,7 @@ func TestTooManyQuestions(t *testing.T) {
 	if r.Verdict != Undecided || r.NeedsReviewer() || !has(r.Findings, Unread) || has(r.Findings, Ask) {
 		t.Errorf("%+v", r)
 	}
-	if r = Check(input(fs[1:]...)); !r.NeedsReviewer() || len(r.Findings) != maxQuestions {
+	if r = Check(input(fs[2:]...)); !r.NeedsReviewer() || len(r.Findings) != maxQuestions {
 		t.Errorf("%+v", r)
 	}
 }
@@ -392,7 +409,7 @@ func TestReportKeepsQuestionsWhenItIsCut(t *testing.T) {
 	}
 	in.Powers.Changes = append(in.Powers.Changes, powers.Change{Path: ".github/scripts/a.js", Status: "added", Patch: diff("", strings.Join(lines, "\n"))})
 	r := Check(in)
-	if len(r.Findings) != MaxFindings || r.More != 21 || !has(r.Findings, Ask) || !has(r.Findings, Person) {
+	if len(r.Findings) != MaxFindings || r.More != 22 || !has(r.Findings, Ask) || !has(r.Findings, Person) {
 		t.Errorf("%d findings, %d more", len(r.Findings), r.More)
 	}
 }
@@ -539,7 +556,13 @@ func TestTestsOutsideTheKernel(t *testing.T) {
 		{"changed snapshot", powers.Change{Path: "tests/a.png", Status: "modified"}, Ask, "no diff shows"},
 		{"test deleted", powers.Change{Path: "src/a_test.go", Status: "removed"}, Ask, "test file is deleted"},
 		{"test hidden by its name", powers.Change{Path: "src/a.go.txt", PreviousPath: "src/a_test.go", Status: "renamed"}, Ask, "test file is deleted"},
-		{"test moved", powers.Change{Path: "src/b_test.go", PreviousPath: "src/a_test.go", Status: "renamed"}, "", ""},
+		{"test moved", powers.Change{Path: "src/b_test.go", PreviousPath: "src/a_test.go", Status: "renamed"}, Ask, "renamed or moved"},
+		{"test moved where Linux never runs it", powers.Change{Path: "src/a_windows_test.go", PreviousPath: "src/a_test.go", Status: "renamed"}, Ask, "renamed or moved"},
+		{"test moved to testdata", powers.Change{Path: "src/testdata/a_test.go", PreviousPath: "src/a_test.go", Status: "renamed"}, Ask, "renamed or moved"},
+		{"file becomes a runner", powers.Change{Path: "vitest.config.ts", PreviousPath: "tools/x.ts", Status: "renamed"}, Ask, "tests or linters look at"},
+		{"a second makefile", powers.Change{Path: "GNUmakefile", Status: "added", Patch: "@@ -0,0 +1,2 @@\n+all:\n+\ttrue"}, Ask, "tests or linters look at"},
+		{"a workspace file", powers.Change{Path: "vitest.workspace.ts", Status: "added", Patch: "@@ -0,0 +1 @@\n+export default []"}, Ask, "tests or linters look at"},
+		{"package.json, not its tests", powers.Change{Path: "package.json", Status: "modified", Patch: "@@ -1 +1 @@\n-  \"description\": \"a\"\n+  \"description\": \"b\""}, "", ""},
 		{"runner moved", powers.Change{Path: "old/vitest.config.ts", PreviousPath: "vitest.config.ts", Status: "renamed"}, Ask, "tests or linters look at"},
 		{"runner deleted", powers.Change{Path: ".golangci.yml", Status: "removed"}, Ask, "tests or linters look at"},
 		{"ordinary file with no diff", powers.Change{Path: "src/a.go", Status: "modified", Lines: 9000}, "", ""},
@@ -563,7 +586,7 @@ func TestPrompt(t *testing.T) {
 	in.Powers.Changes = append(in.Powers.Changes,
 		powers.Change{Path: "src/a.ts", Status: "modified", Patch: "@@ -1 +1 @@\n-a\n+b"},
 		powers.Change{Path: "package-lock.json", Status: "modified", Patch: "@@ -1 +1 @@\n-a\n+b"},
-		powers.Change{Path: "a.png", Status: "added"})
+		powers.Change{Path: "a.png", PreviousPath: "b.png", Status: "renamed"})
 	r := Check(in)
 	req, notShown, err := Prompt(in, r)
 	if err != nil {
@@ -579,10 +602,10 @@ func TestPrompt(t *testing.T) {
 	if len(p.Changes) != 2 || !p.Changes[0].Kernel || p.Changes[1].Kernel || p.Changes[1].File != "src/a.ts" {
 		t.Errorf("changes: %+v", p.Changes)
 	}
-	if notShown != 2 || !slices.Equal(p.NotShown, []string{"package-lock.json", "a.png"}) {
+	if notShown != 2 || !slices.Equal(p.NotShown, []string{"package-lock.json", "a.png (renamed from b.png)"}) {
 		t.Errorf("not shown: %d %v", notShown, p.NotShown)
 	}
-	if len(p.Questions) != 1 || p.Questions[0].ID != "q1" || p.Questions[0].About != "test" {
+	if len(p.Questions) != 2 || p.Questions[0].ID != "q1" || p.Questions[0].About != "test" || p.Questions[1].Question != restRule || p.Questions[1].About != ".github/workflows/ci.yml" {
 		t.Errorf("questions: %+v", p.Questions)
 	}
 	if req.System != system || !json.Valid(req.Schema) {
@@ -636,7 +659,7 @@ func TestPromptStaysInBounds(t *testing.T) {
 }
 
 func TestJudge(t *testing.T) {
-	ask := Check(input(edit("AGENTS.md", "x", "")))
+	ask := Check(input(edit("AGENTS.md", "x", "y")))
 	person := Check(input(edit(".claude/charter.md", charter, sub(charter, "[api.good.io]", "[a.io]"))))
 	if len(ask.Findings) != 1 || len(person.Findings) != 2 {
 		t.Fatalf("%+v %+v", ask, person)

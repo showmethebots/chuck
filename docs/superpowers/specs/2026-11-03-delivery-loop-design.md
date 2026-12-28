@@ -1207,15 +1207,19 @@ saved, and one whose new head leaves the kernel alone shows no report.
    kernel file that the charter does not grant, a wider workflow token, a
    new workflow secret, a builder, an egress host, `auto_merge`, or any
    change to the charter's block).
-   *Unread*: chuck could not read or parse something, GitHub shows no diff
+   *Unread*: chuck could not read or parse something (a workflow with a key
+   that is not a string counts), GitHub shows no diff
    for a kernel file, a test or a runner's settings, or there are more than
    40 questions or 60 kernel files.
    *Ask*: everything code can see but not judge (any workflow or job key
-   that changed, a new job, a step or trigger, a loop setting, an added
-   ownership rule, the charter's prose, agent settings, what a test runner
-   looks at, a setting that says who gets in). Every changed kernel file
-   that none of these is about goes into one more question, so the reviewer
-   must answer for each file. A new power in any other file is the powers check's to judge,
+   that changed, a new workflow, action, job, step or trigger, an outsider's
+   text or a computed value handed on to where it may run, a loop setting, an
+   added ownership rule, the charter's prose, agent settings, what a test
+   runner looks at, a test that is renamed, a setting that says who gets in).
+   One more question always names every changed kernel file and asks whether
+   any of them, read whole, drops or softens a check: a question about one
+   line never stands in for the rest of its file.
+   A new power in any other file is the powers check's to judge,
    on its own report, so ordinary code never waits for a person because it
    came with a kernel change.
 2. **The reviewer** runs only when nothing was refused or unread. It is an

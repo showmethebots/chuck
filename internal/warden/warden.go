@@ -347,24 +347,22 @@ func (k *check) sorted() []Finding {
 	return out
 }
 
-// restRule asks about the kernel files no other question is about, all in one: a softer rule in AGENTS.md or a script that now checks
-// nothing is only words to code.
-const restRule = "kernel files change in ways no rule here covers: is any check, rule or limit in them dropped, softened or easier to pass?"
+// restRule asks about every changed kernel file as a whole. The other
+// questions are each about one thing in a file, so none of them can stand in
+// for it: a softer rule in AGENTS.md or a script that now checks nothing is
+// only words to code.
+const restRule = "read each of these changed kernel files whole, beyond the other questions: is any check, rule or limit in it dropped, softened or easier to pass?"
 
 func (k *check) rest() {
-	if names := uncovered(k.in, k.found); len(names) > 0 {
-		k.add(Ask, restRule, strings.Join(names, ", "), "")
+	if len(k.in.Kernel) > 0 {
+		k.add(Ask, restRule, strings.Join(kernelNames(k.in), ", "), "")
 	}
 }
 
-// uncovered are the changed kernel files with no question of their own. One
-// whose name is not shown whole cannot be matched, so it counts as such.
-func uncovered(in Input, found []Finding) []string {
-	var out []string
-	for _, f := range in.Kernel {
-		if !slices.ContainsFunc(found, func(o Finding) bool { return o.Level == Ask && o.File == f.Path }) {
-			out = append(out, f.Path)
-		}
+func kernelNames(in Input) []string {
+	out := make([]string, len(in.Kernel))
+	for i, f := range in.Kernel {
+		out[i] = f.Path
 	}
 	return out
 }

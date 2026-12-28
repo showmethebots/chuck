@@ -167,14 +167,32 @@ var (
 	// assertRe is a line that can fail a test.
 	assertRe = regexp.MustCompile(`\b(expect|assert\w*|require)\b\s*[.(]|\b[tb]\.(Error|Fatal)f?\(|^\s*assert\b`)
 	// runnerRe names files that choose what tests and linters look at.
-	runnerRe = regexp.MustCompile(`(^|/)([^/]*\.config\.[^/]+|[jt]sconfig[^/]*\.json|\.golangci\.[^/]+|Makefile|package\.json|\.eslint[^/]*|biome\.jsonc?)$`)
+	runnerRe = regexp.MustCompile(`(^|/)([^/]*\.config\.[^/]+|[jt]sconfig[^/]*\.json|(GNU)?[Mm]akefile|[^/]*\.mk|[Jj]ustfile|\.justfile|[Tt]askfile\.ya?ml|package\.json|` +
+		`vitest\.workspace\.[^/]+|\.mocharc[^/]*|\.nycrc[^/]*|karma\.conf\.[^/]+|pytest\.ini|\.pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|noxfile\.py|` +
+		`\.golangci\.[^/]+|\.eslint[^/]*|biome\.jsonc?|deno\.jsonc?|bunfig\.toml|turbo\.json|nx\.json|go\.work|\.npmrc|\.yarnrc[^/]*|pnpm-workspace\.yaml)$`)
 	runnerKW = regexp.MustCompile(`(?i)exclude|include|ignore|skip|passWithNoTests|testMatch|threshold|coverage|strict|disable|enable|forbidOnly|retries|grep|projects|setupFiles|\bgo test\b|vitest|playwright`)
 	gateRe   = regexp.MustCompile(`(?i)["']?\b([A-Z0-9_]*(OWNER|ADMIN|ALLOW|ACCESS|_AUD|POSTER|TRUST|AUTH)[A-Z0-9_]*)\b["']?\s*[:=]`)
 )
 
 func isTest(p string) bool { return testRe.MatchString(p) }
 
-const runnerRule = "what the tests or linters look at changes: do they still cover what they did?"
+const (
+	runnerRule = "what the tests or linters look at changes: do they still cover what they did?"
+	// A name alone can stop a test: Go never runs a_windows_test.go on
+	// Linux, nor anything under testdata.
+	renamedRule = "test files are renamed or moved: does their runner still run each one?"
+)
+
+// renamedTests are the tests that got another name, each with its old one.
+func renamedTests(in Input) string {
+	var out []string
+	for _, c := range in.Powers.Changes {
+		if c.Status == "renamed" && (isTest(c.PreviousPath) || isTest(c.Path)) {
+			out = append(out, c.PreviousPath+" to "+c.Path)
+		}
+	}
+	return strings.Join(out, ", ")
+}
 
 // moved finds a test, or a runner's settings, that is deleted or no longer
 // where its runner looks.
@@ -197,7 +215,7 @@ func (k *check) moved(c powers.Change) {
 			k.add(Ask, "a test file is deleted, or no longer named as one, alongside a kernel change", "", c.Path)
 		}
 	}
-	if runnerRe.MatchString(from) {
+	if runnerRe.MatchString(from) || runnerRe.MatchString(c.Path) {
 		k.add(Ask, runnerRule, "", c.Path)
 	}
 }
@@ -210,6 +228,9 @@ func (k *check) tests() {
 	defer func() {
 		if len(noDiff) > 0 {
 			k.add(Ask, "test files change in a way no diff shows (binary, or their mode)", strings.Join(noDiff, ", "), "")
+		}
+		if s := renamedTests(k.in); s != "" {
+			k.add(Ask, renamedRule, s, "")
 		}
 	}()
 	for _, c := range k.in.Powers.Changes {
@@ -248,7 +269,9 @@ func (k *check) tests() {
 					asserts[strings.Join(strings.Fields(l.Text), " ")] += d
 				}
 			}
-			if runnerRe.MatchString(c.Path) && runnerKW.MatchString(l.Text) {
+			// Most of a package.json is not about tests; the rest of these
+			// files are about little else.
+			if runnerRe.MatchString(c.Path) && (path.Base(c.Path) != "package.json" || runnerKW.MatchString(l.Text)) {
 				if runner++; runnerLine == 0 {
 					runnerLine = l.Num
 				}

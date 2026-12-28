@@ -34,11 +34,11 @@ var (
 	spaceRe = regexp.MustCompile(`\s+`)
 	nameRe  = regexp.MustCompile(`\['([^'\]]*)'\]`)
 	indexRe = regexp.MustCompile(`\[[^\[\]]*\]`)
-	pathRe  = regexp.MustCompile(`(?:^|[^a-z0-9_.*-])((?:github|secrets)(?:\.[a-z0-9_*-]+)*)`)
+	pathRe  = regexp.MustCompile(`(?:^|[^a-z0-9_.*-])((?:github|secrets|env|inputs|steps|needs)(?:\.[a-z0-9_*-]+)*)`)
 )
 
-// contexts are the github and secrets values an expression reads, each as
-// one lower-case dotted path. Expressions ignore case and space, and
+// contexts are the values an expression reads from the contexts pathRe
+// names, each as one lower-case dotted path. Expressions ignore case and space, and
 // a['b'] is a.b; an index that is not a plain name reads as "*".
 func contexts(expr string) []string {
 	e := nameRe.ReplaceAllString(spaceRe.ReplaceAllString(strings.ToLower(expr), ""), ".$1")
@@ -55,34 +55,91 @@ func contexts(expr string) []string {
 	return out
 }
 
-// safeEvent are the event's fields no outsider can write text into.
+// safeEvent are the event's fields no outsider can write text into. The
+// event's action is not one: for repository_dispatch the caller types it.
 var safeEvent = map[string]bool{
-	"github.event.number": true, "github.event.action": true, "github.event.before": true, "github.event.after": true,
+	"github.event.number": true, "github.event.before": true, "github.event.after": true,
 	"github.event.issue.number": true, "github.event.pull_request.number": true, "github.event.pull_request.draft": true,
 	"github.event.pull_request.head.sha": true, "github.event.pull_request.base.sha": true, "github.event.pull_request.merge_commit_sha": true,
 	"github.event.comment.id": true, "github.event.review.id": true, "github.event.workflow_run.id": true, "github.event.workflow_run.head_sha": true,
 }
 
-// outsiderText are the values in some shell text that someone outside the
-// repo may have written: anything of the event but the fields above, the
-// PR's branch name, or the whole github context.
-func outsiderText(texts []string) []string {
+// outsiderText are the values in some text that someone outside the repo may
+// have written: anything of the event but the fields above, the PR's branch
+// name, the whole github context, or an env in tainted, which holds one.
+func outsiderText(texts []string, tainted map[string]bool) []string {
 	var out []string
 	for _, t := range texts {
 		for _, e := range expressions(t) {
 			for _, p := range contexts(e) {
-				rest, ok := strings.CutPrefix(p, "github")
-				if !ok {
-					continue
-				}
-				first, _, _ := strings.Cut(strings.TrimPrefix(rest, "."), ".")
-				if first == "" || first == "*" || first == "head_ref" || first == "event" && !safeEvent[p] {
+				ctx, rest, _ := strings.Cut(p, ".")
+				first, _, _ := strings.Cut(rest, ".")
+				switch {
+				case ctx == "github" && (first == "" || first == "*" || first == "head_ref" || first == "event" && !safeEvent[p]),
+					ctx == "env" && (tainted[first] || len(tainted) > 0 && (first == "" || first == "*")):
 					out = append(out, p)
 				}
 			}
 		}
 	}
 	return out
+}
+
+// taintedEnv are the env names, in lower case, that hold an outsider's text
+// anywhere in a YAML tree, directly or through another env.
+func taintedEnv(tree any) map[string]bool {
+	envs := map[string][]string{}
+	walkMaps(tree, func(m map[string]any) {
+		if env, ok := m["env"].(map[string]any); ok {
+			for name, v := range env {
+				name = strings.ToLower(name)
+				envs[name] = append(envs[name], texts(v)...)
+			}
+		}
+	})
+	out := map[string]bool{}
+	for grew := true; grew; {
+		grew = false
+		for name, ts := range envs {
+			if !out[name] && len(outsiderText(ts, out)) > 0 {
+				out[name], grew = true, true
+			}
+		}
+	}
+	return out
+}
+
+// handedOver are the values in some shell text that something else computed:
+// an input, a step's or a job's output, an env, or the name of the branch it
+// runs on, which a builder picks. Whose text they hold cannot be told from
+// the file.
+func handedOver(texts []string) []string {
+	var out []string
+	for _, t := range texts {
+		for _, e := range expressions(t) {
+			for _, p := range contexts(e) {
+				ctx, _, _ := strings.Cut(p, ".")
+				if ctx != "github" && ctx != "secrets" || p == "github.ref" || p == "github.ref_name" {
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func walkMaps(v any, f func(map[string]any)) {
+	switch t := v.(type) {
+	case map[string]any:
+		f(t)
+		for _, e := range t {
+			walkMaps(e, f)
+		}
+	case []any:
+		for _, e := range t {
+			walkMaps(e, f)
+		}
+	}
 }
 
 // secretNames are the secrets a YAML tree reads, in capitals; reading them
