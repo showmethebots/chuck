@@ -102,6 +102,7 @@ func (p *Pages) refusedNotice(r *http.Request) *refusal {
 var (
 	reWIP        = regexp.MustCompile(`^WIP limit (\d+) reached`)
 	reRunOpen    = regexp.MustCompile(`^run (\d+) is still open`)
+	reDevTurn    = regexp.MustCompile(`^waiting for #(\d+) to finish on dev`)
 	reNotOpenRun = regexp.MustCompile(`^run (\d+) is not the open run (\d+)`)
 	reItemIs     = regexp.MustCompile(`^item is ([a-z-]+)`)
 	reAlready    = regexp.MustCompile(`^PR already ([a-z-]+)`)
@@ -116,19 +117,23 @@ func explain(reason string, rp memory.Repo, it *memory.Item, items []memory.Item
 		limit, _ := strconv.Atoi(m[1])
 		held := slotHolders(items, it)
 		if len(held) == 0 {
-			return refusal{Why: fmt.Sprintf("Nothing changed: %s allows %s in progress at once, and that many are.", name, plural(limit, "item")),
+			return refusal{Why: fmt.Sprintf("Nothing changed: %s builds and reviews %s at a time, and that many are in progress.", name, plural(limit, "item")),
 				Do: "Press it again once a slot frees."}
 		}
 		verb := "are"
 		if len(held) == 1 {
 			verb = "is"
 		}
-		why := fmt.Sprintf("Nothing changed: %s allows %s in progress at once, and %d %s: %s.", name, plural(limit, "item"), len(held), verb, strings.Join(held, ", "))
+		why := fmt.Sprintf("Nothing changed: %s builds and reviews %s at a time, and %d %s in progress: %s.", name, plural(limit, "item"), len(held), verb, strings.Join(held, ", "))
 		do := "Press it again once one of them finishes."
 		if need := len(held) - limit + 1; need > 1 {
 			do = fmt.Sprintf("Press it again once %d of them finish.", need)
 		}
 		return refusal{Why: why, Do: do}
+	}
+	if m := reDevTurn.FindStringSubmatch(reason); m != nil {
+		return refusal{Why: "Nothing changed: #" + m[1] + " is on dev now, and merged PRs take turns there, so each check tests its own merge.",
+			Do: "Press it again once #" + m[1] + " finishes on dev."}
 	}
 	if m := reRunOpen.FindStringSubmatch(reason); m != nil {
 		return refusal{Why: "Nothing changed: run " + m[1] + " is still open for this item.",
@@ -195,15 +200,15 @@ func movedOn(rp memory.Repo, it memory.Item) refusal {
 	return stale(it.State)
 }
 
-// slotHolders names the items in progress, other than it, lowest number
-// first: "#34 building", "#78 validating".
+// slotHolders names the items holding a WIP slot, other than it, lowest
+// number first: "#34 building", "#78 review".
 func slotHolders(items []memory.Item, it *memory.Item) []string {
 	var held []memory.Item
 	for _, x := range items {
 		if it != nil && x.ID == it.ID {
 			continue
 		}
-		if loop.State(x.State).Active() {
+		if loop.State(x.State).HoldsSlot() {
 			held = append(held, x)
 		}
 	}

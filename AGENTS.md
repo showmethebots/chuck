@@ -63,7 +63,15 @@ delete it rather than rewrite it.
   so a consumer repo must require every check that should block a merge.
   Otherwise it sets it pending in
   `awaiting-merge`, naming each hold, and only an approval from `humans`
-  of that exact head, on the same bases, turns it green. Leaving `merging`
+  of that exact head, on the same bases, turns it green. Merges take
+  turns on dev (#193): while another PR is deployed to dev, checked or
+  promoted there, or approved in `merging`, a PR that would turn green
+  moves to `merging` with `chuck/loop` pending instead, and the tick turns
+  it green, on the same head and bases the review saw, once dev is free,
+  after checking again, for a wait no human approved, the holds that can
+  change (risk paths, `auto_merge`, a failed check), which send it to
+  `awaiting-merge` instead. Leaving `merging` while it waits fails the
+  waited head as it would an approval. Leaving `merging`
   except for `merged` (or, in a merge-only repo, `done` on the merge, #89:
   the PR merged on that exact head, so the success stays) withdraws that
   success on the original SHA and disables auto-merge. Re-queue opens a fresh approval gate, not a merge.

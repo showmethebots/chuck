@@ -32,7 +32,7 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 	for i := range items {
 		it := &items[i]
 		s := loop.State(it.State)
-		if s.Active() {
+		if s.HoldsSlot() {
 			f.ActiveCount++
 			if it.Builder != "" {
 				if f.BuilderActive == nil {
@@ -44,6 +44,9 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 		if s == loop.StateReady {
 			f.Ready = append(f.Ready, *toLoop(it))
 		}
+	}
+	if f.OnDev, err = e.onDev(ctx, items, item); err != nil {
+		return f, nil, err
 	}
 	// Read only when an assignment could follow: a ready or unstaffed
 	// item, or an approval or re-queue that makes one ready.
@@ -69,6 +72,57 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 	}
 	f.Linked = linked(items, item)
 	return f, items, nil
+}
+
+// cameFromApproval says whether an item in merging got there by a human's
+// approval in awaiting-merge, rather than by a clean review (#193).
+func (e *Engine) cameFromApproval(ctx context.Context, id int64) (bool, error) {
+	history, err := e.Store.Transitions(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if h := history[i]; h.To == string(loop.StateMerging) && h.From != string(loop.StateMerging) {
+			return h.From == string(loop.StateAwaitingMerge), nil
+		}
+	}
+	return false, nil
+}
+
+// onDev lists, lowest first, the repo's PRs other than item that hold
+// dev (#193): one deployed to it, checked there or promoted, or one in
+// merging whose head chuck approved, which GitHub may merge at any time.
+// A PR still waiting in merging for its turn holds nothing.
+func (e *Engine) onDev(ctx context.Context, items []memory.Item, item *memory.Item) ([]int, error) {
+	var nums []int
+	for i := range items {
+		it := &items[i]
+		if it.Kind != memory.KindPR || (item != nil && it.ID == item.ID) {
+			continue
+		}
+		switch s := loop.State(it.State); {
+		case s.OnDev():
+			nums = append(nums, it.Number)
+		case s == loop.StateMerging:
+			tr, err := e.Store.LatestTransition(ctx, it.ID)
+			if err != nil {
+				return nil, err
+			}
+			rs, err := decodeRecords(tr.Effects)
+			if err != nil {
+				return nil, err
+			}
+			target, err := e.approvalTarget(ctx, it.ID, rs)
+			if err != nil {
+				return nil, err
+			}
+			if target.Kind != loop.EffectSetStatus {
+				nums = append(nums, it.Number) // approved, or a record chuck cannot read: assume approved
+			}
+		}
+	}
+	slices.Sort(nums)
+	return nums, nil
 }
 
 // needsBuilderCheck says whether any item could be assigned a builder by
@@ -173,6 +227,11 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 		f.ReviewedSHA, f.ReviewedBase = rv.Review.ReviewedSHA, run.BaseRef
 	case !errors.Is(err, memory.ErrNotFound):
 		return f, err
+	}
+	if state == loop.StateMerging {
+		if f.WaitApproved, err = e.cameFromApproval(ctx, item.ID); err != nil {
+			return f, err
+		}
 	}
 	if state == loop.StateReview || state == loop.StateNeedsHuman {
 		tr, err := e.Store.LatestTransition(ctx, item.ID)

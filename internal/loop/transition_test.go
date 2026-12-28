@@ -478,8 +478,8 @@ func TestTransitionTable(t *testing.T) {
 			in:    withFacts(dash(ActionRequeue, nil), Facts{ActiveCount: 3, PR: mergedPR()}),
 			moves: []string{"pr#13:validating"}, effects: []string{"launch:validate"}},
 		{name: "re-queue to merged at the WIP limit", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateMerged; return i }(),
-			in: withFacts(dash(ActionRequeue, nil), Facts{ActiveCount: 1, PR: mergedPR()}), reason: "WIP limit 1 reached"},
-		{name: "re-queue to validating of a PR GitHub does not show merged", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateValidating; return i }(),
+			in: withFacts(dash(ActionRequeue, nil), Facts{ActiveCount: 1, PR: mergedPR()}), moves: []string{"pr#13:merged"}},
+		{name: "re-queue to review at the WIP limit", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateReview; return i }(),
 			in: withFacts(dash(ActionRequeue, nil), Facts{ActiveCount: 1, PR: openPR()}), reason: "WIP limit 1 reached"},
 		{name: "check a merged PR again while its run is open", item: func() *Item { i := pr(13, 12, StateNeedsHuman); i.EscalatedFrom = StateValidating; return i }(),
 			in:     withFacts(dash(ActionRequeue, nil), Facts{ActiveCount: 1, PR: mergedPR(), OpenRun: &OpenRun{ID: 8, Stage: config.StageValidate, Attempt: 1}}),
@@ -509,17 +509,11 @@ func TestTransitionTable(t *testing.T) {
 
 // A freed slot starts the oldest ready item in the same result.
 func TestWIPReleaseStartsOldestReady(t *testing.T) {
-	r := row{name: "deploy-prod frees a slot", item: pr(13, 12, StatePromoting),
-		in: withFacts(webhook("workflow_run", "completed", func(w *WebhookInput) {
-			w.Workflow = "deploy-prod"
-			w.Branch = "main"
-			w.RunEvent = "push"
-			w.SameRepo = true
-			w.SHA = merge
-			w.Conclusion = "success"
-		}),
+	// The merge frees the slot (#193): checking on dev holds none.
+	r := row{name: "the merge frees a slot", item: pr(13, 12, StateMerging),
+		in: withFacts(webhook("pull_request", "closed", func(w *WebhookInput) { w.Merged = true }),
 			Facts{ActiveCount: 1, PR: mergedPR(), Linked: issue(12, StateInPR), Ready: []Item{*issue(20, StateReady), *issue(21, StateReady)}}),
-		moves: []string{"pr#13:done", "issue#12:done", "issue#20:building"}, effects: []string{"open_ratchet_issue", "builder_label"}}
+		moves: []string{"pr#13:merged", "issue#20:building"}, effects: []string{"builder_label"}}
 	r.run(t)
 	// Approving with a free slot and nothing older waiting starts at once.
 	res := row{name: "approve into a free slot", item: issue(12, StateAwaitingApproval), in: dash(ActionApprove, nil),
