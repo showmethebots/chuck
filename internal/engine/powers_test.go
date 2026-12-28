@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/showmethebots/chuck/internal/github"
@@ -35,13 +36,26 @@ func TestPowersScanStoresAReportPerHead(t *testing.T) {
 		{Name: "src/a.ts", Status: "modified", Patch: "@@ -1,1 +1,2 @@\n x\n+fetch(\"https://api.good.io/x\"); fetch(\"https://api.evil.io\")"},
 		{Name: "package.json", Status: "modified", Patch: "@@ -1 +1 @@\n-{}\n+{}"},
 	}
-	fx.gh.blobs["package.json@base1"] = github.Blob{SHA: "p1", Content: []byte(`{"dependencies":{}}`)}
+	// Manifests are compared at the merge base, what the patches are
+	// against, not at the base branch's tip (which has since dropped
+	// left-pad: at its tip the PR would seem to add it).
+	fx.gh.mergeBase = "mb1"
+	fx.gh.blobs["package.json@base1"] = github.Blob{SHA: "p0", Content: []byte(`{"dependencies":{}}`)}
+	fx.gh.blobs["package.json@mb1"] = github.Blob{SHA: "p1", Content: []byte(`{"dependencies":{"left-pad":"1"}}`)}
 	fx.gh.blobs["package.json@"+head] = github.Blob{SHA: "p2", Content: []byte(`{"dependencies":{"hono":"^4","left-pad":"1"}}`)}
+
+	// A read that fails saves nothing; the next tick tries again.
+	fx.gh.readErr["package.json@"+head] = &github.APIError{Status: 502, Message: "bad gateway"}
+	fx.tick()
+	if _, ok, _ := fx.store.LatestPowers(fx.ctx, fx.item(memory.KindPR, 6).ID); ok {
+		t.Fatal("a failed read was saved as the head's report")
+	}
+	delete(fx.gh.readErr, "package.json@"+head)
 
 	// No charter yet: the report says so and lists everything.
 	fx.tick()
 	p, r := powersOf(t, fx, 6)
-	if p.HeadSHA != head || r.Verdict != powers.VerdictNoCharter || len(r.Findings) != 4 {
+	if p.HeadSHA != head || r.Verdict != powers.VerdictNoCharter || len(r.Findings) != 3 {
 		t.Fatalf("%+v %+v", p, r)
 	}
 
@@ -63,6 +77,9 @@ func TestPowersScanStoresAReportPerHead(t *testing.T) {
 		if want := f.What == "api.good.io" || f.What == "hono"; f.Inside != want {
 			t.Errorf("%+v", f)
 		}
+		if f.What == "left-pad" {
+			t.Errorf("a dependency the merge base had: %+v", f)
+		}
 	}
 
 	// A new head gets its own report; the old one stays.
@@ -81,7 +98,7 @@ func TestPowersScanStoresAReportPerHead(t *testing.T) {
 func TestPowersScanIsShadow(t *testing.T) {
 	// The same PR with and without a report that says it is far outside
 	// the charter moves the same way: the check decides nothing.
-	run := func(withCharter bool) (string, int, int) {
+	run := func(withCharter bool) (string, []int) {
 		fx := newFixture(t)
 		fx.discover()
 		fx.seed(memory.KindIssue, 5, 0, "building")
@@ -96,12 +113,13 @@ func TestPowersScanIsShadow(t *testing.T) {
 		if _, r := powersOf(t, fx, 6); withCharter && r.Verdict != powers.VerdictOutside {
 			t.Errorf("verdict %s", r.Verdict)
 		}
-		return fx.state(memory.KindPR, 6), fx.gh.count("SetStatus"), fx.gh.count("Comment")
+		return fx.state(memory.KindPR, 6), []int{fx.gh.count("SetStatus"), fx.gh.count("Comment"),
+			fx.gh.count("AddLabel"), fx.gh.count("RemoveLabel"), fx.gh.count("CreateIssue")}
 	}
-	s1, st1, c1 := run(false)
-	s2, st2, c2 := run(true)
-	if s1 != s2 || st1 != st2 || c1 != c2 {
-		t.Errorf("without a charter %s/%d/%d, with %s/%d/%d", s1, st1, c1, s2, st2, c2)
+	s1, n1 := run(false)
+	s2, n2 := run(true)
+	if s1 != s2 || !slices.Equal(n1, n2) {
+		t.Errorf("without a charter %s/%v, with %s/%v", s1, n1, s2, n2)
 	}
 }
 
@@ -134,5 +152,21 @@ func TestPowersCharterReadFailureScansNothing(t *testing.T) {
 	fx.e.syncPowers(fx.ctx, rc, []memory.Item{fx.item(memory.KindPR, 6)})
 	if _, ok, _ := fx.store.LatestPowers(fx.ctx, fx.item(memory.KindPR, 6).ID); ok {
 		t.Error("scanned without knowing the charter")
+	}
+}
+
+func TestPowersLargeManifestIsNeverFetched(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindPR, 6, 0, "awaiting-merge")
+	pr := fx.gh.openPR(6, 0)
+	pr.Base.SHA = "base1"
+	fx.gh.files[6] = []github.File{{Name: "package.json", Status: "modified", Patch: "@@ -1 +1 @@\n-{}\n+{}"}}
+	fx.gh.blobs["package.json@base1"] = github.Blob{SHA: "p1", Content: []byte(`{}`)}
+	fx.gh.large["package.json@"+head] = "p2"
+	fx.tick()
+	_, r := powersOf(t, fx, 6)
+	if len(r.Findings) != 1 || r.Findings[0].Kind != powers.KindUnread || r.Findings[0].Note != "too large to read whole" {
+		t.Errorf("%+v", r.Findings)
 	}
 }

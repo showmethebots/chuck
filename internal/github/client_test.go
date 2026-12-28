@@ -422,6 +422,18 @@ func TestReadLoopConfigByBlobSHA(t *testing.T) {
 	if b, err := c.ReadFile(ctx, LoopConfigPath, "big"); err != nil || b.SHA != "b16" || string(b.Content) != content {
 		t.Errorf("large read = %+v, %v", b, err)
 	}
+	// ReadSmallFile never fetches the blob of a file the contents API
+	// does not return inline (#196).
+	n0 := len(f.calls)
+	if _, err := c.ReadSmallFile(ctx, LoopConfigPath, "big"); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("small read of a large file: %v", err)
+	}
+	if len(f.calls) != n0+1 {
+		t.Errorf("small read made %d calls, want 1", len(f.calls)-n0)
+	}
+	if b, err := c.ReadSmallFile(ctx, LoopConfigPath, "main"); err != nil || string(b.Content) != content {
+		t.Errorf("small read = %+v, %v", b, err)
+	}
 	f.ok("GET /repos/showmethebots/demos/git/blobs/other", `{"sha":"b16","encoding":"base64","content":"`+enc+`"}`)
 	if _, err := c.ReadBlob(ctx, "other"); err == nil {
 		t.Error("blob with a different sha accepted")
@@ -451,6 +463,20 @@ func TestReadLoopConfigByBlobSHA(t *testing.T) {
 	f.ok("GET /repos/showmethebots/demos/contents/.claude/loop.json?ref=dir", `[{"type":"file"}]`)
 	if _, err := c.ReadFile(ctx, LoopConfigPath, "dir"); err == nil {
 		t.Error("directory read as a file")
+	}
+}
+
+func TestMergeBase(t *testing.T) {
+	ctx := context.Background()
+	f, c := newClient(t)
+	mb := strings.Repeat("c", 40)
+	f.ok("GET /repos/showmethebots/demos/compare/aaa...bbb?per_page=1", `{"merge_base_commit":{"sha":"`+mb+`"},"files":[]}`)
+	if got, err := c.MergeBase(ctx, "aaa", "bbb"); err != nil || got != mb {
+		t.Errorf("merge base = %q, %v", got, err)
+	}
+	f.ok("GET /repos/showmethebots/demos/compare/aaa...ccc?per_page=1", `{"merge_base_commit":{"sha":"../x"}}`)
+	if _, err := c.MergeBase(ctx, "aaa", "ccc"); err == nil {
+		t.Error("a merge base that is not a sha accepted")
 	}
 }
 

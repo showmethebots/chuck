@@ -10,6 +10,9 @@ import (
 // destructive. In the added SQL, anything that loses data is destructive,
 // except a table rebuild: SQLite (D1) changes a table by creating a new
 // one, copying every row into it, dropping the old and renaming the new.
+// Only a copy of every column (SELECT * into no column list) counts: a
+// rebuild that copies a column list is how SQLite drops a column, so it is
+// named as one to check.
 func (s *scan) migration(c Change) {
 	switch c.Status {
 	case "removed":
@@ -58,6 +61,7 @@ var (
 	sqlDelete       = regexp.MustCompile(`(?i)^DELETE\s+FROM\s+` + ident)
 	sqlUpdate       = regexp.MustCompile(`(?i)^UPDATE\s+(?:OR\s+\w+\s+)?` + ident + `\s+SET\b`)
 	sqlCopy         = regexp.MustCompile(`(?i)^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+` + ident + `\b.*?\bSELECT\b.*?\bFROM\s+` + ident + `(.*)$`)
+	sqlCopyAll      = regexp.MustCompile(`(?i)^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+` + ident + `\s+SELECT\s+\*\s+FROM\s+` + ident + `(.*)$`)
 	sqlWhere        = regexp.MustCompile(`(?i)\b(?:WHERE|LIMIT|JOIN)\b`)
 )
 
@@ -74,14 +78,17 @@ func destructiveSQL(sql string) []sqlLoss {
 		}
 	}
 	created := map[string]bool{}
-	copied := map[string]string{}  // from table -> the table every row went to
+	copied := map[string]string{}  // from table -> the table every row and column went to
+	partial := map[string]string{} // from table -> a table every row but only some columns went to
 	renamed := map[string]string{} // new name -> old name
 	for _, st := range stmts {
 		if m := sqlCreate.FindStringSubmatch(st); m != nil {
 			created[norm(m[1])] = true
 		}
-		if m := sqlCopy.FindStringSubmatch(st); m != nil && !sqlWhere.MatchString(m[3]) {
+		if m := sqlCopyAll.FindStringSubmatch(st); m != nil && !sqlWhere.MatchString(m[3]) {
 			copied[norm(m[2])] = norm(m[1])
+		} else if m := sqlCopy.FindStringSubmatch(st); m != nil && !sqlWhere.MatchString(m[3]) {
+			partial[norm(m[2])] = norm(m[1])
 		}
 		if m := sqlRenameTable.FindStringSubmatch(st); m != nil {
 			renamed[norm(m[2])] = norm(m[1])
@@ -89,8 +96,8 @@ func destructiveSQL(sql string) []sqlLoss {
 	}
 	// rebuilt says whether table t was rebuilt: every row copied into a
 	// table made here, which then took t's name.
-	rebuilt := func(t string) bool {
-		to, ok := copied[t]
+	rebuilt := func(t string, via map[string]string) bool {
+		to, ok := via[t]
 		return ok && created[to] && renamed[t] == to
 	}
 	var out []sqlLoss
@@ -98,13 +105,17 @@ func destructiveSQL(sql string) []sqlLoss {
 		switch {
 		case sqlDropTable.MatchString(st):
 			t := norm(sqlDropTable.FindStringSubmatch(st)[1])
-			if !created[t] && !rebuilt(t) {
+			switch {
+			case created[t] || rebuilt(t, copied):
+			case rebuilt(t, partial):
+				out = append(out, sqlLoss{"rebuilds a table copying a column list: check it keeps every column", t})
+			default:
 				out = append(out, sqlLoss{"drops a table", t})
 			}
 		case sqlRenameTable.MatchString(st):
 			m := sqlRenameTable.FindStringSubmatch(st)
 			from, to := norm(m[1]), norm(m[2])
-			if !created[from] || copied[to] != from {
+			if !created[from] || (copied[to] != from && partial[to] != from) {
 				out = append(out, sqlLoss{"renames a table", from})
 			}
 		case sqlRenameColumn.MatchString(st):

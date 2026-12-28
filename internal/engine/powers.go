@@ -38,8 +38,11 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 	name := rc.loop.FullName
 	var charter []byte
 	charterSHA := ""
-	switch blob, err := rc.api.ReadFile(ctx, powers.CharterPath, rc.row.DefaultBranch); {
+	charterTooLarge := false
+	switch blob, err := rc.api.ReadSmallFile(ctx, powers.CharterPath, rc.row.DefaultBranch); {
 	case errors.Is(err, github.ErrNotFound):
+	case errors.Is(err, github.ErrTooLarge):
+		charterTooLarge, charterSHA = true, blob.SHA
 	case err != nil:
 		e.Log.Warn("powers: read charter", "repo", name, "err", err.Error())
 		return
@@ -70,10 +73,11 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 		scans++
 		in, err := e.powersInput(ctx, rc, pr)
 		if err != nil {
+			// Nothing is saved, so the next tick reads it again.
 			e.Log.Warn("powers: read PR files", "repo", name, "number", it.Number, "err", err.Error())
 			continue
 		}
-		in.Charter, in.CharterSHA = charter, charterSHA
+		in.Charter, in.CharterSHA, in.CharterTooLarge = charter, charterSHA, charterTooLarge
 		rep := powers.Scan(in)
 		b, err := json.Marshal(rep)
 		if err != nil {
@@ -90,7 +94,10 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 }
 
 // powersInput reads what the check judges of a PR: its files and their
-// patches, and each manifest whole at the base and the head.
+// patches, and each manifest whole at the merge base (what the patches are
+// against) and the head. A read that fails is an error, so no report is
+// saved and the next tick tries again; only the scan's own limits are
+// written into the report.
 func (e *Engine) powersInput(ctx context.Context, rc *repoCtx, pr github.PR) (powers.Input, error) {
 	var in powers.Input
 	files, err := rc.api.PRFiles(ctx, pr.Number)
@@ -102,7 +109,7 @@ func (e *Engine) powersInput(ctx context.Context, rc *repoCtx, pr github.PR) (po
 	case err != nil:
 		return in, err
 	}
-	read := 0
+	read, mergeBase := 0, ""
 	for _, f := range files {
 		in.Changes = append(in.Changes, powers.Change{Path: f.Name, PreviousPath: f.PreviousName, Status: f.Status, Patch: f.Patch})
 		if !powers.IsManifest(f.Name) {
@@ -114,35 +121,44 @@ func (e *Engine) powersInput(ctx context.Context, rc *repoCtx, pr github.PR) (po
 			in.Manifests = append(in.Manifests, m)
 			continue
 		}
-		var errs []error
+		if mergeBase == "" {
+			if mergeBase, err = rc.api.MergeBase(ctx, pr.Base.SHA, pr.Head.SHA); err != nil {
+				return in, err
+			}
+		}
 		basePath := f.Name
 		if f.PreviousName != "" {
 			basePath = f.PreviousName
 		}
-		m.Base, m.BaseMissing, err = e.readAt(ctx, rc, basePath, pr.Base.SHA, f.Status == "added")
-		errs = append(errs, err)
-		m.Head, m.HeadMissing, err = e.readAt(ctx, rc, f.Name, pr.Head.SHA, f.Status == "removed")
-		errs = append(errs, err)
-		if err := errors.Join(errs...); err != nil {
-			m.Err = err.Error()
+		var big bool
+		if m.Base, m.BaseMissing, big, err = e.readAt(ctx, rc, basePath, mergeBase, f.Status == "added"); err != nil {
+			return in, err
 		}
+		m.TooLarge = big
+		if m.Head, m.HeadMissing, big, err = e.readAt(ctx, rc, f.Name, pr.Head.SHA, f.Status == "removed"); err != nil {
+			return in, err
+		}
+		m.TooLarge = m.TooLarge || big
 		in.Manifests = append(in.Manifests, m)
 	}
 	return in, nil
 }
 
-// readAt reads a file at a commit. A file GitHub says is not there, or one
-// the PR's status says is not there, is missing, not an error.
-func (e *Engine) readAt(ctx context.Context, rc *repoCtx, path, ref string, absent bool) ([]byte, bool, error) {
+// readAt reads a small file at a commit. A file GitHub says is not there,
+// or one the PR's status says is not there, is missing, not an error; one
+// GitHub would not return inline is too large, and is not fetched.
+func (e *Engine) readAt(ctx context.Context, rc *repoCtx, path, ref string, absent bool) (content []byte, missing, tooLarge bool, err error) {
 	if absent {
-		return nil, true, nil
+		return nil, true, false, nil
 	}
-	blob, err := rc.api.ReadFile(ctx, path, ref)
-	if errors.Is(err, github.ErrNotFound) {
-		return nil, true, nil
+	blob, err := rc.api.ReadSmallFile(ctx, path, ref)
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		return nil, true, false, nil
+	case errors.Is(err, github.ErrTooLarge):
+		return nil, false, true, nil
+	case err != nil:
+		return nil, false, false, err
 	}
-	if err != nil {
-		return nil, false, err
-	}
-	return blob.Content, false, nil
+	return blob.Content, false, false, nil
 }

@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
 
-// maxManifest bounds a manifest read whole.
-const maxManifest = 2 << 20
+// maxManifest bounds a manifest read whole: what the contents API returns
+// inline. The engine never fetches a larger one (TooLarge).
+const maxManifest = 1 << 20
 
 // manifest compares a dependency or platform file at the PR's base and head.
 func (s *scan) manifest(m Manifest) {
@@ -22,7 +24,7 @@ func (s *scan) manifest(m Manifest) {
 	if m.HeadMissing {
 		return
 	}
-	if len(m.Base) > maxManifest || len(m.Head) > maxManifest {
+	if m.TooLarge || len(m.Base) > maxManifest || len(m.Head) > maxManifest {
 		s.add(Finding{Kind: KindUnread, What: m.Path, File: m.Path, Note: "too large to read whole"})
 		return
 	}
@@ -61,10 +63,13 @@ type packageFile struct {
 	Scripts map[string]string `json:"scripts"`
 	deps    map[string]string
 	section map[string]string
+	// pins are overrides (npm, pnpm) and resolutions (yarn) entries, by
+	// where they sit and their key, as raw JSON.
+	pins map[string]string
 }
 
 func parsePackage(b []byte, missing bool) (packageFile, bool) {
-	p := packageFile{deps: map[string]string{}, section: map[string]string{}}
+	p := packageFile{deps: map[string]string{}, section: map[string]string{}, pins: map[string]string{}}
 	if missing {
 		return p, true
 	}
@@ -74,6 +79,17 @@ func parsePackage(b []byte, missing bool) (packageFile, bool) {
 	}
 	_ = json.Unmarshal(raw["name"], &p.Name)
 	_ = json.Unmarshal(raw["scripts"], &p.Scripts)
+	var pnpm map[string]json.RawMessage
+	_ = json.Unmarshal(raw["pnpm"], &pnpm)
+	for where, r := range map[string]json.RawMessage{"overrides": raw["overrides"], "resolutions": raw["resolutions"], "pnpm.overrides": pnpm["overrides"]} {
+		var pins map[string]json.RawMessage
+		if len(r) > 0 && json.Unmarshal(r, &pins) != nil {
+			return p, false
+		}
+		for k, v := range pins {
+			p.pins[where+"\x00"+k] = string(v)
+		}
+	}
 	for _, sec := range depSections {
 		var d map[string]string
 		if r, ok := raw[sec.key]; ok && json.Unmarshal(r, &d) != nil {
@@ -116,6 +132,37 @@ func (s *scan) packageJSON(m Manifest) bool {
 		if v := head.Scripts[hook]; v != "" && v != base.Scripts[hook] {
 			s.add(Finding{Kind: KindInstallScript, What: own, File: m.Path, Note: "its own " + hook + " script runs on install"})
 		}
+	}
+	// Any other script runs when a person or CI runs it: a change is a
+	// rule of how the repo builds and tests, so it is named.
+	names := map[string]bool{}
+	for n := range base.Scripts {
+		names[n] = true
+	}
+	for n := range head.Scripts {
+		names[n] = true
+	}
+	for _, n := range sortedKeys(names) {
+		if slices.Contains(installHooks, n) && head.Scripts[n] != "" {
+			continue
+		}
+		b, inBase := base.Scripts[n]
+		h, inHead := head.Scripts[n]
+		switch {
+		case !inBase:
+			s.add(Finding{Kind: KindPackageRule, What: n, File: m.Path, Note: "adds a script"})
+		case !inHead:
+			s.add(Finding{Kind: KindPackageRule, What: n, File: m.Path, Note: "removes a script"})
+		case b != h:
+			s.add(Finding{Kind: KindPackageRule, What: n, File: m.Path, Note: "changes a script"})
+		}
+	}
+	for _, k := range sortedKeys(head.pins) {
+		if head.pins[k] == base.pins[k] {
+			continue
+		}
+		where, name, _ := strings.Cut(k, "\x00")
+		s.add(Finding{Kind: KindPackageRule, What: name, File: m.Path, Note: "pinned in " + where})
 	}
 	return true
 }
@@ -197,6 +244,27 @@ func pipPackages(b []byte) (names, other map[string]bool) {
 	return names, other
 }
 
+// pipSource names a requirements line that installs from elsewhere: the
+// package it names, else where it comes from (host and path).
+func pipSource(line string) string {
+	if i := strings.Index(line, " @ "); i > 0 {
+		return strings.TrimSpace(line[:i])
+	}
+	if i := strings.Index(line, "#egg="); i >= 0 {
+		if m := pipName.FindStringSubmatch(line[i+len("#egg="):]); m != nil {
+			return m[1]
+		}
+	}
+	if i := strings.Index(line, "://"); i >= 0 {
+		src := line[i+len("://"):]
+		if j := strings.IndexAny(src, "#@ "); j >= 0 {
+			src = src[:j]
+		}
+		return src
+	}
+	return line
+}
+
 func (s *scan) requirements(m Manifest) bool {
 	baseNames, baseOther := pipPackages(m.Base)
 	headNames, headOther := pipPackages(m.Head)
@@ -207,7 +275,7 @@ func (s *scan) requirements(m Manifest) bool {
 	}
 	for _, o := range sortedKeys(headOther) {
 		if !baseOther[o] {
-			s.add(Finding{Kind: KindDependency, What: o, File: m.Path, Note: "installed from outside the registry"})
+			s.add(Finding{Kind: KindDependency, What: pipSource(o), File: m.Path, Note: "installed from outside the registry"})
 		}
 	}
 	return true

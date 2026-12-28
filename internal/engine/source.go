@@ -31,6 +31,8 @@ type RepoAPI interface {
 	WorkflowRuns(ctx context.Context, headSHA string) ([]github.WorkflowRun, error)
 	DispatchRuns(ctx context.Context, workflow string, since time.Time) ([]github.WorkflowRun, error)
 	ReadFile(ctx context.Context, path, ref string) (github.Blob, error)
+	ReadSmallFile(ctx context.Context, path, ref string) (github.Blob, error)
+	MergeBase(ctx context.Context, base, head string) (string, error)
 	UserByID(ctx context.Context, id int64) (github.User, error)
 	AppBySlug(ctx context.Context, slug string) (github.AppInfo, error)
 

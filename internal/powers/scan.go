@@ -27,16 +27,20 @@ const (
 	KindDependency    Kind = "dependency"
 	KindInstallScript Kind = "install-script"
 	KindTrigger       Kind = "trigger"
-	KindUnread        Kind = "unread"
-	KindKernel        Kind = "kernel"
+	// KindPackageRule is a change to package.json's scripts, or an
+	// overrides or resolutions entry: never inside a charter.
+	KindPackageRule Kind = "package-rule"
+	KindUnread      Kind = "unread"
+	KindKernel      Kind = "kernel"
 )
 
 var kindOrder = []Kind{KindDestructive, KindSend, KindHost, KindFrame, KindEnv, KindScope,
-	KindDependency, KindInstallScript, KindTrigger, KindUnread, KindKernel}
+	KindDependency, KindInstallScript, KindPackageRule, KindTrigger, KindUnread, KindKernel}
 
 // Finding is one power the change adds. What is the host, name, package,
-// provider or path, made only of characters its kind allows, so nothing a
-// builder wrote reaches the dashboard but a name.
+// provider, cron, route or path, and holds only characters its kind allows
+// (shownAs): anything else is replaced with fixed words, so text a builder
+// wrote reaches the dashboard only as a name.
 type Finding struct {
 	Kind   Kind   `json:"kind"`
 	What   string `json:"what"`
@@ -89,8 +93,12 @@ type Manifest struct {
 	Base, Head []byte
 	// BaseMissing and HeadMissing mean the file does not exist there.
 	BaseMissing, HeadMissing bool
-	// Err is set when chuck could not read it; the scan says so.
+	// Err is set when chuck did not read it (over the scan's limit); the
+	// scan says so. A read that failed is not a report: the engine tries
+	// again on the next tick.
 	Err string
+	// TooLarge is a file GitHub would not return inline (over 1 MB).
+	TooLarge bool
 }
 
 // Input is what the engine read for one head of a PR.
@@ -103,6 +111,8 @@ type Input struct {
 	// there is none. CharterSHA is its blob sha.
 	Charter    []byte
 	CharterSHA string
+	// CharterTooLarge is a charter GitHub would not return inline.
+	CharterTooLarge bool
 }
 
 // manifestNames are the files read whole: their base name.
@@ -120,7 +130,9 @@ func IsManifest(p string) bool {
 func Scan(in Input) Report {
 	r := Report{Version: Version, CharterSHA: in.CharterSHA}
 	var ch *Charter
-	if in.Charter == nil {
+	if in.CharterTooLarge {
+		r.Verdict, r.CharterErr = VerdictBadCharter, "the charter is over 1 MB"
+	} else if in.Charter == nil {
 		r.Verdict = VerdictNoCharter
 	} else if c, err := ParseCharter(in.Charter); err != nil {
 		r.Verdict, r.CharterErr = VerdictBadCharter, clip(err.Error(), 600)
@@ -174,12 +186,58 @@ type scan struct {
 	// host or name that only moved is not new.
 	removed map[string]map[string]bool
 	found   []Finding
+	keys    []string // each finding's kind and raw What, for dedup
 }
 
 func (s *scan) add(f Finding) {
 	f.What = clip(f.What, maxEntry)
 	f.Inside = s.charter.allows(f)
+	s.keys = append(s.keys, string(f.Kind)+"\x00"+f.What)
+	f.What = shownAs(f.Kind, f.What)
+	if f.File != "" && !pathRe.MatchString(f.File) {
+		f.File = unshown
+	}
 	s.found = append(s.found, f)
+}
+
+// unshown stands in for a What its kind does not allow.
+const unshown = "a name chuck will not show"
+
+var (
+	scopeRe = regexp.MustCompile(`^[A-Za-z0-9._:/+-]+$`)
+	sendRe  = regexp.MustCompile(`^[a-z0-9-]+$`)
+	cronRe  = regexp.MustCompile(`^[0-9A-Za-z*/,?#-]+( [0-9A-Za-z*/,?#-]+){4,5}$`)
+	routeRe = regexp.MustCompile(`^[A-Za-z0-9.*/_:%-]+$`)
+	pathRe  = regexp.MustCompile(`^[\x20-\x7e]+$`)
+	ruleRe  = regexp.MustCompile(`^[A-Za-z0-9@._:/*>^~=+-]+$`)
+)
+
+// shownAs is what the card may show for a finding's What: the name when
+// its kind allows every character of it, else fixed words.
+func shownAs(k Kind, what string) string {
+	var ok bool
+	switch k {
+	case KindHost, KindFrame:
+		ok = hostRe.MatchString(what) || ipHost.MatchString(what)
+	case KindEnv:
+		ok = envRe.MatchString(what)
+	case KindScope:
+		ok = scopeRe.MatchString(what)
+	case KindSend:
+		ok = sendRe.MatchString(what)
+	case KindDependency, KindInstallScript:
+		ok = pkgRe.MatchString(what)
+	case KindTrigger:
+		ok = cronRe.MatchString(what) || routeRe.MatchString(what)
+	case KindPackageRule:
+		ok = ruleRe.MatchString(what)
+	default: // paths, tables and fixed words
+		ok = pathRe.MatchString(what)
+	}
+	if !ok {
+		return unshown
+	}
+	return what
 }
 
 // findings are the scan's findings, one per kind and what (the first place
@@ -187,8 +245,8 @@ func (s *scan) add(f Finding) {
 func (s *scan) findings() []Finding {
 	seen := map[string]bool{}
 	out := []Finding{}
-	for _, f := range s.found {
-		k := string(f.Kind) + "\x00" + f.What
+	for i, f := range s.found {
+		k := s.keys[i]
 		if seen[k] {
 			continue
 		}

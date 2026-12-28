@@ -43,6 +43,7 @@ var kindWords = map[powers.Kind]string{
 	powers.KindScope:         "New scope or permission",
 	powers.KindDependency:    "New dependency",
 	powers.KindInstallScript: "Install script",
+	powers.KindPackageRule:   "Package script or override",
 	powers.KindTrigger:       "New cron or route",
 	powers.KindUnread:        "Could not read",
 	powers.KindKernel:        "Kernel file",

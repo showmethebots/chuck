@@ -1118,13 +1118,22 @@ min_age_days: 14                # parsed; not checked yet
 Each tick, for every open PR whose current head has no report against the
 charter on the default branch, chuck reads the PR's files and patches and
 each manifest (`package.json`, `go.mod`, `requirements.txt`,
-`wrangler.json(c)`) whole at the base and the head, and `internal/powers`
-lists what the change can newly do: a new outbound host or CSP host, a new
-secret or binding read, a scope, a dependency or install script, a
-migration that loses data (a SQLite table rebuild does not), a way to send
-or charge, a cron or route, an edit to kernel files, and any file it could
-not read. Each finding is inside the charter or not; a migration that loses
-data, a kernel edit and an unread file never are. The verdict is `inside`,
+`wrangler.json(c)`) whole at the merge base (what the patches are against)
+and the head, and `internal/powers` lists what the change can newly do: a
+new outbound host or CSP host, a new secret or binding read, a scope, a
+dependency or install script, a change to `package.json` scripts or an
+`overrides` or `resolutions` entry, a migration that loses data, a way to
+send or charge, a cron or route, an edit to kernel files, and any file it
+could not read. A SQLite table rebuild loses nothing only when it copies
+`INSERT INTO new SELECT * FROM old` with no `WHERE`: one that copies a
+column list is how SQLite drops a column, so it is named to check. Each
+finding is inside the charter or not; a migration that loses data, a script
+or override change, a kernel edit and an unread file never are. A read that
+fails saves no report, so the next tick tries again; a manifest over what
+GitHub returns inline (1 MB) is not fetched and is named unread. A
+finding's name and file are shown only when every character is one its
+kind allows (a host, a package name, a path of printable ASCII); anything
+else shows as "a name chuck will not show". The verdict is `inside`,
 `outside`, `kernel` (only kernel files are outside: a builder habit, shown
 apart), `no-charter` or `bad-charter`. The report is stored per head and
 shown on the PR's card and page. Nothing decides from it: the gate is still

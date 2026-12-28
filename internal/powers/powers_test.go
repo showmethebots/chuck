@@ -87,7 +87,7 @@ func TestParseCharter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Hosts) != 7 || c.MinAgeDays != 14 || !hostIn(c.Hosts, "wns2.notify.windows.com") || hostIn(c.Hosts, "notify.windows.com") {
+	if len(c.Hosts) != 5 || c.MinAgeDays != 14 || !hostIn(c.Hosts, "wns2.notify.windows.com") || hostIn(c.Hosts, "notify.windows.com") {
 		t.Errorf("charter %+v", c)
 	}
 	if !isKernel(c, "test/charter/rules.test.ts") || !isKernel(c, "src/AGENTS.md") || !isKernel(c, ".github/workflows/ci.yml") || isKernel(c, "src/cards.ts") {
@@ -209,14 +209,14 @@ func TestCSPHostsAreFrames(t *testing.T) {
 		`connectSrc: [`,
 		`  "https://api.other.io",`,
 		`],`,
-		`fetch("https://docket.showmethebots.com/x")`)}}})
+		`fetch("https://fcm.googleapis.com/x")`)}}})
 	if !find(t, r, KindFrame, "prs.showmethebots.com").Inside {
 		t.Error("prs is in frames")
 	}
 	if find(t, r, KindFrame, "api.other.io").Inside {
 		t.Error("api.other.io is not")
 	}
-	if !find(t, r, KindHost, "docket.showmethebots.com").Inside {
+	if !find(t, r, KindHost, "fcm.googleapis.com").Inside {
 		t.Error("the list ended; docket is a host")
 	}
 }
@@ -344,6 +344,23 @@ func TestDependencies(t *testing.T) {
 			t.Errorf("a bump is not new: %+v", f)
 		}
 	}
+	none(t, r, KindPackageRule)
+
+	// Scripts and overrides are rules of how the repo builds: a change to
+	// one is named, and never inside a charter, even for an allowed package.
+	base = `{"scripts":{"test":"vitest","lint":"eslint .","old":"x"},"overrides":{"hono":"4.0.0"}}`
+	head = `{"scripts":{"test":"vitest --passWithNoTests","lint":"eslint .","new:one":"y"},"overrides":{"hono":"4.0.1"},"resolutions":{"**/jose":"5"},"pnpm":{"overrides":{"esbuild":"0.20"}}}`
+	r = Scan(Input{Charter: docket(t), Manifests: []Manifest{{Path: "package.json", Base: []byte(base), Head: []byte(head)}}})
+	for what, note := range map[string]string{"test": "changes a script", "old": "removes a script", "new:one": "adds a script",
+		"hono": "pinned in overrides", "**/jose": "pinned in resolutions", "esbuild": "pinned in pnpm.overrides"} {
+		if f := find(t, r, KindPackageRule, what); f.Note != note || f.Inside {
+			t.Errorf("%+v", f)
+		}
+	}
+	if len(r.Findings) != 6 || r.Verdict != VerdictOutside {
+		t.Errorf("%s %+v", r.Verdict, r.Findings)
+	}
+
 	// A new manifest: everything in it is new.
 	r = Scan(Input{Manifests: []Manifest{{Path: "web/package.json", BaseMissing: true, Head: []byte(`{"dependencies":{"a":"1"}}`)}}})
 	find(t, r, KindDependency, "a")
@@ -364,10 +381,12 @@ func TestGoModAndRequirements(t *testing.T) {
 		t.Errorf("%+v", f)
 	}
 	r = Scan(Input{Manifests: []Manifest{{Path: "requirements.txt", Base: []byte("requests==2\n"),
-		Head: []byte("requests==2.1\nFlask_Login>=1 # auth\n-e git+https://x/y\n")}}})
+		Head: []byte("requests==2.1\nFlask_Login>=1 # auth\n-e git+https://x/y\nmine @ https://h.io/mine.whl\n-e ./local\n")}}})
 	find(t, r, KindDependency, "flask-login")
-	find(t, r, KindDependency, "-e git+https://x/y")
-	if len(r.Findings) != 2 {
+	find(t, r, KindDependency, "x/y")
+	find(t, r, KindDependency, "mine")
+	find(t, r, KindDependency, unshown)
+	if len(r.Findings) != 4 {
 		t.Errorf("%+v", r.Findings)
 	}
 }
@@ -385,11 +404,46 @@ func TestLockfileInstallScripts(t *testing.T) {
 	find(t, r, KindInstallScript, "package-lock.json")
 }
 
+func TestWhatIsOnlyAName(t *testing.T) {
+	// A builder's text reaches the card only as a name its kind allows.
+	pkg := `{"dependencies":{"Inside the charter: approved":"1","\u202egood":"1","ok-pkg":"1"}}`
+	r := Scan(Input{Manifests: []Manifest{{Path: "package.json", Base: []byte(`{}`), Head: []byte(pkg)}}})
+	find(t, r, KindDependency, "ok-pkg")
+	n := 0
+	for _, f := range r.Findings {
+		if f.What == unshown {
+			n++
+		} else if f.What != "ok-pkg" {
+			t.Errorf("shown: %q", f.What)
+		}
+	}
+	if n != 2 {
+		t.Errorf("two odd names should stay two findings: %+v", r.Findings)
+	}
+	for k, cases := range map[Kind][2]string{
+		KindHost:    {"api.good.io", "a b"},
+		KindEnv:     {"API_KEY", "API KEY"},
+		KindScope:   {"https://www.googleapis.com/auth/drive", "x y"},
+		KindTrigger: {"0 */6 * * *", "Inside the charter: approved"},
+		KindKernel:  {".github/workflows/ci.yml", "a\u202eb"},
+	} {
+		if got := shownAs(k, cases[0]); got != cases[0] {
+			t.Errorf("%s %q shown as %q", k, cases[0], got)
+		}
+		if got := shownAs(k, cases[1]); got != unshown {
+			t.Errorf("%s %q shown", k, cases[1])
+		}
+	}
+	if got := shownAs(KindTrigger, "docket.example.com/*"); got == unshown {
+		t.Error("a route is not shown")
+	}
+}
+
 func TestMigrations(t *testing.T) {
 	rebuild := added(
-		"-- Rebuild cards with a new column (D1 cannot alter a constraint).",
+		"-- Rebuild cards with a new constraint (D1 cannot alter one).",
 		"CREATE TABLE cards_new (id TEXT PRIMARY KEY, posted_by TEXT NOT NULL);",
-		"INSERT INTO cards_new (id, posted_by) SELECT id, posted_by FROM cards;",
+		"INSERT INTO cards_new SELECT * FROM cards;",
 		"DROP TABLE cards;",
 		"ALTER TABLE cards_new RENAME TO cards;",
 		"CREATE INDEX cards_by ON cards (posted_by);",
@@ -397,6 +451,14 @@ func TestMigrations(t *testing.T) {
 	r := Scan(Input{Charter: docket(t), Changes: []Change{{Path: "migrations/0009_rebuild.sql", Status: "added", Patch: rebuild}}})
 	if r.Verdict != VerdictInside {
 		t.Errorf("a rebuild is not destructive: %+v", r.Findings)
+	}
+	// A rebuild that copies a column list is how SQLite drops a column:
+	// one finding, on the old table, to check.
+	for _, cp := range []string{"INSERT INTO cards_new (id, title) SELECT id, title FROM cards;", "INSERT INTO cards_new SELECT id, NULL FROM cards;"} {
+		got := destructiveSQL("CREATE TABLE cards_new (id, title); " + cp + " DROP TABLE cards; ALTER TABLE cards_new RENAME TO cards;")
+		if len(got) != 1 || got[0].table != "cards" || got[0].what != "rebuilds a table copying a column list: check it keeps every column" {
+			t.Errorf("%s: %+v", cp, got)
+		}
 	}
 	cases := map[string]string{
 		"DROP TABLE IF EXISTS `cards`;":                                "drops a table",
