@@ -120,6 +120,7 @@ func (c *Client) SetStatus(ctx context.Context, sha, state, description, targetU
 // PR is what chuck reads of a pull request.
 type PR struct {
 	Number    int       `json:"number"`
+	Title     string    `json:"title"`
 	NodeID    string    `json:"node_id"`
 	State     string    `json:"state"`
 	Merged    bool      `json:"merged"`
@@ -132,7 +133,12 @@ type PR struct {
 	// it lazily, after a read), so nil means unknown, never a conflict.
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
-	Head           struct {
+	// The size of the change, shown on the dashboard (#185); display only.
+	Additions    int `json:"additions"`
+	Deletions    int `json:"deletions"`
+	ChangedFiles int `json:"changed_files"`
+	Commits      int `json:"commits"`
+	Head         struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
 		// Repo is nil when the head repository was deleted.

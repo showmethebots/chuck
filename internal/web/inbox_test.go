@@ -146,8 +146,8 @@ func TestAMergeCardCarriesItsApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := f.needsYou()
-	for _, want := range []string{"Merge", "PR 47 for #20", "REST API &lt;script&gt;", "chuck held it: risk paths changed: AGENTS.md",
-		"Review: 0 findings", "Approve merge of abababa", `name="sha" value="` + sha + `"`,
+	for _, want := range []string{"Merge", "PR 47 for #20", "REST API &lt;script&gt;", "chuck will not merge it on its own: risk paths changed: AGENTS.md",
+		"chuck&#39;s review counted no findings at abababa", "Approve merge of abababa", `name="sha" value="` + sha + `"`,
 		"your approval of exactly abababa goes on the PR as you, chuck/loop turns success and it merges.", "https://github.com/showmethebots/demos/pull/47"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("inbox: missing %q", want)
@@ -311,7 +311,7 @@ func TestChucksQuestionsAreLaidOutToRead(t *testing.T) {
 		`<span class="opt-key">c</span> <span>widen the App.</span>`,
 		`<span class="rec-label">Recommended</span> only a miss blocks.`,
 		"chuck stopped: intake needs your answers before it can write the criteria.",
-		`chuck held it for you:</p>`, `<li>risk paths <code>AGENTS.md</code></li><li>checks failed</li>`,
+		`chuck will not merge it on its own. It needs you because:</p>`, `<li>risk paths <code>AGENTS.md</code></li><li>checks failed</li>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("inbox: missing %s", want)

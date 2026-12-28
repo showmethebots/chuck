@@ -13,6 +13,33 @@ func (s *Store) SetItemText(ctx context.Context, id int64, title string, criteri
 	return oneRow(res, err)
 }
 
+// PRText is a pull request's description and the size of its change.
+type PRText struct {
+	Body                                 string
+	Additions, Deletions, Files, Commits int
+}
+
+// prBodyMax bounds the description kept, in characters: a card shows
+// less, and the rest is on GitHub.
+const prBodyMax = 8000
+
+// ClipPRBody is a description as it is kept.
+func ClipPRBody(s string) string {
+	if r := []rune(s); len(r) > prBodyMax {
+		return string(r[:prBodyMax])
+	}
+	return s
+}
+
+// SetPRText records a pull request's description and size as GitHub has
+// them (#185). Display only, like SetItemText.
+func (s *Store) SetPRText(ctx context.Context, id int64, t PRText) error {
+	t.Body = ClipPRBody(t.Body)
+	res, err := s.db.ExecContext(ctx, `UPDATE items SET pr_body = ?, pr_additions = ?, pr_deletions = ?, pr_files = ?, pr_commits = ? WHERE id = ?`,
+		t.Body, t.Additions, t.Deletions, t.Files, t.Commits, id)
+	return oneRow(res, err)
+}
+
 // Verdict is what an item's newest run of one stage reported.
 type Verdict struct {
 	// JSON is "" unless that run finished: an older run's answer is out of

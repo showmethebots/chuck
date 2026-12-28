@@ -103,10 +103,15 @@ func TestPagesSayWhatIsWaiting(t *testing.T) {
 		}
 	}
 	body := f.get("/r/showmethebots/demos/i/50").Body.String()
-	for _, want := range []string{"Why it is here:</p><p>held: risk path", "Review findings: 3", "intake summary of #10"} {
+	// A PR's page says what the PR is (#185), not its issue's plan.
+	for _, want := range []string{"chuck will not merge it on its own: held: risk path", "chuck&#39;s review counted 3 findings",
+		`Builds <a href="/r/showmethebots/demos/i/20">#20</a> First half`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("held PR: missing %q", want)
 		}
+	}
+	if strings.Contains(body, "intake summary") {
+		t.Error("held PR: shows the intake summary of its issue's plan")
 	}
 
 	for path, wants := range map[string][]string{
@@ -187,7 +192,7 @@ func TestPagesLayOutLongText(t *testing.T) {
 		}
 	}
 	body := f.get("/r/showmethebots/demos/i/47").Body.String()
-	for _, want := range []string{"chuck held it for you:", "<li>risk paths <code>AGENTS.md</code></li>", "<li>auto_merge off</li>", "Held &lt;script&gt;"} {
+	for _, want := range []string{"It needs you because:", "<li>risk paths <code>AGENTS.md</code></li>", "<li>auto_merge off</li>", "Held &lt;script&gt;"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("held PR: missing %q", want)
 		}

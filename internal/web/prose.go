@@ -14,9 +14,11 @@ import (
 // all away. It is only cut from what was written, never rewritten, and
 // every part is rendered as text by html/template.
 
-// proseBlock is a paragraph (Text) or a list (Items).
+// proseBlock is a paragraph (Text), a heading (Text with Heading) or a
+// list (Items).
 type proseBlock struct {
 	Text    string
+	Heading bool
 	Items   []string
 	Ordered bool
 	Start   int // an ordered list's first number, so a list picked up again keeps its numbers
@@ -36,11 +38,17 @@ const (
 	proseMax = 6000
 )
 
-var listMark = regexp.MustCompile(`^(?:([-*•])|(\d{1,3})[.)])\s+(.*)$`)
+var (
+	listMark = regexp.MustCompile(`^(?:([-*•])|(\d{1,3})[.)])\s+(.*)$`)
+	// headingMark is a Markdown heading line, as a PR description has
+	// them (#185).
+	headingMark = regexp.MustCompile(`^#{1,6}\s+(.*\S)\s*#*$`)
+)
 
 // proseOf lays s out: a blank line ends a paragraph, a line opening with
 // "- ", "* ", "• " or "1. " is a list item, a line indented under an item
-// carries it on, and any other line joins the paragraph it is in. Spaces
+// carries it on, a line opening with one to six "#" and a space is a
+// heading, and any other line joins the paragraph it is in. Spaces
 // inside a line are folded to one.
 func proseOf(s string) prose {
 	return layOut(clipKeep(proseMax, s))
@@ -66,6 +74,12 @@ func layOut(s string) prose {
 		line := strings.Join(strings.Fields(raw), " ")
 		if line == "" {
 			flush()
+			inList = false
+			continue
+		}
+		if m := headingMark.FindStringSubmatch(line); m != nil {
+			flush()
+			blocks = append(blocks, proseBlock{Text: strings.TrimRight(m[1], " #"), Heading: true})
 			inList = false
 			continue
 		}

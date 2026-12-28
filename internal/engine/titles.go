@@ -16,16 +16,48 @@ import (
 // backfills and rereads, so neither can starve the other.
 const titleReads = 50
 
-// fetchText reads an issue's or PR's title, and from its body the criteria count
-// and superseded tests. All are for display, so
-// a failed read returns "" and the tick tries again.
-func (e *Engine) fetchText(ctx context.Context, rc *repoCtx, number int) (title string, criteria int, superseded string) {
+// itemText is what chuck shows of an issue or PR: its title, from an
+// issue's body the criteria count and superseded tests, and for a PR its
+// description and size (#185). All are for display.
+type itemText struct {
+	title      string
+	criteria   int
+	superseded string
+	pr         *memory.PRText // nil for an issue
+}
+
+// fetchText reads an item's text. A failed read returns an empty title and
+// the tick tries again.
+func (e *Engine) fetchText(ctx context.Context, rc *repoCtx, kind string, number int) itemText {
+	if kind == memory.KindPR {
+		pr, err := rc.api.PullRequest(ctx, number)
+		if err != nil {
+			e.Log.Warn("read title", "repo", rc.loop.FullName, "number", number, "err", err.Error())
+			return itemText{}
+		}
+		return itemText{title: pr.Title, criteria: len(loop.IssueCriteria(pr.Body)), superseded: supersededBy(pr.Body),
+			pr: &memory.PRText{Body: memory.ClipPRBody(pr.Body), Additions: pr.Additions, Deletions: pr.Deletions, Files: pr.ChangedFiles, Commits: pr.Commits}}
+	}
 	is, err := rc.api.GetIssue(ctx, number)
 	if err != nil {
 		e.Log.Warn("read title", "repo", rc.loop.FullName, "number", number, "err", err.Error())
-		return "", 0, ""
+		return itemText{}
 	}
-	return is.Title, len(loop.IssueCriteria(is.Body)), supersededBy(is.Body)
+	return itemText{title: is.Title, criteria: len(loop.IssueCriteria(is.Body)), superseded: supersededBy(is.Body)}
+}
+
+// storeText records t for an item, skipping what has not changed.
+func (e *Engine) storeText(ctx context.Context, it memory.Item, t itemText) {
+	if t.title != it.Title || t.criteria != it.CriteriaCount || t.superseded != it.Superseded {
+		if err := e.Store.SetItemText(ctx, it.ID, t.title, t.criteria, t.superseded); err != nil {
+			e.Log.Error("store title", "item", it.ID, "err", err.Error())
+		}
+	}
+	if t.pr != nil && *t.pr != it.PR {
+		if err := e.Store.SetPRText(ctx, it.ID, *t.pr); err != nil {
+			e.Log.Error("store pr text", "item", it.ID, "err", err.Error())
+		}
+	}
 }
 
 // syncTitles backfills the items with no title, then rereads those waiting
@@ -55,18 +87,13 @@ func (e *Engine) syncTitles(ctx context.Context, rc *repoCtx, items []memory.Ite
 		if ctx.Err() != nil {
 			return
 		}
-		title, count, superseded := e.fetchText(ctx, rc, it.Number)
-		if title == "" {
+		t := e.fetchText(ctx, rc, it.Kind, it.Number)
+		if t.title == "" {
 			e.titleFails[it.ID]++
 			continue
 		}
 		delete(e.titleFails, it.ID)
-		if title == it.Title && count == it.CriteriaCount && superseded == it.Superseded {
-			continue
-		}
-		if err := e.Store.SetItemText(ctx, it.ID, title, count, superseded); err != nil {
-			e.Log.Error("store title", "item", it.ID, "err", err.Error())
-		}
+		e.storeText(ctx, it, t)
 	}
 }
 

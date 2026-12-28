@@ -341,13 +341,11 @@ func (e *Engine) commit(ctx context.Context, rc *repoCtx, res loop.Result, m met
 			if c.New == nil {
 				continue
 			}
-			title, count, superseded := e.fetchText(ctx, rc, c.New.Number)
-			if title == "" {
+			t := e.fetchText(ctx, rc, c.New.Kind, c.New.Number)
+			if t.title == "" {
 				continue
 			}
-			if err := e.Store.SetItemText(ctx, done[i].ItemID, title, count, superseded); err != nil {
-				e.Log.Error("store title", "item", done[i].ItemID, "err", err.Error())
-			}
+			e.storeText(ctx, memory.Item{ID: done[i].ItemID}, t)
 		}
 	}()
 	for _, tid := range prior {

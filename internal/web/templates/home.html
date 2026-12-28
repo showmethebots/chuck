@@ -20,6 +20,7 @@
   {{if .Why}}<div class="why">{{template "prose" (prose .Why)}}</div>{{end}}
   {{if .Holds}}<ul class="holds">{{range .Holds}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
   {{if .Facts}}<ul class="facts">{{range .Facts}}<li>{{template "text" .}}</li>{{end}}</ul>{{end}}
+  {{with .PR}}{{template "pr" .}}{{end}}
   {{if .Pick}}{{/* Pick: the card's questions as one answer form (#163), each a set of
   choices with the recommended one picked already, then Something else, a
   note and one send. The form sends only the choice and the person's words;

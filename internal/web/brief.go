@@ -263,6 +263,11 @@ func (b *briefer) lines(ctx context.Context, it memory.Item, buttons bool) ([]br
 			add("and %d more superseded tests", n)
 		}
 	}
+	// A PR's own card says what the PR is (#185); the intake of the
+	// issue it builds is on that issue's page.
+	if it.Kind == memory.KindPR {
+		return out, nil
+	}
 	// A sub-issue has no intake of its own: its parent's wrote it.
 	if !ok {
 		v, ok = b.intake[b.issues[b.parents[num]].ID]
