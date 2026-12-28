@@ -92,6 +92,9 @@ func ParseCharter(file []byte) (*Charter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := ReadYAML(block); err != nil {
+		return nil, fmt.Errorf("the charter block: %w", err)
+	}
 	var c Charter
 	dec := yaml.NewDecoder(bytes.NewReader(block))
 	dec.KnownFields(true)

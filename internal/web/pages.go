@@ -52,6 +52,8 @@ type PageStore interface {
 	InsertAnswer(ctx context.Context, a memory.Answer, at time.Time) error
 	Tryouts(ctx context.Context, repoID int64) (map[int64]memory.Tryout, error)
 	LatestPowers(ctx context.Context, itemID int64) (memory.Powers, bool, error)
+	LatestWarden(ctx context.Context, itemID int64) (memory.Warden, bool, error)
+	WardenSpend(ctx context.Context, since time.Time) (float64, error)
 	RecordTryout(ctx context.Context, t memory.Tryout, at time.Time) (bool, error)
 	Transitions(ctx context.Context, itemID int64) ([]memory.Transition, error)
 	AllRunsForItem(ctx context.Context, itemID int64) ([]memory.Run, error)
@@ -94,6 +96,9 @@ type Pages struct {
 	// spend.per_repo_monthly_usd, shown on /spend.
 	MonthlyCapUSD float64
 	PerRepoCapUSD float64
+	// WardenCapUSD is warden.monthly_usd: the cap on the warden's reviewer,
+	// apart from the two above (#200); 0 when it has no settings.
+	WardenCapUSD float64
 	// Now defaults to time.Now.
 	Now func() time.Time
 
@@ -589,6 +594,10 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 			p.fail(w, r, err)
 			return
 		}
+		if v.Warden, err = p.wardenOf(ctx, it); err != nil {
+			p.fail(w, r, err)
+			return
+		}
 		pr = &v
 		t, err := p.Store.LatestTransition(ctx, it.ID)
 		if err != nil {
@@ -749,7 +758,14 @@ func (p *Pages) spend(w http.ResponseWriter, r *http.Request) {
 	if until.After(now) {
 		exhausted = until
 	}
+	month := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	wardenUSD, err := p.Store.WardenSpend(ctx, month)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
 	p.render(w, r, "spend", "spend", map[string]any{
+		"Warden": wardenUSD, "WardenCap": p.WardenCapUSD,
 		"Month": now.UTC().Format("2006-01"), "Rows": out, "Total": total,
 		"MonthlyCap": p.MonthlyCapUSD, "PerRepoCap": p.PerRepoCapUSD, "ExhaustedUntil": exhausted})
 }

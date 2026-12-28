@@ -508,6 +508,9 @@ func (p *Pages) itemCard(ctx context.Context, rp memory.Repo, it memory.Item, b 
 		if pv.Powers, err = p.powersOf(ctx, it); err != nil {
 			return c, err
 		}
+		if pv.Warden, err = p.wardenOf(ctx, it); err != nil {
+			return c, err
+		}
 		c.PR = &pv
 		if it.IssueNumber != 0 {
 			c.Ref = fmt.Sprintf("PR %d for #%d", it.Number, it.IssueNumber)

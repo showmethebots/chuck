@@ -275,6 +275,27 @@ delete it rather than rewrite it.
   (`TestPackageImportsNoIO`). A finding's name comes from the PR's files
   and is shown as text, never as a link. Letting it decide anything is a
   change to the gate, and needs its own issue.
+- **The warden decides nothing and sees no prose (#200).**
+  `internal/warden` judges, in shadow, an open loop PR that changes the kernel:
+  rules in code first, then one call to a model of another family than the
+  one that writes the changes. Its report (`warden` table) is read only by
+  the dashboard and by the warden itself; `internal/loop` does not import
+  it (`TestLoopNeverImportsWarden`), and it writes nothing to GitHub
+  (`TestWardenIsShadow`). Its prompt is built from `warden.Input` alone,
+  which has no field for an issue, a PR's title or text, or a comment
+  (`TestInputHasNoRoomForProse`). A verdict is `pass` only when no rule
+  refused, no kernel, test or runner file was unread and the model answered
+  every question; anything missing is `undecided`. Every changed kernel
+  file is in the one question about whole files, and one moved or copied
+  into the kernel is judged as new (`TestArrivals`). It runs in its own
+  loop and never takes the engine's lock (`TestWardenHoldsNoLock`). Its
+  rules read files a builder wrote, so they run only in a process of their
+  own, with none of chuck's environment and a limit on memory and time
+  (`internal/wardenproc`, `TestAProcessThatDies`). Its key,
+  `OPENAI_API_KEY`, is chuck's own, goes only to `openai.Base` and never
+  reaches a worker, and every call is recorded at the most it can cost
+  before it is sent, under `warden.monthly_usd`. Letting its verdict decide
+  anything is a change to the gate, and needs its own issue.
 - **`loop.Transition` does no I/O.** It decides from the item, the repo,
   the config, the input and the `Facts` the caller gathered, and returns
   changes and effects. The package imports no network, database or

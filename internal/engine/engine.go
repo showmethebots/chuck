@@ -21,6 +21,7 @@ import (
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/warden"
 )
 
 // Launcher starts and stops stage workers; internal/worker implements it.
@@ -79,6 +80,14 @@ type Engine struct {
 	Retention time.Duration
 	Log       *slog.Logger
 	Now       func() time.Time
+	// Examine runs the warden's rules on a change (#200), in a process of
+	// their own (wardenproc) since they read a builder's files. Without it
+	// the warden is off.
+	Examine func(context.Context, warden.Input) (warden.Examined, error)
+	// Reviewer and Warden are the warden's model and its settings (#200).
+	// With either nil, RunWarden runs its rules in code alone.
+	Reviewer Reviewer
+	Warden   *config.Warden
 
 	// mu serialises every input. There is one Machine and one writer; a
 	// dashboard press, a verdict and the tick never interleave.
@@ -97,6 +106,9 @@ type Engine struct {
 	builderChecks map[int64]builderCheck
 	// sleepFn replaces the wait between builder read retries in tests.
 	sleepFn func(ctx context.Context, d time.Duration) error
+	// wardenOutside is, by item id, what the warden last read of a PR that
+	// does not touch the kernel. Only WardenOnce uses it, without mu.
+	wardenOutside map[int64]string
 }
 
 type hookFailure struct {
@@ -121,6 +133,7 @@ func (e *Engine) init() {
 		e.logins = map[int64]string{}
 		e.configs = map[int64]*config.Loop{}
 		e.configSHA = map[int64]string{}
+		e.wardenOutside = map[int64]string{}
 		if e.Log == nil {
 			e.Log = slog.New(slog.DiscardHandler)
 		}

@@ -212,6 +212,17 @@ The Claude proxy holds chuck's Claude credential; workers never see it.
   unset S
   ```
 
+Optional, for the warden's reviewer (#200, shadow): an OpenAI key of its
+own, from a project with a monthly budget. Setting it sends the diffs of
+PRs that change the kernel to OpenAI, private repos' included. Without it
+the warden runs its rules alone.
+
+```sh
+read -rs 'S?key: '; echo   # zsh; in bash: read -rsp 'key: ' S
+fly secrets set -c deploy/fly.toml --stage OPENAI_API_KEY="$S"
+unset S
+```
+
 ## 5. Retire the shadow's Slack secrets
 
 chuck no longer reads them, and nothing posts to Slack.
