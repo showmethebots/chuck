@@ -30,6 +30,7 @@ spend:
   per_repo_monthly_usd: 60
 tick: 30m
 webhook_retention: 720h
+code_owner: clark
 `
 
 func testKey(t *testing.T) string {
@@ -485,7 +486,7 @@ func TestCodeOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for owner, ok := range map[string]bool{"cwinters8": true, "acme/platform": true, "": true, "\"@clark\"": false, "two words": false} {
+	for owner, ok := range map[string]bool{"cwinters8": true, "acme/platform": true, "": false, "\"@clark\"": false, "two words": false, "-clark": false, strings.Repeat("a", 40): false} {
 		tmp := t.TempDir()
 		doc := strings.Replace(string(b), "code_owner: cwinters8", "code_owner: "+owner, 1)
 		if err := os.WriteFile(filepath.Join(tmp, "chuck.yaml"), []byte(doc), 0o600); err != nil {
@@ -495,6 +496,13 @@ func TestCodeOwner(t *testing.T) {
 		if ok != (err == nil) || !ok && !strings.Contains(err.Error(), "code_owner") {
 			t.Errorf("%q: %v", owner, err)
 		}
+	}
+	// Missing altogether, and beside another mistake: both are reported.
+	doc := strings.Replace(string(b), "code_owner: cwinters8", "tick: 1s", 1)
+	doc = strings.Replace(doc, "\ntick: 30m", "", 1)
+	_, err = ParseChuck([]byte(doc))
+	if err == nil || !strings.Contains(err.Error(), "code_owner: required") || !strings.Contains(err.Error(), "tick: required") {
+		t.Errorf("missing, with a bad tick: %v", err)
 	}
 }
 

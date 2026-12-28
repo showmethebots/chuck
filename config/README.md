@@ -10,9 +10,10 @@ chuck-wide configuration, changed only by pull request.
   `loop.json` names it. `${VAR}` is the only
   substitution and resolves from the environment; `private_key`,
   `oauth_client_secret` and `setup_app.client_secret` may only be
-  references. `code_owner` is the GitHub login or `org/team`, without the `@`,
-  that a repo's setup names in CODEOWNERS (#115); without it setup makes no
-  plan.
+  references. `code_owner` (required) is the GitHub login or `org/team`,
+  without the `@`, that every repo's CODEOWNERS must name: a repo's setup
+  writes it (#115), and `chuck repo doctor` checks it unless `--code-owner`
+  says otherwise (#167).
   `warden` names the OpenAI model that reviews kernel changes in shadow
   (#200), its reasoning `effort`, its price per million tokens and
   `monthly_usd`, a cap of its own apart from `spend`. The key is not here:

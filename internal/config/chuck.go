@@ -41,15 +41,16 @@ type Chuck struct {
 	// SetupApp is nil when chuck.yaml has no setup_app section, and on
 	// Resolve's copy. ResolveSetupApp says whether the App is configured.
 	SetupApp *SetupApp `yaml:"setup_app"`
-	// CodeOwner is the GitHub login or org/team that a repo's setup names
-	// in CODEOWNERS (#115). Empty leaves setup unable to plan.
+	// CodeOwner is the GitHub login or org/team every repo's CODEOWNERS
+	// must name: what a repo's setup writes (#115) and what `chuck repo
+	// doctor` checks unless --code-owner says otherwise (#167). Required.
 	CodeOwner string `yaml:"code_owner"`
 	// Warden is the model that reviews kernel changes, in shadow (#200).
 	// Nil leaves the warden with its rules in code alone.
 	Warden *Warden `yaml:"warden"`
 }
 
-var codeOwnerRe = regexp.MustCompile(`^[A-Za-z0-9-]+(/[A-Za-z0-9_.-]+)?$`)
+var codeOwnerRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}(/[A-Za-z0-9_.-]+)?$`)
 
 // Human is a GitHub user chuck trusts: dashboard login, labels that start
 // or approve stages and merges. The numeric id is the
@@ -268,7 +269,10 @@ func (c *Chuck) validate() error {
 		checkValue(&p, at+".oauth_client_secret", a.OAuthClientSecret, true)
 	}
 
-	if c.CodeOwner != "" && !codeOwnerRe.MatchString(c.CodeOwner) {
+	switch {
+	case c.CodeOwner == "":
+		p.add("code_owner: required, the GitHub login or org/team every repo's CODEOWNERS must name")
+	case !codeOwnerRe.MatchString(c.CodeOwner):
 		p.add("code_owner: want a GitHub login or org/team without the at sign, got %q", c.CodeOwner)
 	}
 	c.validateBuilders(&p, seenHuman)

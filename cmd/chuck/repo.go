@@ -45,7 +45,7 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprint(stderr, doctorUsage); fs.PrintDefaults() }
 	asJSON := fs.Bool("json", false, "print the report as JSON")
-	codeOwner := fs.String("code-owner", "", "GitHub login CODEOWNERS must name (required)")
+	codeOwner := fs.String("code-owner", "", "GitHub login or org/team CODEOWNERS must name (default: code_owner in config/chuck.yaml)")
 	gate := fs.String("gate", "", "merge gate to hold the repo to: owner-reviewed or chuck-gated (default: chuck-gated if the repo requires chuck/loop, else owner-reviewed)")
 	appID := fs.Int64("chuck-app-id", 0, "id of chuck's App, the source chuck/loop must come from (default: from config/chuck.yaml, resolved from the environment)")
 	if err := fs.Parse(args); err != nil {
@@ -54,10 +54,6 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 	owner, repo, ok := cutRepo(fs.Arg(0))
 	if fs.NArg() != 1 || !ok {
 		fs.Usage()
-		return 2
-	}
-	if *codeOwner == "" {
-		_, _ = fmt.Fprintln(stderr, "chuck repo doctor: --code-owner is required")
 		return 2
 	}
 	g := doctor.Gate(*gate)
@@ -69,6 +65,9 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "invalid config in %s:\n%v\n", configDir, err)
 		return 1
+	}
+	if *codeOwner == "" {
+		*codeOwner = cfg.CodeOwner
 	}
 	if *appID == 0 {
 		*appID = chuckAppID(cfg, owner, getenv)

@@ -16,7 +16,8 @@ issue_authors:
   - 343315853 # chuck-showme-bot[bot], which opens the sub-issues intake splits off
   - 366027164 # smtb-claude[bot], which files issues for Clark
 
-# Who a repo's setup names in CODEOWNERS (#115).
+# Who every repo's CODEOWNERS must name: a repo's setup writes it (#115), and
+# `chuck repo doctor` checks it unless --code-owner says otherwise (#167).
 code_owner: cwinters8
 
 apps:

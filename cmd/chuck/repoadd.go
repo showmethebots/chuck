@@ -114,9 +114,6 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 		}
 		return 2
 	}
-	if cfg.CodeOwner == "" {
-		return fail("config/chuck.yaml names no code_owner")
-	}
 	if *appID == 0 {
 		*appID = chuckAppID(cfg, owner, getenv)
 	}
