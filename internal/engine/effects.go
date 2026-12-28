@@ -516,12 +516,13 @@ func (e *Engine) newerGate(ctx context.Context, repoID int64, withdrawal *effect
 
 // approvalTarget normally finds the approval on the current merging
 // row. Before #73 a re-queue could return to merging with only a label;
-// look back to the most recent actual approval in that case.
+// look back to the most recent actual approval in that case. A PR that
+// waits in merging for its turn on dev (#193) has no approval yet: its
+// target is the head and base its pending status names, which a push or
+// retarget must still match and a withdrawal fails.
 func (e *Engine) approvalTarget(ctx context.Context, id int64, latest []effectRecord) (loop.Effect, error) {
-	for _, r := range latest {
-		if r.Kind == loop.EffectEnableAutoMerge {
-			return r.Effect, nil
-		}
+	if ef, ok := mergeTarget(latest); ok {
+		return ef, nil
 	}
 	history, err := e.Store.Transitions(ctx, id)
 	if err != nil {
@@ -535,13 +536,27 @@ func (e *Engine) approvalTarget(ctx context.Context, id int64, latest []effectRe
 		if err != nil {
 			return loop.Effect{}, err
 		}
-		for _, r := range rs {
-			if r.Kind == loop.EffectEnableAutoMerge {
-				return r.Effect, nil
-			}
+		if ef, ok := mergeTarget(rs); ok {
+			return ef, nil
 		}
 	}
 	return loop.Effect{}, nil // withdrawal still disables auto-merge and reports the missing SHA
+}
+
+// mergeTarget is a merging row's approval: its auto-merge, or else the
+// pending status of a PR waiting for its turn on dev.
+func mergeTarget(rs []effectRecord) (loop.Effect, bool) {
+	for _, r := range rs {
+		if r.Kind == loop.EffectEnableAutoMerge {
+			return r.Effect, true
+		}
+	}
+	for _, r := range rs {
+		if r.Kind == loop.EffectSetStatus && r.Status == loop.StatusPending && r.SHA != "" {
+			return r.Effect, true
+		}
+	}
+	return loop.Effect{}, false
 }
 
 // reviewCleanup binds a withdrawal to the SHA of the previous merge

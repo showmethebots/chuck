@@ -247,9 +247,24 @@ deploy-dev) and `closed` (abandoned). Terminal: `done`, `closed`. `in-pr`
 means the issue follows its PR. `building` means a builder is assigned and
 chuck waits for its handoff; chuck launches nothing for it.
 
-Active states, which count against `wip_limit`: `building`, `review`,
-`changes-requested`, `merging`, `merged`, `validating`, `promoting`.
+Active states: `building`, `review`, `changes-requested`, `merging`,
+`merged`, `validating`, `promoting`. Only the work before the merge,
+`building`, `review`, `changes-requested` and `merging`, counts against
+`wip_limit` (#193): a merged PR being deployed to dev, checked there or
+promoted takes no slot, so the next item is built and reviewed meanwhile.
 `unstaffed` is not active: it waits for a builder, not for a slot.
+
+Merges take turns on dev instead (#193). A PR is on dev in `merged`,
+`validating` or `promoting`, or in `merging` once chuck has approved its
+head (GitHub can merge it at any time). While another PR is on dev, a PR
+that would be approved moves to `merging` with `chuck/loop` pending,
+"waiting for #N to finish on dev", and no auto-merge. Each tick with no PR
+on dev approves the PR that has waited longest, on the head and bases its
+review saw. So one merge at a time lands
+on dev: each check tests its own merge, and no merge's deploy cancels
+another's. A merge-only repo has no dev and never waits. A wait counts
+toward `stale_hours` like any `merging`, and leaving `merging` while it
+waits fails `chuck/loop` on the waited head as it would an approval.
 
 ### Transition table
 
@@ -280,7 +295,7 @@ them. Every row below applies to every repo.
 | verdict review `posted`, `findings_count` > 0, a comment that is not clean | `review`, `reviewed_sha` = head | → `changes-requested`, convert PR to draft |
 | verdict review `posted`, `findings_count` > 0, no comment (empty `comment_url`, as `pr-review` at a stop condition with nothing High) | `review`, `reviewed_sha` = head | as `findings_count` = 0, held: the builder has nothing to fix ("the review posted no comment of its own") |
 | verdict review `posted`, `findings_count` > 0, comment says "No issues found at" the head | `review`, `reviewed_sha` = head | as `findings_count` = 0, held: the builder has nothing to fix, so the count is a hold ("the review counted N findings its comment does not list"). The prompt counts only findings that cleared `pr-review`'s confidence bar (any withheld at a stop condition included), so a clean comment normally comes with 0 |
-| verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, nothing holds it (see "Who can merge") | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
+| verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, nothing holds it (see "Who can merge") | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR); while another PR is on dev, `chuck/loop` pending instead (see "States") |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base = default branch = `runs.base_ref`, something holds it | → `awaiting-merge`; `chuck/loop` pending ("waiting for human approval: " and each hold) |
 | verdict review `posted`, `findings_count` = 0 | `review`, `reviewed_sha` = head, base is not the default branch or not `runs.base_ref` | → `changes-requested`, convert PR to draft (`needs-human` with no builder); no `chuck/loop` status |
 | verdict review `posted` | `review`, head moved since launch | → `changes-requested`, convert PR to draft |
@@ -292,7 +307,7 @@ them. Every row below applies to every repo.
 | `pull_request.synchronize` by any other sender | `review`, `awaiting-merge`, `merging` | → `needs-human`, "pushed by someone other than the builder or a human", disable auto-merge; no `chuck/loop` status on the new head. From `merging` the pushed head is remembered, so a later signed push by the builder or a human resolves the hold through a handoff or a review, never by restoring the withdrawn approval |
 | any push or base change above | `awaiting-merge` or `needs-human`, and the repo is at `wip_limit` | cleanup is immediate (disable auto-merge, convert to draft), but the item goes to `needs-human` instead of taking an active slot; a human re-queues it when one frees |
 | `pull_request.edited` with a base change, any sender | `review`, `awaiting-merge`, `merging`; live base differs from the accepted base | → `changes-requested`, convert PR to draft, disable auto-merge; from `merging`, fail `chuck/loop` on the approved commit |
-| `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge`, PR open, approval for the head sha, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR) |
+| `pull_request_review` `approved` by a human, `pull_request.labeled loop:approve-merge` by a human, or dashboard Approve merge | `awaiting-merge`, PR open, approval for the head sha, head = reviewed sha, base = default branch = `runs.base_ref` | → `merging`; `chuck/loop` success on the head, enable auto-merge (direct merge if GitHub refuses auto-merge on a clean PR); while another PR is on dev, `chuck/loop` pending instead |
 | the same approval | `awaiting-merge`, approval for the head sha, head = reviewed sha, base is not the default branch or not `runs.base_ref` (a missed `edited` delivery) | → `changes-requested`, convert PR to draft; no `chuck/loop` status |
 | `pull_request.closed` merged | `merging` | → `merged` |
 | `pull_request.closed` merged | `merging`, merge-only repo (`loop.json` has no `deploy` or `validate`) | PR and issue → `done`, keeping the approval; no deploy, validation, promotion or ratchet |
@@ -309,9 +324,10 @@ them. Every row below applies to every repo.
 | tick, or a merge into the default branch (#172), with GitHub reporting the PR conflicts with its base (`mergeable` false, `mergeable_state` `dirty`) | `review`, `awaiting-merge`, `merging` | → `changes-requested`, convert PR to draft, disable auto-merge, destroy an open review run, and a `conflict_comment` naming the builder, the base and the head; from `merging`, fail `chuck/loop` on the approved commit; from `awaiting-merge` at the WIP limit, or with no builder, → `needs-human`. `mergeable` null (GitHub has not worked it out) and every other `mergeable_state` (`blocked`, `behind`, `unstable`, `clean`) change nothing |
 | tick | `building` or `changes-requested` older than `stale_hours`, `nudged_at` unset | stays; mention the builder, set `nudged_at` |
 | tick | `building` or `changes-requested`, `nudged_at` older than `stale_hours` | → `needs-human` |
+| tick | `merging` waiting for its turn on dev, no other PR on dev, PR open and not a draft, head = reviewed sha, base = default branch = `runs.base_ref` | stays; `chuck/loop` success on the head, enable auto-merge (#193) |
 | tick | any other active state older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
-| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room for an active state, except Check it again on a PR GitHub shows merged going back to `validating` (#189): its code is on the default branch and nothing is built, so it takes no free slot, though it counts as active once it moves | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
+| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room when it goes back to a state that holds a slot (so Check it again on a merged PR, back to `validating`, never waits for one, #189, #193) | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
 | anything else | | no transition; reason on the webhook row |

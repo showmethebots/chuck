@@ -105,10 +105,10 @@ func (t *txn) move(it Item, to State, reason string, launch bool) {
 			c.EscalatedFrom = it.EscalatedFrom
 		}
 	}
-	if it.State.Active() {
+	if it.State.HoldsSlot() {
 		t.active--
 	}
-	if to.Active() {
+	if to.HoldsSlot() {
 		t.active++
 	}
 	key := it.Key()
@@ -415,7 +415,7 @@ func (t *txn) approveMerge(item *Item, sha string) {
 		t.returnForHandoff(*item, "approved, but "+t.baseProblem(pr, t.f.ReviewedBase))
 	default:
 		t.move(*item, StateMerging, "merge approved for "+short(sha), false)
-		t.approveHead(*item, pr, "approved by a human")
+		t.approveOrWait(*item, pr, "approved by a human")
 	}
 }
 
@@ -603,7 +603,7 @@ func (t *txn) laterRound(item *Item, w WebhookInput) {
 // to draft. The builder marks it ready again to start another round;
 // a human push can also start one within the review limit.
 func (t *txn) changesRequested(it Item, reason string) {
-	if !it.State.Active() && t.active >= t.cfg.WIPLimit {
+	if !it.State.HoldsSlot() && t.active >= t.cfg.WIPLimit {
 		// An inactive item (awaiting-merge, needs-human) must not take
 		// an active slot the repo does not have. Cleanup stays
 		// immediate: the PR still goes to draft, and a human re-queues it.
@@ -1034,7 +1034,51 @@ func (t *txn) readyToMerge(it Item, pr *PRFacts, v *ReviewVerdict) {
 		return
 	}
 	t.move(it, StateMerging, "review clean, no risk paths: merging "+short(pr.HeadSHA), false)
-	t.approveHead(it, pr, "reviewed clean; no risk paths")
+	t.approveOrWait(it, pr, "reviewed clean; no risk paths")
+}
+
+// approveOrWait approves the head of a PR that just moved to merging (the
+// last change of this result), or,
+// while another PR is on dev, sets chuck/loop pending and leaves it in
+// merging (#193): merges take turns on dev, so each check tests its own
+// merge and no deploy cancels another's. The tick approves it once dev is
+// free (mergeWhenDevFree).
+func (t *txn) approveOrWait(it Item, pr *PRFacts, reason string) {
+	if why := t.devBusy(); why != "" {
+		t.res.Changes[len(t.res.Changes)-1].Reason += "; " + why
+		t.effect(Effect{Kind: EffectSetStatus, Item: it.Key(), SHA: pr.HeadSHA, BaseRef: pr.BaseRef, Status: StatusPending, Text: why})
+		return
+	}
+	t.approveHead(it, pr, reason)
+}
+
+// devBusy says which PR a merge waits for, or "" when dev is free.
+func (t *txn) devBusy() string {
+	if t.cfg.MergeOnly() || len(t.f.OnDev) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("waiting for #%d to finish on dev", t.f.OnDev[0])
+}
+
+// mergeWhenDevFree approves a PR waiting in merging once no other PR is on
+// dev. It approves only the head and base the review saw, as when it
+// moved to merging; a push or retarget meanwhile has its own event, which
+// takes the PR out of merging. It reports whether it approved, or what
+// the PR still waits for.
+func (t *txn) mergeWhenDevFree(it Item) (approved bool, wait string) {
+	pr := t.f.PR
+	if it.Kind != KindPR || it.State != StateMerging || pr == nil || !pr.Open || pr.LoopStatus == StatusSuccess {
+		return false, ""
+	}
+	if why := t.devBusy(); why != "" {
+		return false, why
+	}
+	if pr.Draft || pr.HeadSHA == "" || pr.HeadSHA != t.f.ReviewedSHA || t.baseProblem(pr, t.f.ReviewedBase) != "" {
+		return false, ""
+	}
+	t.res.Reason = "dev is free: merging " + short(pr.HeadSHA)
+	t.approveHead(it, pr, "reviewed head approved; dev is free")
+	return true, ""
 }
 
 func (t *txn) approveHead(it Item, pr *PRFacts, reason string) {
@@ -1112,7 +1156,7 @@ func (t *txn) returnForHandoff(it Item, reason string) {
 // review_rounds cap.
 func (t *txn) reviewAgain(reason string) {
 	it := t.item
-	if !it.State.Active() && t.active >= t.cfg.WIPLimit {
+	if !it.State.HoldsSlot() && t.active >= t.cfg.WIPLimit {
 		t.move(it, StateNeedsHuman, reason+"; the repo is at its WIP limit, so re-queue when a slot frees", false)
 		return
 	}
@@ -1327,12 +1371,9 @@ func (t *txn) requeue(item *Item) {
 	if to == StateMerging {
 		to = StateAwaitingMerge
 	}
-	// Checking a merged PR again (#189) is not new work: its code is on
-	// the default branch, nothing is built and no builder is involved, so
-	// it needs no free slot. Once it moves it counts as active like any
-	// validating item, so nothing new starts until a slot frees.
-	recheck := to == StateValidating && item.Kind == KindPR && t.f.PR != nil && t.f.PR.Merged
-	if to.Active() && !recheck && t.active >= t.cfg.WIPLimit {
+	// Checking a merged PR again (#189) takes no slot: validating does not
+	// hold one, so only a state before the merge waits for WIP.
+	if to.HoldsSlot() && t.active >= t.cfg.WIPLimit {
 		t.skip("WIP limit %d reached", t.cfg.WIPLimit)
 		return
 	}
@@ -1375,6 +1416,10 @@ func (t *txn) tick() {
 	if t.conflicted(it) {
 		return
 	}
+	approved, wait := t.mergeWhenDevFree(it)
+	if approved {
+		return
+	}
 	stale := time.Duration(t.cfg.Limits.StaleHours) * time.Hour
 	if waitsOnBuilder(it) && stale > 0 {
 		t.builderStale(it, stale)
@@ -1382,6 +1427,10 @@ func (t *txn) tick() {
 	}
 	if it.State.Active() && stale > 0 && t.now.Sub(it.StateSince) > stale {
 		t.move(it, StateNeedsHuman, fmt.Sprintf("stale: %s for more than %dh", it.State, t.cfg.Limits.StaleHours), false)
+		return
+	}
+	if wait != "" {
+		t.skip("%s", wait)
 		return
 	}
 	t.skip("nothing to do")

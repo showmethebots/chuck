@@ -38,10 +38,27 @@ var States = []State{
 	StateAwaitingProdApproval, StatePromoting, StateDone, StateClosed,
 }
 
-// Active reports whether a state counts against wip_limit.
-func (s State) Active() bool {
+// Active reports whether a state is work in progress: it holds a WIP slot
+// or is on dev. An active item can go stale.
+func (s State) Active() bool { return s.HoldsSlot() || s.OnDev() }
+
+// HoldsSlot reports whether a state counts against wip_limit: the work
+// before the merge. Checking a merged PR (#193) takes no slot, so chuck
+// builds and reviews other work while it runs.
+func (s State) HoldsSlot() bool {
 	switch s {
-	case StateBuilding, StateReview, StateChangesRequested, StateMerging, StateMerged, StateValidating, StatePromoting:
+	case StateBuilding, StateReview, StateChangesRequested, StateMerging:
+		return true
+	}
+	return false
+}
+
+// OnDev reports whether a state is a merged PR being deployed to dev,
+// checked there or promoted. Merges take turns on dev (#193): one waits
+// in merging while another PR is in one of these states.
+func (s State) OnDev() bool {
+	switch s {
+	case StateMerged, StateValidating, StatePromoting:
 		return true
 	}
 	return false
@@ -259,14 +276,17 @@ type DashboardInput struct {
 
 // Facts are what the caller read from GitHub and the store for this input.
 type Facts struct {
-	// WIP. ActiveCount includes the item itself if it is active. Ready is
-	// every ready item in the repo, oldest first.
+	// WIP. ActiveCount counts the items holding a WIP slot, the item
+	// itself included. Ready is every ready item in the repo, oldest first.
 	ActiveCount int
 	Ready       []Item
+	// OnDev lists the other PRs of the repo that are on dev (State.OnDev),
+	// by number, lowest first. A PR waits in merging while it has any.
+	OnDev []int
 	// Attempts used per stage for this item, counting DISTINCT attempt.
 	Attempts map[config.Stage]int
-	// Builders. BuilderActive counts the repo's active items per assigned
-	// builder. BuilderPermissions holds the permission check from the
+	// Builders. BuilderActive counts the repo's items holding a WIP slot
+	// per assigned builder. BuilderPermissions holds the permission check from the
 	// spec's "Builders" for each builder chuck checked: "" passed, anything
 	// else is why it was refused (a held permission, or a failed read). A
 	// builder with no entry has not been checked, and chuck assigns only a
