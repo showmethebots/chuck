@@ -9,11 +9,16 @@
 {{if .Superseded}}<p class="notice">Nothing was applied: a newer plan replaced the one you pressed Apply on. Read this one.</p>{{end}}
 <p class="brief">Nothing has been written to GitHub. Stack: <span class="mono">{{.Plan.Stack}}</span>.</p>
 <h2>Pull request</h2>
-{{if .Files}}<p>Title: <strong>{{.Plan.Title}}</strong>, into <span class="mono">{{.Plan.Branch}}</span></p>{{else}}<p>None: no file differs.</p>{{end}}
+{{if .Plan.Files}}<p>Title: <strong>{{.Plan.Title}}</strong>, into <span class="mono">{{.Plan.Branch}}</span></p>{{else}}<p>None: no file differs.</p>{{end}}
+{{if .Plan.Kept}}<p class="brief">Kept as the repo has them: {{range $i, $f := .Plan.Kept}}{{if $i}}, {{end}}<span class="mono">{{$f}}</span>{{end}}.</p>{{end}}
 {{range .Files}}
 <h3><span class="mono">{{.Path}}</span> ({{if .Exists}}changed{{else}}new file{{end}})</h3>
 <pre class="diff">{{range .Lines}}<span class="{{if eq .Op "+"}}add{{else if eq .Op "-"}}del{{else}}same{{end}}">{{.Op}} {{.Text}}</span>
 {{end}}</pre>
+{{end}}
+{{if .Skills}}<h3>Vendored skills</h3>
+<p class="brief">agent-skills {{.Plan.SkillsVersion}}, byte for byte as chuck has them. <span class="mono">.claude/skills.json</span> holds each file's sha256.</p>
+<ul>{{range .Skills}}<li><span class="mono">{{.Path}}</span> ({{if .Exists}}changed{{else}}new file{{end}})</li>{{end}}</ul>
 {{end}}
 {{if .Plan.Pins}}<p class="brief">Apply also adds to <span class="mono">{{.LoopFile}}</span>, under <span class="mono">labels</span>, the ids GitHub gives these labels when they are made: {{range $i, $l := .Plan.Pins}}{{if $i}}, {{end}}<span class="mono">{{$l}}</span>{{end}}.</p>{{end}}
 <h2>Labels to make</h2>

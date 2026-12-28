@@ -327,7 +327,7 @@ func (a *applier) openPR(ctx context.Context) error {
 	var made pull
 	if err := a.w.Do(ctx, http.MethodPost, a.base+"/pulls", map[string]string{
 		"title": a.plan.Title, "head": HeadBranch, "base": a.plan.Branch,
-		"body": "Sets this repo up for chuck: the CI workflow, `.claude/loop.json` and CODEOWNERS.\n\nOpened from chuck's Set up page.",
+		"body": "Sets this repo up for chuck: the CI workflow, `.claude/loop.json`, CODEOWNERS, the vendored agent skills, and any agent file the repo lacked.\n\nOpened from chuck's Set up page.",
 	}, &made); err != nil {
 		return err
 	}

@@ -275,6 +275,12 @@ type planFile struct {
 	Lines  []diffLine
 }
 
+// planSkill is a vendored skill file, which the page names without showing.
+type planSkill struct {
+	Path   string
+	Exists bool
+}
+
 // planPage shows what the last Show plan press read.
 func (p *Pages) planPage(w http.ResponseWriter, r *http.Request) {
 	owner, repo, ok := setupTarget(w, r)
@@ -292,13 +298,19 @@ func (p *Pages) planPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var files []planFile
+	var skills []planSkill
 	if shown.Plan != nil {
 		for _, f := range shown.Plan.Files {
+			if f.Vendored {
+				skills = append(skills, planSkill{f.Path, f.Exists})
+				continue
+			}
 			files = append(files, planFile{f.Path, f.Exists, lineDiff(f.Old, f.New)})
 		}
 	}
 	p.render(w, r, "setupplan", "Plan for "+owner+"/"+repo, map[string]any{
 		"Owner": owner, "Name": repo, "Shown": shown, "Plan": shown.Plan, "Files": files,
+		"Skills":   skills,
 		"CanApply": p.canSetup(), "Superseded": r.URL.Query().Has("newer"),
 		"LoopFile": config.LoopFile,
 	})

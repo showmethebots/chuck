@@ -141,6 +141,35 @@ func TestRepoAddDefaults(t *testing.T) {
 	}
 }
 
+func TestRepoAddAgentFiles(t *testing.T) {
+	r := repoAdd(t, []string{"go.mod"}, "acme/app")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	version, skills, err := preset.Skills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The lock and the agent files in full, the skill files by name.
+	if got := r.planned(t, preset.SkillsLock); got != string(skills[0].Data) {
+		t.Errorf("lock:\n%s", got)
+	}
+	for _, path := range []string{preset.AgentsFile, preset.ClaudeFile, preset.ProfileFile} {
+		r.planned(t, path)
+	}
+	for _, s := range skills[1:] {
+		if !strings.Contains(r.stdout, "  "+s.Path+" (new file)\n") {
+			t.Errorf("no %s in:\n%s", s.Path, r.stdout)
+		}
+	}
+	if !strings.Contains(r.stdout, "agent-skills "+version) || strings.Contains(r.stdout, "----- "+preset.SkillsDir+"/") {
+		t.Errorf("skills:\n%s", r.stdout)
+	}
+	if strings.Contains(r.stdout, "Kept") {
+		t.Errorf("kept files in a repo with none:\n%s", r.stdout)
+	}
+}
+
 func TestRepoAddStack(t *testing.T) {
 	for _, c := range []struct {
 		root []string

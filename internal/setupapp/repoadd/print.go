@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/preset"
 )
 
 // Print writes every change the plan would make, each file in full.
@@ -40,20 +41,37 @@ func (p *Plan) Print(w io.Writer) {
 	} else {
 		say("merge-gate: %s -> %s", before, p.GateAfter)
 	}
+	if len(p.Kept) > 0 {
+		say("Kept as the repo has them: %s", strings.Join(p.Kept, ", "))
+	}
 	if len(p.Files) == 0 && len(p.Pins) == 0 {
 		say("Setup pull request: none, no file differs")
 		return
 	}
 	say("Setup pull request: %q into %s", p.Title, p.Branch)
-	for _, f := range p.Files {
-		state := "new file"
+	state := func(f File) string {
 		if f.Exists {
-			state = "replaces the repo's"
+			return "replaces the repo's"
+		}
+		return "new file"
+	}
+	var skills []File
+	for _, f := range p.Files {
+		if f.Vendored {
+			skills = append(skills, f)
+			continue
 		}
 		say("")
-		say("----- %s (%s) -----", f.Path, state)
+		say("----- %s (%s) -----", f.Path, state(f))
 		say("%s", strings.TrimSuffix(f.New, "\n"))
 		say("----- end of %s -----", f.Path)
+	}
+	if len(skills) > 0 {
+		say("")
+		say("Vendored skills, agent-skills %s, byte for byte as chuck has them (%s holds each sha256):", p.SkillsVersion, preset.SkillsLock)
+		for _, f := range skills {
+			say("  %s (%s)", f.Path, state(f))
+		}
 	}
 	if len(p.Pins) > 0 {
 		say("")
