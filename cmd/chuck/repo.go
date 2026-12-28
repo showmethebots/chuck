@@ -21,13 +21,15 @@ var doctorReader doctor.Reader = doctor.GH{}
 func runRepo(ctx context.Context, args []string, getenv func(string) string, configDir string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "add":
+			return runRepoAdd(ctx, args[1:], getenv, configDir, stdout, stderr)
 		case "doctor":
 			return runDoctor(ctx, args[1:], getenv, configDir, stdout, stderr)
 		case "org-setup":
 			return runOrgSetup(ctx, args[1:], getenv, configDir, stdout, stderr)
 		}
 	}
-	_, _ = fmt.Fprintln(stderr, "usage: chuck repo doctor [flags] owner/repo\n       chuck repo org-setup [flags] org")
+	_, _ = fmt.Fprintln(stderr, "usage: chuck repo add [flags] owner/repo\n       chuck repo doctor [flags] owner/repo\n       chuck repo org-setup [flags] org")
 	return 2
 }
 

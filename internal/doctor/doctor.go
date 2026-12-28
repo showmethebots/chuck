@@ -3,9 +3,9 @@
 // row, pass or miss, with who can fix a miss; a read that cannot decide a
 // workflow question says "review", never "pass".
 //
-// The package does I/O only through a Reader, so the CLI reads through
-// `gh` (the person's login), the dashboard reads with the person's
-// chuck-setup sign-in (ReadAll, #140), and every check is a table test on
+// The package does I/O only through a Reader, so `chuck repo doctor` reads
+// through `gh` (the person's login), the dashboard and `chuck repo add` with
+// their chuck-setup sign-in (ReadAll, #140), and every check is a table test on
 // canned API answers.
 package doctor
 

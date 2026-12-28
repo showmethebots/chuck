@@ -18,6 +18,7 @@ import (
 	"github.com/showmethebots/chuck/internal/doctor"
 	"github.com/showmethebots/chuck/internal/memory"
 	"github.com/showmethebots/chuck/internal/setupapp"
+	"github.com/showmethebots/chuck/internal/setupapp/repoadd"
 )
 
 // setupAPI is GitHub as the chuck-setup sign-in reads it: one installation
@@ -84,7 +85,7 @@ func (f *refreshFixture) read() error {
 	var readErr error
 	// The revoke is a 404 on the fake, which does not matter here.
 	_ = app.Apply(context.Background(), "token", func(ctx context.Context, c *setupapp.Client) error {
-		readErr = f.pages.readRepos(ctx, setupReader{c}, humanID, doctor.SurveyOptions{CodeOwner: "clark"})
+		readErr = f.pages.readRepos(ctx, repoadd.Reader(c), humanID, doctor.SurveyOptions{CodeOwner: "clark"})
 		return readErr
 	})
 	return readErr

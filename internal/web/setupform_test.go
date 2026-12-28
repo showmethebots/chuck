@@ -14,6 +14,7 @@ import (
 	"github.com/showmethebots/chuck/internal/doctor"
 	"github.com/showmethebots/chuck/internal/memory"
 	"github.com/showmethebots/chuck/internal/setupapp"
+	"github.com/showmethebots/chuck/internal/setupapp/repoadd"
 )
 
 type setupFormFixture struct {
@@ -261,7 +262,7 @@ func TestRefreshSavesTheStack(t *testing.T) {
 	defer srv.Close()
 	app := &setupapp.App{ClientID: "id", ClientSecret: "secret", APIURL: srv.URL}
 	_ = app.Apply(context.Background(), "token", func(ctx context.Context, c *setupapp.Client) error {
-		return f.pages.readRepos(ctx, setupReader{c}, humanID, doctor.SurveyOptions{CodeOwner: "clark"})
+		return f.pages.readRepos(ctx, repoadd.Reader(c), humanID, doctor.SurveyOptions{CodeOwner: "clark"})
 	})
 	got, err := f.store.RepoCheck(context.Background(), humanID, "acme", "app")
 	if err != nil || got.Stack != "go" {
