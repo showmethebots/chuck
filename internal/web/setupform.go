@@ -239,7 +239,7 @@ func (p *Pages) showPlan(w http.ResponseWriter, r *http.Request) {
 	var plan *repoadd.Plan
 	var buildErr error
 	p.auth.BeginSetup(w, r, func(ctx context.Context, c *setupapp.Client) error {
-		plan, buildErr = repoadd.Build(ctx, setupReader{c}, cfg, owner, repo, s)
+		plan, buildErr = repoadd.Build(ctx, repoadd.Reader(c), cfg, owner, repo, s)
 		return buildErr
 	}, func(w http.ResponseWriter, r *http.Request, err error) {
 		shown := &shownPlan{Plan: plan, NotRevoked: errors.Is(err, setupapp.ErrNotRevoked), ID: randomToken(), Fields: f}

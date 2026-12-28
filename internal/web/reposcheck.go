@@ -18,6 +18,7 @@ import (
 	"github.com/showmethebots/chuck/internal/memory"
 	"github.com/showmethebots/chuck/internal/preset"
 	"github.com/showmethebots/chuck/internal/setupapp"
+	"github.com/showmethebots/chuck/internal/setupapp/repoadd"
 )
 
 // saveTimeout bounds saving a refresh, which runs even when the reading
@@ -25,25 +26,6 @@ import (
 const saveTimeout = 30 * time.Second
 
 var errRefreshUnfinished = errors.New("the refresh did not finish: GitHub could not be read")
-
-// setupReader is a doctor.Reader over the person's chuck-setup sign-in.
-type setupReader struct{ c *setupapp.Client }
-
-func (r setupReader) Get(ctx context.Context, path string) ([]byte, error) {
-	var raw json.RawMessage
-	err := r.c.Do(ctx, http.MethodGet, path, nil, &raw)
-	var ae *setupapp.APIError
-	if errors.As(err, &ae) {
-		status := ae.Status
-		// GitHub answers some rate limits with 403, which would otherwise
-		// read as something the sign-in may not see.
-		if status == http.StatusForbidden && strings.Contains(strings.ToLower(ae.Message), "rate limit") {
-			status = http.StatusTooManyRequests
-		}
-		return nil, &doctor.StatusError{Status: status, Path: path}
-	}
-	return raw, err
-}
 
 // canRefresh reports whether the Refresh button works.
 func (p *Pages) canRefresh() bool { return p.auth != nil && p.auth.Setup != nil }
@@ -58,7 +40,7 @@ func (p *Pages) refreshRepos(w http.ResponseWriter, r *http.Request) {
 	// callback's goroutine.
 	read := false
 	p.auth.BeginSetup(w, r, func(ctx context.Context, c *setupapp.Client) error {
-		err := p.readRepos(ctx, setupReader{c}, userID, opt)
+		err := p.readRepos(ctx, repoadd.Reader(c), userID, opt)
 		read = err == nil
 		return err
 	}, func(w http.ResponseWriter, r *http.Request, err error) {

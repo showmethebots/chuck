@@ -107,7 +107,7 @@ uses it only as the person who asks, with their user access token, which is
 held in memory for one apply and revoked when the apply ends. chuck never
 holds a private key for it. `chuck repo org-setup` (below) is the one command
 and the Set up page's **Apply** are what write with it. The Repos page's
-Refresh and the Set up form's Show plan only read.
+Refresh, the Set up form's Show plan and `chuck repo add` only read.
 
 **Refresh** on `/repos` signs you in to it (a step-up like an approval's),
 reads every repo it can see for you, and revokes the sign-in. Each repo shows
@@ -165,7 +165,22 @@ open pull request. That branch is chuck's: an apply replaces what else it
 holds, keeping its history. The result page links the pull request and shows
 doctor's table, read after the apply. Setting `merge-gate` takes an
 organization permission to edit custom property values, which an owner has.
-`chuck repo add` has no apply yet (#115).
+
+### Plan a repo's setup from the CLI
+
+```sh
+chuck repo add owner/repo                                      # the plan; changes nothing
+chuck repo add --builder tinker --risk 'billing/**' owner/repo
+```
+
+With `CHUCK_SETUP_CLIENT_ID` and `CHUCK_SETUP_CLIENT_SECRET` set, it signs a
+repo admin in to `chuck-setup` by device code, prints `chuck repo doctor`'s
+table for the repo as it is, then every change a setup would make (the labels,
+Allow auto-merge, `merge-gate`, and the full `ci.yml`, `loop.json` and
+CODEOWNERS), and revokes the sign-in. It is the engine behind the Set up
+page, with the same settings as flags: `--stack`, `--test`, `--builder`,
+`--gate`, `--risk` (repeatable), `--model-intake`, `--model`, `--wip` and
+`--stale`. `--deploy` is refused, and `--apply` is not built yet (#149).
 
 ### Set up the org
 
@@ -199,10 +214,10 @@ merge a pull request past it; `doctor` accepts that one bypass.
 ## Layout
 
 ```text
-cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96), `repo org-setup` (one-time org gates; #114)
+cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96), `repo add` (plan a repo's setup, changes nothing; #115), `repo org-setup` (one-time org gates; #114)
 cmd/chuck-worker/   the worker image's entrypoint: spec, token, clone, claude, verdict
 internal/config/    config/chuck.yaml and per-repo .claude/loop.json: strict decoding, validation
-internal/doctor/    `chuck repo doctor`: the read-only readiness checks, one row each, through a Reader (gh, or the Repos page's Refresh)
+internal/doctor/    `chuck repo doctor`: the read-only readiness checks, one row each, through a Reader (gh, or a chuck-setup sign-in: the Repos page's Refresh, `repo add`)
 internal/loop/      the pure Transition function, stage prompts and verdict schemas
 internal/engine/    the I/O around Transition: webhook mapping, facts, the effect executor, the tick
 internal/github/    GitHub App client, worker tokens, webhook receiver and IP allowlist

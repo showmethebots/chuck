@@ -54,7 +54,7 @@ func (p *Pages) applyPlan(w http.ResponseWriter, r *http.Request) {
 	// callback's goroutine.
 	var out *applied
 	p.auth.BeginSetup(w, r, func(ctx context.Context, c *setupapp.Client) error {
-		rd := setupReader{c}
+		rd := repoadd.Reader(c)
 		res, err := repoadd.Apply(ctx, rd, c, cfg, plan)
 		out = &applied{Result: res, Failed: err != nil}
 		if len(res.Steps) == 0 && err != nil {

@@ -9,6 +9,8 @@
 //	chuck validate [loop.json ...]  check config/chuck.yaml and any loop.json files given, then exit
 //	chuck repo doctor --code-owner <login> owner/repo
 //	                                 read a repo and say whether it is ready for chuck (#96), then exit
+//	chuck repo add [flags] owner/repo
+//	                                 plan a repo's setup, changing nothing (#115), then exit
 //	chuck repo org-setup [--apply] org
 //	                                 plan or make an org's one-time gate setup (#114), then exit
 //
