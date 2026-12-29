@@ -54,6 +54,37 @@ func TestRepoDoctorJSON(t *testing.T) {
 	}
 }
 
+// workflowRepo is noRepo with one workflow file.
+type workflowRepo struct{ yml string }
+
+func (r workflowRepo) Get(ctx context.Context, path string) ([]byte, error) {
+	switch path {
+	case "/repos/o/r/contents/.github/workflows?ref=main":
+		return []byte(`[{"path":".github/workflows/greet.yml","type":"file"}]`), nil
+	case "/repos/o/r/contents/.github/workflows/greet.yml?ref=main":
+		return json.Marshal(map[string]string{"type": "file", "encoding": "base64",
+			"content": base64.StdEncoding.EncodeToString([]byte(r.yml))})
+	}
+	return noRepo{}.Get(ctx, path)
+}
+
+func TestRepoDoctorNamesTheStepACommentReaches(t *testing.T) {
+	yml := "on: commit_comment\npermissions:\n  contents: read\njobs:\n  greet:\n    runs-on: x\n    steps:\n      - run: echo \"${{ github.event.comment.body }}\"\n"
+	code, out, _ := doctorRunWith(t, workflowRepo{yml}, "--code-owner", "clark", "o/r")
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	for line := range strings.Lines(out) {
+		if strings.Contains(line, "workflows: privileged triggers") {
+			if !strings.Contains(line, "miss") || !strings.Contains(line, ".github/workflows/greet.yml: job greet step 1") {
+				t.Errorf("the row is %q", line)
+			}
+			return
+		}
+	}
+	t.Errorf("no row for privileged triggers in:\n%s", out)
+}
+
 // ownedRepo is noRepo with a CODEOWNERS that gives every path to one owner.
 type ownedRepo struct{ owner string }
 

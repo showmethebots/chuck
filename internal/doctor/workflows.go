@@ -303,7 +303,7 @@ func (r *run) checkSecrets() {
 
 // privilegedTriggers run in the base repo's context on events anyone can
 // cause.
-var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "repository_dispatch", "issues", "discussion", "discussion_comment", "pull_request_review", "pull_request_review_comment"}
+var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "repository_dispatch", "issues", "discussion", "discussion_comment", "pull_request_review", "pull_request_review_comment", "commit_comment", "gollum", "fork"}
 
 var (
 	exprRe = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
@@ -317,7 +317,7 @@ var (
 	// safeEvent is the few event fields that are numbers.
 	safeEvent  = regexp.MustCompile(`^\s*github\.event\.(?:pull_request\.number|issue\.number|number|workflow_run\.id)\s*$`)
 	safeRef    = regexp.MustCompile(`^\s*\$\{\{\s*(?:github\.sha|github\.base_ref|github\.event\.pull_request\.base\.(?:sha|ref)|github\.event\.repository\.default_branch)\s*\}\}\s*$`)
-	branchCode = regexp.MustCompile(`head|merge|refs/pull|workflow_run|client_payload|inputs\.|issue|comment`)
+	branchCode = regexp.MustCompile(`head|merge|refs/pull|workflow_run|client_payload|inputs\.|issue|comment|forkee`)
 )
 
 func writeScopes(n yaml.Node) (scopes []string) {
