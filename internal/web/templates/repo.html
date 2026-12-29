@@ -113,7 +113,7 @@
 <table>
 <thead><tr><th>Check</th><th>Detail</th><th>Who can fix</th></tr></thead>
 <tbody>
-{{range .}}<tr class="attention"><td>{{.Check}}</td><td class="detail">{{.Detail}}</td><td>{{.Fixer}}</td></tr>
+{{range .}}<tr{{if eq .Status "miss"}} class="attention"{{end}}><td>{{.Check}}</td><td class="detail">{{.Detail}}</td><td>{{.Fixer}}</td></tr>
 {{end}}
 </tbody>
 </table>

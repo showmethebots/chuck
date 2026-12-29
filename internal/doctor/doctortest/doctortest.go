@@ -10,7 +10,7 @@ import (
 )
 
 // CodeOwner is the login the repo's CODEOWNERS names.
-const CodeOwner = "cwinters8"
+const CodeOwner = "code-owner"
 
 // Repo is one repo's answers, by GET path; any other path is a 404. The
 // repo is owner-reviewed, its default branch is main, and its rulesets
