@@ -25,17 +25,26 @@ func runRepo(ctx context.Context, args []string, getenv func(string) string, con
 	// Caught, so that writing to a pipe someone closed (| head) is an error
 	// and not the end of the process, which would skip revoking the sign-in.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	// A closed terminal stops the command as Ctrl-C does, revoke included,
+	// unless nohup asked for it to go on.
+	if !signal.Ignored(syscall.SIGHUP) {
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, syscall.SIGHUP)
+		defer stop()
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "add":
 			return runRepoAdd(ctx, args[1:], getenv, configDir, stdout, stderr)
+		case "new":
+			return runRepoNew(ctx, args[1:], getenv, configDir, stdout, stderr)
 		case "doctor":
 			return runDoctor(ctx, args[1:], getenv, configDir, stdout, stderr)
 		case "org-setup":
 			return runOrgSetup(ctx, args[1:], getenv, configDir, stdout, stderr)
 		}
 	}
-	_, _ = fmt.Fprintln(stderr, "usage: chuck repo add [flags] owner/repo\n       chuck repo doctor [flags] owner/repo\n       chuck repo org-setup [flags] org")
+	_, _ = fmt.Fprintln(stderr, "usage: chuck repo add [flags] owner/repo\n       chuck repo new [flags] owner/name\n       chuck repo doctor [flags] owner/repo\n       chuck repo org-setup [flags] org")
 	return 2
 }
 

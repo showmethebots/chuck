@@ -103,8 +103,12 @@ func AgentFiles(o Options) ([]File, error) {
 		control = fmt.Sprintf("every merge is %s's", owner)
 	}
 
+	wrote := "`chuck repo add`"
+	if o.New {
+		wrote = "`chuck repo new`"
+	}
 	agents := "# Agent rules\n\n" +
-		"Rules for agents working in this repo. `chuck repo add` wrote the first\n" +
+		"Rules for agents working in this repo. " + wrote + " wrote the first\n" +
 		"ones from the setup's settings. Add a rule when a change makes it true.\n\n" +
 		"## Checks\n\n" +
 		"This must pass before a push, and CI runs it in the `" + CIJob + "` job:\n\n" +
@@ -122,7 +126,7 @@ func AgentFiles(o Options) ([]File, error) {
 	}
 
 	profile := "# Project profile\n\n" +
-		"What the shared skills know about this repo. `chuck repo add` wrote it\n" +
+		"What the shared skills know about this repo. " + wrote + " wrote it\n" +
 		"from the setup's settings, without reading the code: run the\n" +
 		"`profile-refresh` skill to fill it from the repo.\n\n" +
 		"## Rules source\n\n" +

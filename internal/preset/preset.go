@@ -156,6 +156,8 @@ type Options struct {
 	// Repo ("owner/name") and Visibility, when known, go into the project
 	// profile (AgentFiles).
 	Repo, Visibility string
+	// New says the repo is being created, by `chuck repo new`.
+	New bool
 }
 
 // File is one file a preset writes.

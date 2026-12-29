@@ -28,9 +28,10 @@ never over a commit someone else added to it. After the merge there is nothing
 left, and doctor's table is of the repo as set up.
 `
 
-// addFlags names the flag behind each setting repoadd.Settings.Check can
+// addFlags names the flag behind each setting repoadd.Settings.CheckNew can
 // reject, in the order the problems print.
 var addFlags = []struct{ field, flag string }{
+	{repoadd.FieldName, "owner/name"},
 	{repoadd.FieldStack, "--stack"},
 	{repoadd.FieldTest, "--test"},
 	{repoadd.FieldBuilder, "--builder"},
@@ -69,14 +70,14 @@ func (r *repeated) Set(v string) error {
 	return nil
 }
 
-func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, configDir string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("chuck repo add", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() { _, _ = fmt.Fprint(stderr, repoAddUsage); fs.PrintDefaults() }
+// settingFlags defines the flags of a repo's settings, which add and new
+// share, and returns the settings once fs is parsed. stackDefault says what
+// happens without --stack.
+func settingFlags(fs *flag.FlagSet, stackDefault string) func() repoadd.Settings {
 	s := repoadd.Defaults()
 	var builder oneBuilder
 	var risk repeated
-	stack := fs.String("stack", "", "stack preset: node, go or static (default: guessed from the repo's files)")
+	stack := fs.String("stack", "", "stack preset: node, go or static ("+stackDefault+")")
 	fs.StringVar(&s.Test, "test", "", "CI test command (default: the stack's)")
 	fs.Var(&builder, "builder", "the builder that staffs the repo, from config/chuck.yaml (default: none)")
 	fs.StringVar(&s.Gate, "gate", s.Gate, "who merges: chuck or owner")
@@ -86,6 +87,27 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 	fs.StringVar(&s.Model, "model", s.Model, "model for every other stage")
 	fs.IntVar(&s.WIP, "wip", s.WIP, "issues in progress at once")
 	fs.IntVar(&s.StaleHours, "stale", s.StaleHours, "hours before an idle item is stale")
+	return func() repoadd.Settings {
+		s.Stack, s.Builder, s.Risk = preset.Stack(*stack), builder.name, risk
+		return s
+	}
+}
+
+// badFlags prints every problem under its flag, and whether there was one.
+func badFlags(stderr io.Writer, cmd string, problems repoadd.Problems) bool {
+	for _, f := range addFlags {
+		if why, ok := problems[f.field]; ok {
+			_, _ = fmt.Fprintf(stderr, "%s: %s: %s\n", cmd, f.flag, why)
+		}
+	}
+	return len(problems) > 0
+}
+
+func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, configDir string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("chuck repo add", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprint(stderr, repoAddUsage); fs.PrintDefaults() }
+	settings := settingFlags(fs, "guessed from the repo's files")
 	apply := fs.Bool("apply", false, "make the changes and open the setup pull request")
 	appID := fs.Int64("chuck-app-id", 0, "id of chuck's App, for doctor (default: from config/chuck.yaml, resolved from the environment)")
 	if err := fs.Parse(args); err != nil {
@@ -101,18 +123,13 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 		_, _ = fmt.Fprintf(stderr, "chuck repo add: "+format+"\n", a...)
 		return 1
 	}
-	s.Stack, s.Builder, s.Risk = preset.Stack(*stack), builder.name, risk
+	s := settings()
 	cfg, err := checkConfigDir(configDir)
 	if err != nil {
 		return fail("invalid config in %s:\n%v", configDir, err)
 	}
 	// Everything wrong with the flags, before anyone signs in.
-	if problems := s.Check(cfg); len(problems) > 0 {
-		for _, f := range addFlags {
-			if why, ok := problems[f.field]; ok {
-				_, _ = fmt.Fprintf(stderr, "chuck repo add: %s: %s\n", f.flag, why)
-			}
-		}
+	if badFlags(stderr, "chuck repo add", s.Check(cfg)) {
 		return 2
 	}
 	if *appID == 0 {

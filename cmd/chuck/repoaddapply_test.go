@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -44,8 +46,11 @@ func revokedLast(t *testing.T, calls []string) {
 // adds each request to calls.
 func setupServer(t *testing.T, repo http.Handler, token string, calls *[]string) *httptest.Server {
 	t.Helper()
+	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		*calls = append(*calls, r.Method+" "+r.URL.Path)
+		mu.Unlock()
 		switch r.URL.Path {
 		case "/login/device/code":
 			_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "d", "user_code": "AB-CD", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 1})
@@ -61,8 +66,13 @@ func setupServer(t *testing.T, repo http.Handler, token string, calls *[]string)
 	return srv
 }
 
-// applyAt runs the command against the GitHub at url.
+// applyAt runs chuck repo add --apply on acme/app against the GitHub at url.
 func applyAt(url string, args []string, stdout, stderr io.Writer) int {
+	return repoAt(url, append(append([]string{"add", "--apply"}, args...), "acme/app"), stdout, stderr)
+}
+
+// repoAt runs chuck repo with args against the GitHub at url.
+func repoAt(url string, args []string, stdout, stderr io.Writer) int {
 	old := newSetupApp
 	defer func() { newSetupApp = old }()
 	newSetupApp = func(c config.SetupApp) *setupapp.App {
@@ -70,7 +80,7 @@ func applyAt(url string, args []string, stdout, stderr io.Writer) int {
 			Sleep: func(context.Context, time.Duration) error { return nil }}
 	}
 	env := map[string]string{"CHUCK_SETUP_CLIENT_ID": "id", "CHUCK_SETUP_CLIENT_SECRET": "s"}
-	return runRepo(context.Background(), append(append([]string{"add", "--apply"}, args...), "acme/app"),
+	return runRepo(context.Background(), args,
 		func(k string) string { return env[k] }, "../../config", stdout, stderr)
 }
 
@@ -263,10 +273,40 @@ func TestRepoAddApplyClosedOutput(t *testing.T) {
 	if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), "the output was cut off") {
 		t.Errorf("%v: %s", err, stderr.String())
 	}
+	srv.Close()
 	revokedLast(t, calls)
 	if len(repo.Writes) != 0 {
 		t.Errorf("applied a plan nobody saw: %q", repo.Writes)
 	}
+}
+
+// Closing the terminal stops the command, and still revokes the sign-in.
+func TestRepoAddApplyHangup(t *testing.T) {
+	if url := os.Getenv("CHUCK_TEST_HANGUP_URL"); url != "" {
+		os.Exit(applyAt(url, nil, os.Stdout, os.Stderr))
+	}
+	reached := make(chan struct{})
+	var once sync.Once
+	var calls []string
+	// GitHub answers no read, so the hangup finds the command waiting.
+	srv := setupServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(reached) })
+		<-r.Context().Done()
+	}), "ann", &calls)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRepoAddApplyHangup$")
+	cmd.Env = append(os.Environ(), "CHUCK_TEST_HANGUP_URL="+srv.URL)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	<-reached
+	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Errorf("%v", err)
+	}
+	srv.Close()
+	revokedLast(t, calls)
 }
 
 // A setup pull request someone closed is opened again from the same branch.

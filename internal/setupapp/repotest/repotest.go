@@ -1,6 +1,6 @@
-// Package repotest is a fake of the parts of GitHub that setting up an
-// existing repo reads and writes, for tests of the dashboard's Apply and of
-// `chuck repo add --apply`.
+// Package repotest is a fake of the parts of GitHub that setting up a repo
+// reads and writes, for tests of the dashboard's Apply, `chuck repo add` and
+// `chuck repo new`.
 package repotest
 
 import (
@@ -24,11 +24,19 @@ type Commit struct {
 }
 
 // Repo is acme/app as far as an apply reads and writes it. It serves the
-// paths under /repos/acme/app.
+// paths under /repos/acme/app, and acme's merge-gate property.
 type Repo struct {
-	mu        sync.Mutex
-	Labels    map[string]int64
-	AutoMerge bool
+	mu sync.Mutex
+	// Missing is a repo GitHub does not show. One that is there but has no
+	// Commits is empty.
+	Missing bool
+	// Visibility is private or public.
+	Visibility string
+	// GateValues is what acme's merge-gate property allows; nil is an org
+	// without the property.
+	GateValues []string
+	Labels     map[string]int64
+	AutoMerge  bool
 	// NoAutoMerge is a plan on which GitHub ignores the setting.
 	NoAutoMerge bool
 	Gate        string
@@ -48,12 +56,18 @@ type Repo struct {
 
 // New is a repo with a README, a CODEOWNERS and nothing of chuck's.
 func New() *Repo {
-	f := &Repo{
+	f := Empty()
+	f.Push("main", map[string]string{"README.md": "hi\n", ".github/CODEOWNERS": "* @someone\n"})
+	return f
+}
+
+// Empty is a private repo with no commit.
+func Empty() *Repo {
+	return &Repo{
+		Visibility: "private", GateValues: []string{"owner", "chuck"},
 		Labels: map[string]int64{"bug": 1}, Trees: map[string]map[string]string{},
 		Commits: map[string]Commit{}, Refs: map[string]string{}, Fail: map[string]int{},
 	}
-	f.Push("main", map[string]string{"README.md": "hi\n", ".github/CODEOWNERS": "* @someone\n"})
-	return f
 }
 
 func sha(v any) string {
@@ -129,8 +143,12 @@ func (f *Repo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		reply(map[string]string{"message": "refused by the fake"})
 	}
+	if r.URL.Path == "/orgs/acme/properties/schema/merge-gate" && f.GateValues != nil {
+		reply(map[string]any{"value_type": "single_select", "allowed_values": f.GateValues})
+		return
+	}
 	path, ok := strings.CutPrefix(r.URL.Path, "/repos/acme/app")
-	if !ok {
+	if !ok || f.Missing {
 		refuse(http.StatusNotFound)
 		return
 	}
@@ -158,10 +176,16 @@ func (f *Repo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && path == "":
-		reply(map[string]any{"default_branch": "main", "allow_auto_merge": f.AutoMerge, "owner": map[string]string{"type": "Organization"}})
+		reply(map[string]any{"default_branch": "main", "allow_auto_merge": f.AutoMerge, "visibility": f.Visibility, "owner": map[string]string{"type": "Organization"}})
 	case r.Method == http.MethodPatch && path == "":
 		f.AutoMerge = in.AllowMerge && !f.NoAutoMerge
 		reply(map[string]any{"allow_auto_merge": f.AutoMerge})
+	case r.Method == http.MethodGet && path == "/commits":
+		if len(f.Commits) == 0 {
+			refuse(http.StatusConflict)
+			return
+		}
+		reply([]map[string]string{{"sha": f.Refs["main"]}})
 	case r.Method == http.MethodGet && path == "/properties/values":
 		out := []map[string]string{}
 		if f.Gate != "" {

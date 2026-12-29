@@ -110,8 +110,8 @@ uses it only as the person who asks, with their user access token, which is
 held in memory for one apply and revoked when the apply ends. chuck never
 holds a private key for it. The Set up page's **Apply**, `chuck repo add
 --apply` and `chuck repo org-setup --apply` (below) are what write with it. The
-Repos page's Refresh, the Set up form's Show plan and both commands without
-`--apply` only read.
+Repos page's Refresh, the Set up form's Show plan, `chuck repo new` and the
+other two commands without `--apply` only read.
 
 **Refresh** on `/repos` signs you in to it (a step-up like an approval's),
 reads every repo it can see for you, and revokes the sign-in. Each repo shows
@@ -205,6 +205,20 @@ and prints every other file in full. It also adds `AGENTS.md`, `CLAUDE.md`
 and `.claude/project-profile.md`, written from the settings alone; one the
 repo already has is listed as kept and left alone.
 
+### Plan a new repo from the CLI
+
+```sh
+chuck repo new --stack go --builder tinker org/name
+```
+
+It signs you in the same way and prints what creating the repo would do: the
+repo (private, or public with `--public`), its settings, its labels, and every
+file of the one seed commit its `main` would start with, the skill files by
+name. It creates nothing; `--apply` is not built yet (#145). The flags are those
+of `chuck repo add`, but `--stack` is required, since there are no files to
+guess from. It refuses a repo that has commits already, and an org whose
+one-time setup (below) has not been run.
+
 ### Set up the org
 
 Once per organization, as an owner, with `CHUCK_SETUP_CLIENT_ID`,
@@ -237,7 +251,7 @@ merge a pull request past it; `doctor` accepts that one bypass.
 ## Layout
 
 ```text
-cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96), `repo add` (plan a repo's setup or, with `--apply`, make it; #115), `repo org-setup` (one-time org gates; #114)
+cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96), `repo add` (plan a repo's setup or, with `--apply`, make it; #115), `repo new` (plan a new repo, creates nothing; #144), `repo org-setup` (one-time org gates; #114)
 cmd/chuck-worker/   the worker image's entrypoint: spec, token, clone, claude, verdict
 agentskills.go      embeds `.claude/skills`, which `repo add` copies into a repo
 internal/config/    config/chuck.yaml and per-repo .claude/loop.json: strict decoding, validation
@@ -250,7 +264,7 @@ internal/powers/    the powers check, in shadow: what a PR can newly do, and whe
 internal/warden/    the warden, in shadow: whether a change to the kernel weakens a check; rules, the reviewer's prompt, the verdict (#200)
 internal/wardenproc/ runs the warden's rules in a process of their own, with no secrets and a memory and time limit
 internal/openai/    the one OpenAI call chuck makes: the warden's review
-internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114), and `repoadd`, which plans and applies a repo's setup (#115)
+internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114), and `repoadd`, which plans and applies a repo's setup (#115) and plans a new repo (#144)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)

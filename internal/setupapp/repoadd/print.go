@@ -20,6 +20,12 @@ func (p *Plan) Print(w io.Writer) {
 	say("Plan for %s/%s", p.Owner, p.Repo)
 	say("Stack: %s (%s)", p.Stack, from)
 	say("")
+	switch {
+	case p.New && p.Exists:
+		say("Repo: already there, %s, with no commits", p.Visibility)
+	case p.New:
+		say("Repo to create: %s, default branch %s", p.Visibility, p.Branch)
+	}
 	if len(p.Labels) == 0 {
 		say("Labels to make: none")
 	} else {
@@ -37,7 +43,9 @@ func (p *Plan) Print(w io.Writer) {
 	if before == "" {
 		before = "not set"
 	}
-	if p.GateBefore == p.GateAfter {
+	if p.New && !p.Exists {
+		say("merge-gate: set to %s", p.GateAfter)
+	} else if p.GateBefore == p.GateAfter {
 		say("merge-gate: %s (no change)", p.GateAfter)
 	} else {
 		say("merge-gate: %s -> %s", before, p.GateAfter)
@@ -49,7 +57,11 @@ func (p *Plan) Print(w io.Writer) {
 		say("Setup pull request: none, no file differs")
 		return
 	}
-	say("Setup pull request: %q into %s", p.Title, p.Branch)
+	if p.New {
+		say("Seed commit: %q, one commit pushed straight to %s, with no pull request", p.Title, p.Branch)
+	} else {
+		say("Setup pull request: %q into %s", p.Title, p.Branch)
+	}
 	state := func(f File) string {
 		if f.Exists {
 			return "replaces the repo's"
