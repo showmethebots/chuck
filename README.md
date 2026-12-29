@@ -150,8 +150,8 @@ Create and install it once, as an owner of the organization:
 with the settings of a repo's setup: stack, CI test command, builder, who
 merges, extra risk paths, deploy and e2e (refused for now), the two models,
 WIP limit and stale hours. **Show plan** takes the same kind of sign-in as
-Refresh, reads the repo, revokes the sign-in, and shows each file as a diff,
-the labels to make, the `merge-gate` value before and after, whether Allow
+Refresh, reads the repo, revokes the sign-in, and shows each file as a diff
+(the skill files by path only), the labels to make, the `merge-gate` value before and after, whether Allow
 auto-merge will be turned on and the title of the setup pull request. It
 writes nothing to GitHub. CODEOWNERS names `code_owner` from
 `config/chuck.yaml`. The plan is held in memory, so a restart forgets it.
@@ -178,11 +178,18 @@ chuck repo add --builder tinker --risk 'billing/**' owner/repo
 With `CHUCK_SETUP_CLIENT_ID` and `CHUCK_SETUP_CLIENT_SECRET` set, it signs a
 repo admin in to `chuck-setup` by device code, prints `chuck repo doctor`'s
 table for the repo as it is, then every change a setup would make (the labels,
-Allow auto-merge, `merge-gate`, and the full `ci.yml`, `loop.json` and
-CODEOWNERS), and revokes the sign-in. It is the engine behind the Set up
+Allow auto-merge, `merge-gate`, and the setup pull request's files), and
+revokes the sign-in. It is the engine behind the Set up
 page, with the same settings as flags: `--stack`, `--test`, `--builder`,
 `--gate`, `--risk` (repeatable), `--model-intake`, `--model`, `--wip` and
 `--stale`. `--deploy` is refused, and `--apply` is not built yet (#149).
+
+The setup pull request holds `ci.yml`, `loop.json`, CODEOWNERS and the
+skills chuck vendors for itself (`.claude/skills/` and `.claude/skills.json`,
+embedded in the binary, so at chuck's own pin). The CLI names the skill files
+and prints every other file in full. It also adds `AGENTS.md`, `CLAUDE.md`
+and `.claude/project-profile.md`, written from the settings alone; one the
+repo already has is listed as kept and left alone.
 
 ### Set up the org
 
@@ -218,6 +225,7 @@ merge a pull request past it; `doctor` accepts that one bypass.
 ```text
 cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96), `repo add` (plan a repo's setup, changes nothing; #115), `repo org-setup` (one-time org gates; #114)
 cmd/chuck-worker/   the worker image's entrypoint: spec, token, clone, claude, verdict
+agentskills.go      embeds `.claude/skills`, which `repo add` copies into a repo
 internal/config/    config/chuck.yaml and per-repo .claude/loop.json: strict decoding, validation
 internal/doctor/    `chuck repo doctor`: the read-only readiness checks, one row each, through a Reader (gh, or a chuck-setup sign-in: the Repos page's Refresh, `repo add`)
 internal/loop/      the pure Transition function, stage prompts and verdict schemas
@@ -233,7 +241,7 @@ internal/web/       HTTP server: /healthz, the webhook mount, the worker run API
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)
 internal/e2e/       the end-to-end loop test, behind the `e2e` build tag (`make e2e`)
-internal/preset/    stack presets (node, go, static): the CI workflow, loop.json and CODEOWNERS for a repo; no command writes them yet (#115)
+internal/preset/    stack presets (node, go, static): the CI workflow, loop.json, CODEOWNERS and agent files for a repo (#115)
 config/             chuck.yaml (chuck-wide, changed by PR) and loop.schema.json (for consumers)
 deploy/             fly.toml, Litestream config, entrypoint, worker image, restore check
 docs/               human steps, specs and plans

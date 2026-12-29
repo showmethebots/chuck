@@ -7,6 +7,10 @@ ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+# The skills `chuck repo add` copies into a repo are embedded from here.
+COPY agentskills.go ./
+COPY .claude/skills.json ./.claude/skills.json
+COPY .claude/skills ./.claude/skills
 COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH \

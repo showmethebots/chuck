@@ -134,6 +134,9 @@ type File struct {
 	// Exists says the repo has the file now, holding Old.
 	Exists   bool
 	Old, New string
+	// Vendored says the file is one of the skills, as chuck vendors them,
+	// which a plan names without showing.
+	Vendored bool
 }
 
 // Plan is everything an apply would change.
@@ -142,6 +145,10 @@ type Plan struct {
 	Branch      string
 	Stack       preset.Stack
 	Files       []File
+	// Kept is the repo's own agent files, which a setup leaves alone.
+	Kept []string
+	// SkillsVersion is the agent-skills version of the vendored files.
+	SkillsVersion string
 	// Labels are the labels to be made.
 	Labels []string
 	// GateBefore is "" when the repo has no merge-gate value.
@@ -228,6 +235,7 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 	var r struct {
 		DefaultBranch string `json:"default_branch"`
+		Visibility    string `json:"visibility"`
 		// Nil when the person may not see the repo's settings.
 		AllowAutoMerge *bool `json:"allow_auto_merge"`
 		Owner          struct {
@@ -328,6 +336,7 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 		Stack: out.Stack, DefaultBranch: r.DefaultBranch, CodeOwner: c.CodeOwner, Gate: gate,
 		Test: s.Test, Risk: out.settings.Risk, Builder: s.Builder, IntakeModel: s.IntakeModel, Model: s.Model,
 		WIP: s.WIP, StaleHours: s.StaleHours, Labels: pins,
+		Repo: owner + "/" + repo, Visibility: r.Visibility,
 	}
 	files, err := preset.Files(out.options)
 	// Files reads nothing, so what it rejects is no failed read.
@@ -335,16 +344,104 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 		return nil, refuse("%v", err)
 	}
 	for _, f := range files {
-		old, exists, err := readFile(ctx, rd, base, f.Path, r.DefaultBranch)
-		if err != nil {
+		if err := out.add(ctx, rd, base, f, false); err != nil {
 			return nil, err
 		}
-		if exists && old == string(f.Data) {
-			continue
-		}
-		out.Files = append(out.Files, File{Path: f.Path, Exists: exists, Old: old, New: string(f.Data)})
+	}
+	if err := out.addSkills(ctx, rd, base); err != nil {
+		return nil, err
+	}
+	if err := out.addAgentFiles(ctx, rd, base); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// add puts f in the plan unless the repo has it already.
+func (p *Plan) add(ctx context.Context, rd doctor.Reader, base string, f preset.File, vendored bool) error {
+	old, exists, err := readFile(ctx, rd, base, f.Path, p.Branch)
+	if err != nil {
+		return err
+	}
+	if exists && old == string(f.Data) {
+		return nil
+	}
+	p.Files = append(p.Files, File{Path: f.Path, Exists: exists, Old: old, New: string(f.Data), Vendored: vendored})
+	return nil
+}
+
+// addSkills plans the lock and every skill file that differs from chuck's.
+func (p *Plan) addSkills(ctx context.Context, rd doctor.Reader, base string) error {
+	version, files, err := preset.Skills()
+	if err != nil {
+		return refuse("%v", err)
+	}
+	p.SkillsVersion = version
+
+	// One listing says which skills the repo has, so a repo with none is
+	// not read file by file.
+	var dir []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	if err := get(ctx, rd, base+"/contents/"+preset.SkillsDir+"?ref="+url.QueryEscape(p.Branch), &dir); err != nil && !notFound(err) {
+		// A file or a symlink answers with an object.
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) && te.Value == "object" {
+			return refuse("%s is not a directory, so the skills cannot be written there", preset.SkillsDir)
+		}
+		return err
+	}
+	have := map[string]string{}
+	for _, e := range dir {
+		have[e.Name] = e.Type
+	}
+
+	for _, f := range files {
+		name, under := strings.CutPrefix(f.Path, preset.SkillsDir+"/")
+		if !under {
+			// The lock: its hashes are what say which files these are.
+			if err := p.add(ctx, rd, base, f, false); err != nil {
+				return err
+			}
+			continue
+		}
+		skill, _, _ := strings.Cut(name, "/")
+		switch kind, ok := have[skill]; {
+		case !ok:
+			p.Files = append(p.Files, File{Path: f.Path, New: string(f.Data), Vendored: true})
+		case kind != "dir":
+			// Writing under a symlink would replace it.
+			return refuse("%s/%s is not a directory, so the skill cannot be written there", preset.SkillsDir, skill)
+		default:
+			if err := p.add(ctx, rd, base, f, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// addAgentFiles plans each agent file the repo lacks. One it has holds the
+// repo's own rules, so it is kept whatever it holds.
+func (p *Plan) addAgentFiles(ctx context.Context, rd doctor.Reader, base string) error {
+	files, err := preset.AgentFiles(p.options)
+	if err != nil {
+		return refuse("%v", err)
+	}
+	for _, f := range files {
+		// Only whether it is there: a symlink answers in another shape.
+		_, err := rd.Get(ctx, base+"/contents/"+f.Path+"?ref="+url.QueryEscape(p.Branch))
+		switch {
+		case err == nil:
+			p.Kept = append(p.Kept, f.Path)
+		case notFound(err):
+			p.Files = append(p.Files, File{Path: f.Path, New: string(f.Data)})
+		default:
+			return err
+		}
+	}
+	return nil
 }
 
 // readFile reads a file on branch; exists is false when the repo has none.

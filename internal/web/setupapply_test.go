@@ -20,6 +20,7 @@ import (
 
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/doctor"
+	"github.com/showmethebots/chuck/internal/preset"
 	"github.com/showmethebots/chuck/internal/setupapp"
 )
 
@@ -322,8 +323,25 @@ func TestSetupApply(t *testing.T) {
 		}
 	}
 	slices.Sort(changed)
-	if want := []string{".claude/loop.json", ".github/CODEOWNERS", ".github/workflows/ci.yml"}; !slices.Equal(changed, want) {
+	_, skills, err := preset.Skills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".claude/loop.json", ".claude/project-profile.md", ".github/CODEOWNERS", ".github/workflows/ci.yml", "AGENTS.md", "CLAUDE.md"}
+	for _, s := range skills {
+		want = append(want, s.Path)
+		if got[s.Path] != string(s.Data) {
+			t.Errorf("%s is not as chuck vendors it", s.Path)
+		}
+	}
+	slices.Sort(want)
+	if !slices.Equal(changed, want) {
 		t.Errorf("changed %q", changed)
+	}
+	// The page names the skill files without showing them.
+	wants(t, plan, "<h3>Vendored skills</h3>", `<li><span class="mono">.claude/skills/pr-review/SKILL.md</span> (new file)</li>`)
+	if strings.Contains(plan, `<h3><span class="mono">.claude/skills/pr-review/`) {
+		t.Error("the plan page shows a skill file")
 	}
 	loop, err := config.ParseLoop([]byte(got[".claude/loop.json"]))
 	if err != nil {
