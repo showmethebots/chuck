@@ -41,7 +41,7 @@ import (
 // logged, so a repo's real hosts can be collected before the list is
 // enforced. Each refusal goes to the log tail posted with the verdict
 // and, for validate, to evidence/egress.log. The address check is not
-// report-only: a refused address answers 502.
+// report-only: a refused address answers 502, and is logged as refused.
 //
 // On error nothing started outlives the call, though the privileges may
 // already be dropped; Run then posts an error verdict without starting

@@ -325,6 +325,12 @@ func confinePublicChuck(t *testing.T, c *confined) {
 		t.Error("connecting to the socket did not fail with Permission denied")
 	}
 	c.checkRefused(t, out, privateHosts)
+	// The log says so, for a host on the allowlist and one off it.
+	for _, want := range []string{"GET a10.test", "CONNECT a10.test", "GET 10.0.0.1", "GET ownpublic.test"} {
+		if !strings.Contains(tail, "egress: refused "+want+":"+c.port+": no permitted address\n") {
+			t.Errorf("log tail does not say %s was refused", want)
+		}
+	}
 	if !strings.Contains(out, "CONNECT tunnel failed, response 502") {
 		t.Error("CONNECT to a private address was not refused")
 	}

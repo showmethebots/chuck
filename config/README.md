@@ -81,7 +81,9 @@ host there and receive a worker's tokens. A wildcard one level up, such as
 (`anyone.s3.amazonaws.com` stays refused at the proxy). List those hosts exactly
 (`d111111abcdef8.cloudfront.net`). Every entry, wildcards included, is a
 place a prompt-injected worker can send what it holds, so approve each one
-as such. chuck serves the run's whole list to the worker in its
+as such. A host whose addresses are all private, or the worker Machine's
+own, is refused even when it is listed or is the `dev_url` host (#68).
+chuck serves the run's whole list to the worker in its
 spec (#62). Because `loop.json` is a risk path, a repo cannot widen its
 own list without a human approving the change.
 
