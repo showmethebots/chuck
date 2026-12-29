@@ -20,7 +20,7 @@ func TestApprovalKeepsTheBodyThroughStartNext(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			in := dash(ActionApprove, nil)
 			in.Facts = Facts{ActiveCount: c.active, ApprovalBody: &body,
-				BuilderPermissions: map[string]string{"tinker": ""}}
+				BuilderPermissions: map[string]string{"tinker": ""}, Doctor: &DoctorResult{}}
 			res := Transition(issue(12, StateAwaitingApproval), repo,
 				loopCfg(func(cfg *config.Loop) { cfg.WIPLimit = 1 }), in, now)
 			if len(res.Changes) != 1 || res.Changes[0].To != c.to || res.Changes[0].Criteria != &body {

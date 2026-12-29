@@ -92,6 +92,16 @@ delete it rather than rewrite it.
   confidence. The risk-path hold matters because a consumer repo's
   `CODEOWNERS` covers only `.claude/**` and `.github/**`: it is what keeps
   a worker's verdict from merging a migration or a dependency change.
+- **chuck assigns only in a repo where no doctor check misses (#168).**
+  `loop.startNext` gives a ready issue to a builder only with a
+  `Facts.Doctor` that has no miss; none at all (doctor did not run or did
+  not finish) assigns nothing. A miss holds the issue in `ready` and changes
+  nothing else: work already given out keeps its state. A read that fails is
+  a miss. The one exception is `doctor.NotChecked`, only for the secrets, the
+  default token scope and a hidden bypass list, and only when GitHub's own
+  words say chuck's App lacks the permission (`engine.noPermission`): it is
+  never shown as a pass and holds nothing. A `self_start` builder's PR is
+  not an assignment and does not wait on it.
 - **State is committed before effects.** `internal/engine` writes every
   change and its transition row in one transaction before any GitHub
   call, with the effects on the row as pending, then runs them in order

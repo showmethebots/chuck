@@ -127,6 +127,9 @@ type flowRow struct {
 	Note  string
 	Since time.Time
 	Run   int64 // an open run, linked when set
+	// Doctor says a check doctor misses holds this issue from a builder
+	// (#168); the repo's page says which.
+	Doctor bool
 }
 
 type flowGroup struct {
@@ -302,6 +305,10 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 			covered[x.Number] = true
 		}
 	}
+	doctorHeld, err := p.doctorHolds(ctx, rp, items)
+	if err != nil {
+		return err
+	}
 	for _, it := range items {
 		st := loop.State(it.State)
 		if st.Terminal() {
@@ -334,6 +341,7 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 					continue
 				}
 				row := flowRow{Repo: rp, Item: it, Title: titleOf(it, byNumber), Since: it.StateSince, Note: string(st)}
+				row.Doctor = doctorHeld && st == loop.StateReady
 				if run := openByItem[it.ID]; run != nil {
 					row.Run = run.ID
 					row.Note = run.Stage + " run"

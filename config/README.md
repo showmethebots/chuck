@@ -12,8 +12,9 @@ chuck-wide configuration, changed only by pull request.
   `oauth_client_secret` and `setup_app.client_secret` may only be
   references. `code_owner` (required) is the GitHub login or `org/team`,
   without the `@`, that every repo's CODEOWNERS must name: a repo's setup
-  writes it (#115), and `chuck repo doctor` checks it unless `--code-owner`
-  says otherwise (#167).
+  writes it (#115), `chuck repo doctor` checks it unless `--code-owner`
+  says otherwise (#167), and chuck assigns no work in a repo that names
+  another (#168).
   `warden` names the OpenAI model that reviews kernel changes in shadow
   (#200), its reasoning `effort`, its price per million tokens and
   `monthly_usd`, a cap of its own apart from `spend`. The key is not here:
@@ -125,8 +126,11 @@ entry).
 The repo's `loop.json` must also name the builder, and its App must pass the permission check, or the PR is not taken.
 A self-started issue needs `AC-n` lines in a repo that validates; in a merge-only repo it needs none.
 In a repo with no builders, approved issues wait in `unstaffed` until one
-is named. Otherwise chuck assigns each ready issue, of the builders whose
-App permissions it has checked and passed, the one with the fewest active
+is named. Otherwise chuck first runs `chuck repo doctor`'s checks on the
+repo itself (#168), with `code_owner` above as the owner CODEOWNERS must
+name: while one misses, approved issues wait in `ready` and the repo's page
+on the dashboard says what to fix. Then it assigns each ready issue, of the
+builders whose App permissions it has checked and passed, the one with the fewest active
 items; when none passes, the issue escalates with each builder's reason.
 chuck reads them from GitHub's App endpoint, using the login of
 `bot_id`, with its own installation token (an App chuck cannot see is a

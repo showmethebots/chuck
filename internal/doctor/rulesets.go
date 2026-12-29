@@ -274,7 +274,7 @@ func (r *run) checkGateBypass(c string) {
 	case len(listed) > 0:
 		r.add(c, Review, detail, FixAdmin)
 	case len(hidden) > 0:
-		r.add(c, Review, "GitHub hides the bypass list from a caller without write access to the ruleset: "+strings.Join(hidden, ", "), FixAdmin)
+		r.hiddenBypass(c, hidden)
 	default:
 		r.pass(c, admins)
 	}
@@ -496,7 +496,7 @@ func (r *run) checkBypass(unknown string) {
 	case unknown != "":
 		r.add(c, Review, unknown, FixWriter)
 	case len(hidden) > 0:
-		r.add(c, Review, "GitHub hides the bypass list from a caller without write access to the ruleset: "+strings.Join(hidden, ", "), FixAdmin)
+		r.hiddenBypass(c, hidden)
 	default:
 		r.pass(c, "no active ruleset a builder App can bypass")
 	}

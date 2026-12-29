@@ -401,7 +401,8 @@ setup App") is apart from these: it asks for write access to repository
 administration, contents, workflows, issues, pull requests, repository
 custom properties and organization administration, and admin on organization
 custom properties, and for read access to Actions, environments and secret
-names (doctor's secrets check, #140)
+names (doctor's secrets check, #140; chuck's own App has none of those, so the
+doctor it runs before assigning work calls them "not checked", #168)
 (`internal/setupapp/manifest.json`); chuck acts with it only through a person's user access token,
 and chuck holds its client id and client secret but no private key.
 Deploys authenticate to Fly with an app-scoped `FLY_API_TOKEN` deploy

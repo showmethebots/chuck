@@ -51,6 +51,7 @@ type PageStore interface {
 	ItemByNumber(ctx context.Context, repoID int64, kind string, number int) (memory.Item, error)
 	InsertAnswer(ctx context.Context, a memory.Answer, at time.Time) error
 	Tryouts(ctx context.Context, repoID int64) (map[int64]memory.Tryout, error)
+	DoctorOf(ctx context.Context, repoID int64) (memory.Doctor, bool, error)
 	LatestPowers(ctx context.Context, itemID int64) (memory.Powers, bool, error)
 	LatestWarden(ctx context.Context, itemID int64) (memory.Warden, bool, error)
 	WardenSpend(ctx context.Context, since time.Time) (float64, error)
@@ -472,8 +473,14 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 		}
 		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, row)
 	}
+	checked, err := p.doctorOf(r.Context(), rp, items)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
-		"Repo": rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
+		"Doctor": checked,
+		"Repo":   rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
 		"CanAct": canAct, "Refused": p.refusedNotice(r), "Outside": outside,
 		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }

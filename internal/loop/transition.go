@@ -183,10 +183,29 @@ func (t *txn) startNext() {
 		if t.active >= t.cfg.WIPLimit {
 			return
 		}
+		if why := t.doctorHold(); why != "" {
+			// Everything ready waits as it is; the next tick asks again.
+			if len(t.res.Changes) == 0 && r.Key() == t.item.Key() {
+				t.res.Reason = why
+			}
+			return
+		}
 		// An item already moved this round moves once; replace its change.
 		t.dropChange(r.Key())
 		t.assign(r)
 	}
+}
+
+// doctorHold says why the repo may not be given work now, or "" when
+// doctor ran and no check missed (#168).
+func (t *txn) doctorHold() string {
+	switch d := t.f.Doctor; {
+	case d == nil:
+		return "not assigned: doctor has not checked the repo"
+	case len(d.Misses) > 0:
+		return "not assigned: doctor misses " + strings.Join(d.Misses, ", ")
+	}
+	return ""
 }
 
 // assign gives a ready item a builder: of the builders whose permissions

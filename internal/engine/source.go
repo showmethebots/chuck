@@ -35,6 +35,8 @@ type RepoAPI interface {
 	MergeBase(ctx context.Context, base, head string) (string, error)
 	UserByID(ctx context.Context, id int64) (github.User, error)
 	AppBySlug(ctx context.Context, slug string) (github.AppInfo, error)
+	// Get is a plain read, for doctor (#168).
+	Get(ctx context.Context, path string) ([]byte, error)
 
 	AddLabel(ctx context.Context, number int, label string) error
 	CreateIssue(ctx context.Context, title, body string, labels []string) (github.Issue, error)

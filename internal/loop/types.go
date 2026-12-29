@@ -274,6 +274,11 @@ type DashboardInput struct {
 	RunID int64
 }
 
+// DoctorResult is what doctor (internal/doctor) said of a repo: the checks
+// that missed, by name. Rows to review, and rows chuck's App cannot read,
+// are not in it, since they hold no work.
+type DoctorResult struct{ Misses []string }
+
 // Facts are what the caller read from GitHub and the store for this input.
 type Facts struct {
 	// WIP. ActiveCount counts the items holding a WIP slot, the item
@@ -299,6 +304,9 @@ type Facts struct {
 	// builder whose permissions it has seen.
 	BuilderActive      map[string]int
 	BuilderPermissions map[string]string
+	// Doctor is what doctor said of the repo (#168); nil means it did not
+	// run for this input. chuck assigns nothing without one that has no miss.
+	Doctor *DoctorResult
 	// The linked item: the issue a PR serves, or the PR an in-pr issue
 	// follows.
 	Linked *Item

@@ -113,7 +113,8 @@ this list does not name, it is a decision for Clark.
   warden-check`, to read a kernel change with none of chuck's environment and a
   limit on memory and time, and a local worker in development
   (`CHUCK_WORKER_LOCAL_BIN`). `chuck repo doctor`, run by a person
-  on their own computer, reads through their `gh`. A worker starts git, the
+  on their own computer, reads through their `gh`; the daemon makes the same
+  checks through its own GitHub client. A worker starts git, the
   repo's `validate.setup` and Claude Code, all confined.
 - **Dependencies.** The modules listed, from the Go module proxy. Without a
   decision a change may only raise the version of a listed module in the root

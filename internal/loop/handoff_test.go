@@ -132,7 +132,7 @@ func TestHandoffKeepsWIP(t *testing.T) {
 	// item waiting behind it stays ready.
 	res := Transition(nil, builderRepo, loopCfg(), handoffInput("ready_for_review", nil, func(f *Facts) {
 		f.Ready = []Item{*issue(20, StateReady)}
-		f.BuilderPermissions = map[string]string{"tinker": ""}
+		f.BuilderPermissions, f.Doctor = map[string]string{"tinker": ""}, &DoctorResult{}
 	}), now)
 	for _, c := range res.Changes {
 		if c.Item.Number == 20 {

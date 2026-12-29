@@ -75,6 +75,11 @@ type Engine struct {
 	// Builders are config/chuck.yaml's builder Apps. A loop.json naming
 	// one not listed is invalid, and the repo is off until it is fixed.
 	Builders []config.Builder
+	// CodeOwner is config/chuck.yaml's code_owner, the login doctor holds a
+	// repo's CODEOWNERS to before chuck assigns work there (#168), and
+	// ChuckAppIDs chuck's App id by the lowercased owner it serves.
+	CodeOwner   string
+	ChuckAppIDs map[string]int64
 	// Tick is config/chuck.yaml's tick; Retention its webhook_retention.
 	Tick      time.Duration
 	Retention time.Duration
@@ -104,6 +109,8 @@ type Engine struct {
 	configSHA  map[int64]string
 	// builderChecks caches the builder permission check by bot id.
 	builderChecks map[int64]builderCheck
+	// doctorChecks is doctor's last result by repo id.
+	doctorChecks map[int64]doctorCheck
 	// sleepFn replaces the wait between builder read retries in tests.
 	sleepFn func(ctx context.Context, d time.Duration) error
 	// wardenOutside is, by item id, what the warden last read of a PR that
@@ -134,6 +141,7 @@ func (e *Engine) init() {
 		e.configs = map[int64]*config.Loop{}
 		e.configSHA = map[int64]string{}
 		e.wardenOutside = map[int64]string{}
+		e.doctorChecks = map[int64]doctorCheck{}
 		if e.Log == nil {
 			e.Log = slog.New(slog.DiscardHandler)
 		}

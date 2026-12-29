@@ -48,10 +48,13 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 	if f.OnDev, err = e.onDev(ctx, items, item); err != nil {
 		return f, nil, err
 	}
-	// Read only when an assignment could follow: a ready or unstaffed
-	// item, or an approval or re-queue that makes one ready.
-	if needsBuilderCheck(items) {
-		f.BuilderPermissions = e.builderPermissions(ctx, rc)
+	// Read only when an assignment could follow. The builders' permissions
+	// come after doctor passes: a repo it holds assigns no one, and a
+	// refusal read while it is held would outlive the fix in the cache.
+	if e.mayAssign(rc, items, item, f.ActiveCount) {
+		if f.Doctor = e.doctorResult(ctx, rc, false); f.Doctor != nil && len(f.Doctor.Misses) == 0 {
+			f.BuilderPermissions = e.builderPermissions(ctx, rc)
+		}
 	}
 	if item == nil {
 		return f, items, nil
@@ -125,13 +128,27 @@ func (e *Engine) onDev(ctx context.Context, items []memory.Item, item *memory.It
 	return nums, nil
 }
 
-// needsBuilderCheck says whether any item could be assigned a builder by
-// this input: one that is ready or unstaffed, or awaiting approval or
-// escalated (an approval or re-queue makes it ready).
-func needsBuilderCheck(items []memory.Item) bool {
+// mayAssign says whether this input could give an issue a builder: the
+// repo names one, a WIP slot is free or the input's own item could free
+// one, and an issue is ready or unstaffed, or the input's own item is
+// awaiting approval or escalated (an approval or re-queue makes it ready).
+// Were it ever wrong, nothing would be assigned until the next tick.
+func (e *Engine) mayAssign(rc *repoCtx, items []memory.Item, item *memory.Item, active int) bool {
+	if rc.cfg == nil || len(rc.cfg.Builders) == 0 {
+		return false
+	}
+	if active >= rc.cfg.WIPLimit && (item == nil || !loop.State(item.State).HoldsSlot()) {
+		return false
+	}
+	if item != nil {
+		switch loop.State(item.State) {
+		case loop.StateAwaitingApproval, loop.StateNeedsHuman:
+			return true
+		}
+	}
 	for i := range items {
 		switch loop.State(items[i].State) {
-		case loop.StateReady, loop.StateUnstaffed, loop.StateAwaitingApproval, loop.StateNeedsHuman:
+		case loop.StateReady, loop.StateUnstaffed:
 			return true
 		}
 	}

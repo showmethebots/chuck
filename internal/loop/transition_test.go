@@ -158,6 +158,10 @@ func (r row) run(t *testing.T) Result {
 	if r.in.Facts.BuilderPermissions == nil {
 		r.in.Facts.BuilderPermissions = checked
 	}
+	// Likewise doctor passes in rows that do not test it (doctor_test.go).
+	if r.in.Facts.Doctor == nil {
+		r.in.Facts.Doctor = &DoctorResult{}
+	}
 	res := Transition(r.item, repo, cfg, r.in, now)
 	if got := moves(res); !slices.Equal(got, r.moves) {
 		t.Errorf("%s: moves = %v, want %v (reason %q)", r.name, got, r.moves, res.Reason)

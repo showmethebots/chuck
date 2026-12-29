@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/doctor/doctortest"
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/memory"
 )
@@ -90,10 +91,19 @@ type fakeGitHub struct {
 	mergeBase string
 	// readErr fails ReadSmallFile of one file, by "path@ref".
 	readErr map[string]error
+	// doctor answers Get, doctor's reads (#168). Its builder Apps are its
+	// own, not users and apps: a test that refuses a builder there tests
+	// the check that follows doctor's. getErr fails one path.
+	doctor *doctortest.Repo
+	getErr map[string]error
 }
 
 func newFakeGitHub() *fakeGitHub {
+	d := doctortest.Passing("showmethebots/demos", "tinker/", "forge/")
+	d.App(41, 42, "tinker-minion")
+	d.App(43, 44, "forge-minion")
 	return &fakeGitHub{
+		doctor: d, getErr: map[string]error{},
 		loopJSON: validLoop, loopSHA: "blob1",
 		issues: map[int]*fakeIssue{}, prs: map[int]*github.PR{}, files: map[int][]github.File{},
 		reviews: map[int][]github.Review{}, runs: map[string][]github.CheckRun{},
@@ -380,6 +390,28 @@ func (f *fakeGitHub) MergeBase(_ context.Context, base, _ string) (string, error
 	return base, nil
 }
 
+// Get answers doctor's reads: a repo every check passes on, unless a test
+// changed it. loop.json is the one ReadFile serves. What needs Secrets or
+// Administration is refused as GitHub refuses an App without them.
+func (f *fakeGitHub) Get(_ context.Context, path string) ([]byte, error) {
+	if err := f.enter("Get"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.getErr[path]; err != nil {
+		return nil, err
+	}
+	f.doctor.File(github.LoopConfigPath, f.loopJSON)
+	if b, ok := f.doctor.Answers[path]; ok {
+		return []byte(b), nil
+	}
+	if path == f.doctor.Path("/actions/secrets") || path == f.doctor.Path("/actions/permissions/workflow") {
+		return nil, &github.APIError{Status: 403, Method: "GET", Path: path, Message: "Resource not accessible by integration"}
+	}
+	return nil, &github.APIError{Status: 404, Method: "GET", Path: path, Message: "Not Found"}
+}
+
 func (f *fakeGitHub) UserByID(_ context.Context, id int64) (github.User, error) {
 	if err := f.enter("UserByID"); err != nil {
 		return github.User{}, err
@@ -573,7 +605,7 @@ func newFixture(t *testing.T) *fixture {
 	fx := &fixture{t: t, ctx: ctx, store: s, gh: newFakeGitHub(), lnch: &fakeLauncher{}, now: t0}
 	fx.gh.clock = func() time.Time { return fx.now }
 	fx.e = &Engine{Store: s, GitHub: fx.gh, Launcher: fx.lnch, Humans: []int64{human},
-		Tick: 30 * time.Minute, Retention: 720 * time.Hour,
+		CodeOwner: doctortest.CodeOwner, Tick: 30 * time.Minute, Retention: 720 * time.Hour,
 		Log: slog.New(slog.NewTextHandler(logOut, nil)), Now: func() time.Time { return fx.now }}
 	return fx
 }

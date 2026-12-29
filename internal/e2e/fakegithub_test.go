@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/doctor/doctortest"
 	"github.com/showmethebots/chuck/internal/engine"
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/memory"
@@ -64,10 +65,15 @@ type fakeGitHub struct {
 	// GitHub's 404, as for a private App.
 	users map[int64]github.User
 	apps  map[string]github.AppInfo
+	// doctor answers Get, doctor's reads (#168).
+	doctor *doctortest.Repo
 }
 
 func newFakeGitHub() *fakeGitHub {
+	d := doctortest.Passing("showmethebots/demos", "tinker/")
+	d.App(41, tinkerBot, "tinker-minion")
 	return &fakeGitHub{
+		doctor:   d,
 		loopJSON: validLoop, loopSHA: "blob1",
 		issues: map[int]*fakeIssue{}, prs: map[int]*github.PR{}, files: map[int][]github.File{},
 		reviews: map[int][]github.Review{}, runs: map[string][]github.CheckRun{},
@@ -283,6 +289,22 @@ func (f *fakeGitHub) MergeBase(_ context.Context, base, _ string) (string, error
 		return "", err
 	}
 	return base, nil
+}
+
+func (f *fakeGitHub) Get(_ context.Context, path string) ([]byte, error) {
+	if err := f.enter("Get"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.doctor.File(github.LoopConfigPath, f.loopJSON)
+	if b, ok := f.doctor.Answers[path]; ok {
+		return []byte(b), nil
+	}
+	if path == f.doctor.Path("/actions/secrets") || path == f.doctor.Path("/actions/permissions/workflow") {
+		return nil, &github.APIError{Status: 403, Method: "GET", Path: path, Message: "Resource not accessible by integration"}
+	}
+	return nil, &github.APIError{Status: 404, Method: "GET", Path: path, Message: "Not Found"}
 }
 
 func (f *fakeGitHub) UserByID(_ context.Context, id int64) (github.User, error) {

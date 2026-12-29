@@ -214,7 +214,7 @@ func (r *run) checkSecrets() {
 		err = json.Unmarshal(b, &s)
 	}
 	if err != nil {
-		r.miss(c, readErr("the repository secrets", err), FixAdmin)
+		r.unread(c, "the repository secrets", err, FixAdmin)
 		return
 	}
 	if s.Total > 0 {
@@ -232,7 +232,7 @@ func (r *run) checkSecrets() {
 			err = json.Unmarshal(b, &org)
 		}
 		if err != nil {
-			r.miss(c, readErr("the organization secrets", err), FixAdmin)
+			r.unread(c, "the organization secrets", err, FixAdmin)
 			return
 		}
 		if org.Total > 0 {
@@ -250,10 +250,11 @@ func (r *run) checkSecrets() {
 		err = json.Unmarshal(b, &envs)
 	}
 	if err != nil {
-		r.miss(c, readErr("the environments", err), FixAdmin)
+		r.unread(c, "the environments", err, FixAdmin)
 		return
 	}
-	var bad []string
+	var bad, hidden []string
+	var hiddenErr error
 	for _, e := range envs.Environments {
 		en := url.PathEscape(e.Name)
 		b, err := r.rd.Get(r.ctx, r.path("/environments/%s/secrets", en))
@@ -264,7 +265,7 @@ func (r *run) checkSecrets() {
 			err = json.Unmarshal(b, &es)
 		}
 		if err != nil {
-			r.miss(c, readErr("environment "+e.Name+"'s secrets", err), FixAdmin)
+			r.unread(c, "environment "+e.Name+"'s secrets", err, FixAdmin)
 			return
 		}
 		if es.Total == 0 {
@@ -280,6 +281,10 @@ func (r *run) checkSecrets() {
 		if err == nil {
 			err = json.Unmarshal(b, &pol)
 		}
+		if r.refused(err) {
+			hidden, hiddenErr = append(hidden, e.Name), err
+			continue
+		}
 		if err != nil || len(pol.Policies) != 1 || pol.Policies[0].Name != r.repo.DefaultBranch ||
 			(pol.Policies[0].Type != "" && pol.Policies[0].Type != "branch") {
 			bad = append(bad, e.Name)
@@ -287,6 +292,10 @@ func (r *run) checkSecrets() {
 	}
 	if len(bad) > 0 {
 		r.miss(c, "environments with secrets not limited to "+r.repo.DefaultBranch+" alone: "+strings.Join(bad, ", "), FixAdmin)
+		return
+	}
+	if len(hidden) > 0 {
+		r.unread(c, "the branch policy of these environments: "+strings.Join(hidden, ", "), hiddenErr, FixAdmin)
 		return
 	}
 	r.pass(c, "no repository or organization secrets; every environment with secrets is limited to "+r.repo.DefaultBranch)
@@ -362,6 +371,7 @@ func (r *run) checkWorkflows() {
 		return
 	}
 	defWrite := false
+	var defErr error // why chuck's server could not read the default
 	if b, err := r.rd.Get(r.ctx, r.path("/actions/permissions/workflow")); err == nil {
 		var p struct {
 			Default string `json:"default_workflow_permissions"`
@@ -369,6 +379,9 @@ func (r *run) checkWorkflows() {
 		defWrite = json.Unmarshal(b, &p) != nil || p.Default != "read"
 	} else {
 		defWrite = true // unreadable: assume the wide default
+		if r.opt.Server {
+			defErr = err
+		}
 	}
 	paths := make([]string, 0, len(wfs))
 	for p := range wfs {
@@ -376,7 +389,7 @@ func (r *run) checkWorkflows() {
 	}
 	slices.Sort(paths)
 
-	var wide, wideReview, danger, dangerReview []string
+	var wide, wideReview, wideUnread, danger, dangerReview []string
 	for _, p := range paths {
 		w := wfs[p]
 		ids := make([]string, 0, len(w.Jobs))
@@ -392,7 +405,10 @@ func (r *run) checkWorkflows() {
 			}
 			var ws []string
 			if perms.Kind == 0 {
-				if defWrite {
+				switch {
+				case defErr != nil:
+					ws = []string{"it sets no permissions, and chuck " + readErr("the repo's default token scope", defErr)}
+				case defWrite:
 					ws = []string{"the repo's default token scope is write"}
 				}
 			} else {
@@ -402,7 +418,9 @@ func (r *run) checkWorkflows() {
 				continue
 			}
 			msg := fmt.Sprintf("%s job %s: %s", p, id, strings.Join(ws, ", "))
-			if j.If.Kind != 0 && strings.Contains(j.If.Value, "github.ref") {
+			if perms.Kind == 0 && r.refused(defErr) {
+				wideUnread = append(wideUnread, p+" job "+id)
+			} else if j.If.Kind != 0 && strings.Contains(j.If.Value, "github.ref") {
 				wideReview = append(wideReview, msg+" (its if mentions the ref; a static read cannot decide)")
 			} else {
 				wide = append(wide, msg)
@@ -422,8 +440,26 @@ func (r *run) checkWorkflows() {
 			break
 		}
 	}
-	r.settle(scope, "no job that can run on another ref holds write or id-token", wide, wideReview)
+	if len(wideUnread) > 0 {
+		unread := "chuck's App has no permission to read the repo's default token scope, which these jobs use: " + strings.Join(wideUnread, ", ")
+		if len(wide)+len(wideReview) == 0 {
+			r.add(scope, NotChecked, unread, FixWriter)
+		} else {
+			// The row says the worse thing, and this beside it.
+			r.settle(scope, "", appendIf(wide, unread), appendIf(wideReview, unread))
+		}
+	} else {
+		r.settle(scope, "no job that can run on another ref holds write or id-token", wide, wideReview)
+	}
 	r.settle(trig, "no privileged-trigger workflow checks out branch code or puts event text in a shell", danger, dangerReview)
+}
+
+// appendIf adds s to a list that already says something.
+func appendIf(list []string, s string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	return append(list, s)
 }
 
 // settle turns lists of misses and reviews into one row.

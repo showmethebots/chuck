@@ -5,6 +5,15 @@
 <h1>{{.Repo.Owner}}/{{.Repo.Name}}</h1>
 <p>{{if .Repo.Enabled}}enabled{{else}}read-only{{end}} · default branch <span class="mono">{{.Repo.DefaultBranch}}</span> · <a href="https://github.com/{{.Repo.Owner}}/{{.Repo.Name}}">GitHub</a></p>
 
+{{with .Doctor}}{{if .Blocking}}
+<section class="card" id="doctor">
+<h2>Doctor is blocking assignment</h2>
+<p>chuck gives no issue here to a builder until {{if eq (len .Blocking) 1}}this check passes{{else}}these {{len .Blocking}} checks pass{{end}}.{{if .Waiting}} {{.Waiting}} approved {{if eq .Waiting 1}}issue waits{{else}}issues wait{{end}} in ready.{{end}} It checks again on every tick, so nothing needs pressing here once it is fixed on GitHub.</p>
+{{template "doctorrows" .Blocking}}
+<p class="brief">Read {{stamp .CheckedAt}}, {{template "when" (ago .CheckedAt)}}.</p>
+</section>
+{{end}}{{end}}
+
 {{if .CanAct}}
 <form class="act" method="post" action="/r/{{.Repo.Owner}}/{{.Repo.Name}}/intake">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -77,6 +86,21 @@
 {{end}}
 {{end}}{{end}}
 
+{{with .Doctor}}
+<h2>Doctor</h2>
+<p>Read by chuck's own App {{stamp .CheckedAt}}: {{.Passed}} passed, {{len .Blocking}} blocking, {{len .Review}} to look at, {{len .NotChecked}} not checked by the server.</p>
+{{if .Review}}
+<h3>To look at</h3>
+<p class="brief">chuck could not decide these. They do not stop it assigning work.</p>
+{{template "doctorrows" .Review}}
+{{end}}
+{{if .NotChecked}}
+<h3>Not checked by the server</h3>
+<p class="brief">chuck's App has no permission to read these, on purpose, so they do not stop it assigning work. <span class="mono">chuck repo doctor {{$.Repo.Owner}}/{{$.Repo.Name}}</span>, run by a repo admin, checks them.</p>
+{{template "doctorrows" .NotChecked}}
+{{end}}
+{{end}}
+
 <h2>loop.json</h2>
 {{if .Repo.ConfigSHA}}
 <p>As read at <span class="mono">{{short .Repo.ConfigSHA}}</span>, {{stamp .Repo.ConfigReadAt}}.</p>
@@ -84,4 +108,13 @@
 {{else}}
 <p class="empty">Not read yet.</p>
 {{end}}
+{{end}}
+{{define "doctorrows"}}
+<table>
+<thead><tr><th>Check</th><th>Detail</th><th>Who can fix</th></tr></thead>
+<tbody>
+{{range .}}<tr class="attention"><td>{{.Check}}</td><td class="detail">{{.Detail}}</td><td>{{.Fixer}}</td></tr>
+{{end}}
+</tbody>
+</table>
 {{end}}

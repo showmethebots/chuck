@@ -5,8 +5,9 @@
 //
 // The package does I/O only through a Reader, so `chuck repo doctor` reads
 // through `gh` (the person's login), the dashboard and `chuck repo add` with
-// their chuck-setup sign-in (ReadAll, #140), and every check is a table test on
-// canned API answers.
+// their chuck-setup sign-in (ReadAll, #140), chuck's server with its App's
+// token before it assigns work (Options.Server, #168), and every check is a
+// table test on canned API answers.
 package doctor
 
 import (
@@ -24,11 +25,13 @@ import (
 )
 
 // Row statuses. Review is a row a static read could not decide: it is
-// never a pass, and a person looks at it.
+// never a pass, and a person looks at it. NotChecked is only ever chuck's
+// server's (Options.Server): its App has no permission to read the answer.
 const (
-	Pass   = "pass"
-	Miss   = "miss"
-	Review = "review"
+	Pass       = "pass"
+	Miss       = "miss"
+	Review     = "review"
+	NotChecked = "not checked"
 )
 
 // Who can fix a miss.
@@ -73,6 +76,10 @@ type Reader interface {
 type StatusError struct {
 	Status int
 	Path   string
+	// NoPermission is set by a Reader that knows GitHub refused the read
+	// because the token lacks the permission, and for no other reason (a
+	// rate limit is a 403 too). Only Options.Server reads it.
+	NoPermission bool
 }
 
 func (e *StatusError) Error() string { return fmt.Sprintf("GET %s: HTTP %d", e.Path, e.Status) }
@@ -94,6 +101,13 @@ type Options struct {
 	// Chuck is config/chuck.yaml, for the builders a loop.json names. Nil
 	// leaves those rows as misses.
 	Chuck *config.Chuck
+	// Server is set when chuck's server reads with its App's token (#168).
+	// That App never holds Secrets, Environments or Administration, so what
+	// only those can read is NotChecked instead of a miss: the secrets, the
+	// repo's default token scope and a ruleset's bypass list. Every other
+	// read it is refused, and every read that fails some other way, is still
+	// a miss.
+	Server bool
 }
 
 // Row is one check.
@@ -139,9 +153,9 @@ func (r *Report) count(status string) int {
 	return n
 }
 
-// Ready is true only when every row passed. The server, which fails
-// closed, uses this rather than Misses.
-func (r *Report) Ready() bool { return r.Misses() == 0 && r.Reviews() == 0 }
+// Ready is true only when every row passed. The server's gate is Misses:
+// a row to review, or one its App cannot read, holds no work (#168).
+func (r *Report) Ready() bool { return r.Misses() == 0 && r.Reviews() == 0 && r.count(NotChecked) == 0 }
 
 // Text writes the report as a table.
 func (r *Report) Text(w io.Writer) {
@@ -191,6 +205,32 @@ func (r *run) add(check, status, detail, fixer string) {
 func (r *run) pass(check, detail string) { r.add(check, Pass, detail, "") }
 func (r *run) miss(check, detail, fixer string) {
 	r.add(check, Miss, detail, fixer)
+}
+
+// refused says whether err is GitHub refusing chuck's server a read its App
+// has no permission for.
+func (r *run) refused(err error) bool {
+	var se *StatusError
+	return r.opt.Server && errors.As(err, &se) && se.NoPermission
+}
+
+// unread is the row for a read that needs a permission chuck's App never
+// holds and that failed.
+func (r *run) unread(check, what string, err error, fixer string) {
+	if r.refused(err) {
+		r.add(check, NotChecked, "chuck's App has no permission to read "+what, fixer)
+		return
+	}
+	r.miss(check, readErr(what, err), fixer)
+}
+
+// hiddenBypass is the row for rulesets whose bypass list GitHub leaves out.
+func (r *run) hiddenBypass(check string, rulesets []string) {
+	status := Review
+	if r.opt.Server {
+		status = NotChecked
+	}
+	r.add(check, status, "GitHub hides the bypass list from a caller without write access to the ruleset: "+strings.Join(rulesets, ", "), FixAdmin)
 }
 
 // readErr is a row's detail for a read that failed.

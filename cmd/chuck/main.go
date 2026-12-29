@@ -304,6 +304,7 @@ func newEngine(c *config.Chuck, getenv func(string) string, store *memory.Store,
 	log.Info("loop on", "apps", src.Order, "tick", r.Tick.Std().String())
 	eng := &engine.Engine{
 		Store: store, GitHub: src, Humans: humans, Builders: r.Builders, Log: log,
+		CodeOwner: r.CodeOwner, ChuckAppIDs: chuckAppIDs(r.Apps),
 		Tick: r.Tick.Std(), Retention: r.WebhookRetention.Std(), Examine: wardenproc.Runner{}.Examine,
 	}
 	// The warden (#200) runs either way: with no key its reviewer is off,
