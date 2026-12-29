@@ -153,6 +153,9 @@ type Options struct {
 	Rounds      int
 	// Labels pins label names to ids (loop.json's "labels").
 	Labels map[string]int64
+	// Repo ("owner/name") and Visibility, when known, go into the project
+	// profile (AgentFiles).
+	Repo, Visibility string
 }
 
 // File is one file a preset writes.
