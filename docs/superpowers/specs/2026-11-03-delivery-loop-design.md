@@ -746,8 +746,17 @@ its usage could not be priced.
    with only a loopback, sets `no_new_privs` on the thread that starts
    commands in it, and serves the allowlist proxy on the namespace's
    `127.0.0.1` while the proxy dials out from the root namespace and
-   resolves names itself. It then drops the whole process to the image's
-   `worker` user. Every command after this (git, `validate.setup`,
+   resolves names itself. The proxy refuses to connect to a private
+   address (10/8, 172.16/12, 192.168/16, fc00::/7), to 100.64/10 and to
+   any address of the Machine's own interfaces, whatever name resolves
+   there and report-only or not (#68). The one exception is the addresses
+   `CHUCK_URL`'s host has at that moment, for a chuck in local
+   development, each named in the log; so a repo whose `dev_url` is on a
+   private address cannot be validated by a confined worker. It then
+   closes Fly's API socket (`/.fly/api`, mode `0700`), which a network
+   namespace does not block, drops the whole process to the image's
+   `worker` user, and fails the run unless connecting to that socket is
+   now refused. Every command after this (git, `validate.setup`,
    claude and anything they start) runs in the namespace with
    `HTTPS_PROXY` set, so it can reach only the proxy and has no resolver.
    The proxy is report-only at first (Clark's decision 3 on #62): a host

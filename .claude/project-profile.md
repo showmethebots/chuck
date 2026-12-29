@@ -448,11 +448,12 @@ which `make deploy` sends to Fly's remote builder.
 - **open:** worker egress is not enforced yet. `chuck-worker`'s allowlist
   proxy (#62) is report-only: it logs hosts off the run's allowlist and
   lets them through, so a prompt-injected run can still send what it
-  holds to any host over HTTPS: its GitHub token and, for validate, the
-  repo's `LOOP_ENV_<OWNER>_<REPO>` test credentials. The Fly policy on
-  `chuck-workers` closes every port but tcp 443 and DNS, with no
-  destination limit. #68 hardens the proxy's private-range check before
-  it enforces. Until then, give validate throwaway test credentials only.
+  holds to any public host over HTTPS: its GitHub token and, for
+  validate, the repo's `LOOP_ENV_<OWNER>_<REPO>` test credentials. Only
+  private addresses and the Machine's own are refused already (#68). The
+  Fly policy on `chuck-workers` closes every port but tcp 443 and DNS,
+  with no destination limit. Until the proxy enforces, give validate
+  throwaway test credentials only.
 - **accepted:** with `auto_merge` on in a repo's `loop.json`, a clean
   fresh review merges a pull request that changes no risk path with no
   person (Clark, 2026-12-14). A prompt-injected review that reports no

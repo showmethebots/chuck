@@ -122,7 +122,10 @@ delete it rather than rewrite it.
   anything. Every command it starts goes through `runner.startCmd`, so
   git, `validate.setup` and claude run in the namespace, where the proxy
   is the only reachable address (`TestConfineRootEndToEnd`, root-only).
-  A run that cannot be confined posts an error and starts nothing. Only
+  The proxy refuses private addresses, 100.64/10 and the Machine's own,
+  report-only or not, except the ones `CHUCK_URL` has at start
+  (`allowAddr`), and Fly's API socket (`/.fly/api`) must refuse the
+  `worker` user before anything starts (#68). A run that cannot be confined posts an error and starts nothing. Only
   a `chuck-worker` started as anything but root (tests, a laptop) runs
   unconfined, and its log says so; the image has no `USER` line. The
   proxy is report-only until Clark switches it to enforcing (#62).

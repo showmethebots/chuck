@@ -7,8 +7,9 @@
 # network namespace whose one way out is an allowlist proxy, then drops
 # the whole process to worker before running git, validate.setup or
 # claude inside it. The proxy is report-only for now (it logs hosts off
-# the run's allowlist and lets them through), so until it enforces, give
-# validate throwaway test credentials only.
+# the run's allowlist and lets them through, though never to a private
+# address, #68), so until it enforces, give validate throwaway test
+# credentials only.
 
 FROM golang:1.27-trixie AS go
 

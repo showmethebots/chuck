@@ -389,7 +389,7 @@ rules 1 to 3 as well as rule 6, here and in `AGENTS.md`.
 | A risky press (approving work, changing settings or keys, setting up a repo) is proved with one Face ID box. chuck runs it, and only Clark's inbox app, Docket, may show it inside its own page | A store of passkeys, and one address allowed to frame that box | #129 |
 | The warden clears changes to rules, CI and config instead of Clark, within the limits in Known gaps. chuck is the last repo to switch, after Docket and minions, and only after two weeks in shadow with nothing missed and one ruleset change by Clark. A new power still goes to Clark | An App and a required status of its own | no issue yet (#200 built the shadow) |
 | The review worker looks up how old a package is. chuck's own server never talks to a package site | Calls to package registries, from a review worker | #197 |
-| Workers lose open internet access repo by repo, Docket first. A site the repo does not list fails the run | None: it takes one away. #68 lands first, then a switch per repo | #62, #68 |
+| Workers lose open internet access repo by repo, Docket first. A site the repo does not list fails the run | None: it takes one away. Private addresses are refused already (#68); the rest is a switch per repo | #62, #68 |
 | Private security findings stay in chuck's database and show on the dashboard until Clark closes them | Unfixed security findings, kept and shown to signed-in people | #131 |
 | Builders never edit rule files. They propose the change, and it goes through the warden, within the same limits | A way to land a rule file change the warden cleared | #122 |
 | A Claude scheduled task may be a builder, with a GitHub App of its own that Clark creates. chuck reviews it like any other. Its sessions may also hold a person's GitHub login, and only its instructions stop it using that | A new trusted id in `config/chuck.yaml` | no issue yet |
@@ -437,8 +437,8 @@ overwrites its own CI or code owner rules).
   profile. Adding to a gate is not a decision. Removing from one or narrowing
   it is.
 - **Worker egress is not enforced.** The allowed hosts are logged, not blocked,
-  so a tricked worker can still send what it holds to any host, until the wall
-  decided above is switched on (#62, #68).
+  so a tricked worker can still send what it holds to any public host, until the
+  wall decided above is switched on (#62).
 - **Base images and system packages move.** Docker bases are tags, not digests,
   and apt and apk packages have no pins, so "14 days old" does not hold there.
 
