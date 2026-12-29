@@ -418,11 +418,15 @@ func (r *run) checkWorkflows() {
 				continue
 			}
 			msg := fmt.Sprintf("%s job %s: %s", p, id, strings.Join(ws, ", "))
-			if perms.Kind == 0 && r.refused(defErr) {
+			switch {
+			case perms.Kind == 0 && r.refused(defErr):
 				wideUnread = append(wideUnread, p+" job "+id)
-			} else if j.If.Kind != 0 && strings.Contains(j.If.Value, "github.ref") {
+			case perms.Kind == 0 && defErr != nil:
+				// A failed read is a miss whatever the job's if says.
+				wide = append(wide, msg)
+			case j.If.Kind != 0 && strings.Contains(j.If.Value, "github.ref"):
 				wideReview = append(wideReview, msg+" (its if mentions the ref; a static read cannot decide)")
-			} else {
+			default:
 				wide = append(wide, msg)
 			}
 		}

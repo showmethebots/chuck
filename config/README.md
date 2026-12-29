@@ -129,9 +129,12 @@ In a repo with no builders, approved issues wait in `unstaffed` until one
 is named. Otherwise chuck first runs `chuck repo doctor`'s checks on the
 repo itself (#168), with `code_owner` above as the owner CODEOWNERS must
 name: while one misses, approved issues wait in `ready` and the repo's page
-on the dashboard says what to fix. Then it assigns each ready issue, of the
-builders whose App permissions it has checked and passed, the one with the fewest active
-items; when none passes, the issue escalates with each builder's reason.
+on the dashboard says what to fix. One of those checks is the App permission
+check below, on every builder the repo names, so a single refused builder
+holds the whole repo. Then chuck assigns each ready issue, of the builders
+whose permissions it has checked and passed, the one with the fewest active
+items; only when none passes just after doctor did does the issue escalate,
+with each builder's reason.
 chuck reads them from GitHub's App endpoint, using the login of
 `bot_id`, with its own installation token (an App chuck cannot see is a
 404 and is refused; a private App in the same org reads fine, #95). It

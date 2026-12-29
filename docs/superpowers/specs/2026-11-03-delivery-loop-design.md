@@ -488,8 +488,11 @@ flipped to chuck's.
    `items.builder` set, and chuck's App adds `builder:<name>`. With more
    than one builder, chuck picks, of those whose permissions it has read
    and passed (see "Builders"), the one with the fewest active items in
-   that repo, ties going to the first in `loop.json`. When none passes,
-   the issue escalates with each builder's reason.
+   that repo, ties going to the first in `loop.json`. Doctor makes the same
+   permission check on every builder `loop.json` names, so one refused
+   builder holds the whole repo, as a miss on its page. Only when none
+   passes just after doctor did does the issue escalate, with each
+   builder's reason.
 3. The builder opens a PR from a branch under its `branch_prefix`, says
    `Closes #<issue>` in the body, and makes it ready for review: a
    `ready_for_review` event, or `opened` when it was never a draft. That
@@ -630,9 +633,11 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     it assigns a builder, chuck reads that App's permissions from GitHub's
     App endpoint (by the login of its `bot_id`, with chuck's own installation
     token, which also reads a private App in the same org) and refuses one
-    that asks for any of them, passing over it for another listed builder
-    that passed; when none passes, it escalates the issue with each
-    builder's reason. A read that fails, including a 404, is a refusal too: chuck assigns only a builder
+    that asks for any of them. Doctor makes this check first, on every
+    builder the repo names, and a refusal there holds the repo's ready
+    issues (#168, below). Behind it, chuck checks again as it assigns: it
+    passes over a refused builder for another listed one that passed, and
+    when none passes it escalates the issue with each builder's reason. A read that fails, including a 404, is a refusal too: chuck assigns only a builder
     whose permissions it has seen. A read that fails with a 5xx, a rate
     limit or no answer is retried twice within the input (a timeout is
     not), and one that still fails is trusted for 2 minutes, not 15.
@@ -645,9 +650,10 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   only Secrets, Environments or Administration access can read (the
   secrets, the default token scope a job without `permissions` gets, a
   ruleset's bypass list) is `not checked` and holds nothing either, since
-  chuck's App never has that access; it is that only on GitHub's own
-  words for a missing permission. Any other read that fails is a miss until a later
-  tick reads it. A tick runs the checks once for each repo whose
+  chuck's App never has that access. The first two are that only on GitHub's
+  own words for a missing permission, and a bypass list only when GitHub
+  leaves it out of a ruleset it did return. Any other read that fails is a
+  miss until a later tick reads it. A tick runs the checks once for each repo whose
   `loop.json` names a builder; any other input reuses a result up to 2
   minutes old. `/r/{owner}/{repo}` shows the last run. Starting a
   `self_start` builder's own PR is not an assignment and does not wait on it.

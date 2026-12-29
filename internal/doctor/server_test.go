@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -84,6 +85,7 @@ func TestServerNotChecked(t *testing.T) {
 // refusal of a read the App does hold the permission for.
 func TestServerFailedReadsMiss(t *testing.T) {
 	const wfPerms = "/repos/o/r/actions/permissions/workflow"
+	unscoped := strings.Replace(ciYML, "permissions:\n  contents: read\n", "", 1)
 	for name, c := range map[string]struct {
 		path  string
 		err   error
@@ -99,22 +101,25 @@ func TestServerFailedReadsMiss(t *testing.T) {
 		"CODEOWNERS errors refused": {"/repos/o/r/codeowners/errors?ref=main", &StatusError{Status: 403, NoPermission: true}, "CODEOWNERS", "HTTP 403"},
 		"loop.json refused":         {"/repos/o/r/contents/.claude/loop.json?ref=main", &StatusError{Status: 403, NoPermission: true}, "loop.json", "HTTP 403"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := good()
-			f.file(".github/workflows/ci.yml", strings.Replace(ciYML, "permissions:\n  contents: read\n", "", 1))
-			o := opts(t)
-			o.Server = true
-			rep := Run(context.Background(), serverReader{fake: f, errs: map[string]error{c.path: c.err}}, o)
-			var got []Row
-			for _, r := range rep.Rows {
-				if r.Status == Miss && strings.HasPrefix(r.Check, c.check) && strings.Contains(r.Detail, c.says) {
-					got = append(got, r)
+		// A job whose if mentions the ref is a review row when its scope is
+		// known to be wide, and still a miss when the read of it failed.
+		for job, ci := range map[string]string{
+			"plain": unscoped,
+			"ref":   strings.Replace(unscoped, "    runs-on:", "    if: github.ref == 'refs/heads/main'\n    runs-on:", 1),
+		} {
+			t.Run(name+", "+job+" job", func(t *testing.T) {
+				f := good()
+				f.file(".github/workflows/ci.yml", ci)
+				o := opts(t)
+				o.Server = true
+				rep := Run(context.Background(), serverReader{fake: f, errs: map[string]error{c.path: c.err}}, o)
+				if !slices.ContainsFunc(rep.Rows, func(r Row) bool {
+					return r.Status == Miss && strings.HasPrefix(r.Check, c.check) && strings.Contains(r.Detail, c.says)
+				}) {
+					t.Errorf("no %q miss saying %q: %+v", c.check, c.says, rep.Rows)
 				}
-			}
-			if len(got) == 0 {
-				t.Errorf("no %q miss saying %q: %+v", c.check, c.says, rep.Rows)
-			}
-		})
+			})
+		}
 	}
 }
 

@@ -97,10 +97,11 @@ delete it rather than rewrite it.
   `Facts.Doctor` that has no miss; none at all (doctor did not run or did
   not finish) assigns nothing. A miss holds the issue in `ready` and changes
   nothing else: work already given out keeps its state. A read that fails is
-  a miss. The one exception is `doctor.NotChecked`, only for the secrets, the
-  default token scope and a hidden bypass list, and only when GitHub's own
-  words say chuck's App lacks the permission (`engine.noPermission`): it is
-  never shown as a pass and holds nothing. A `self_start` builder's PR is
+  a miss. The one exception is `doctor.NotChecked`, which is never shown as a
+  pass and holds nothing: for the secrets and the default token scope, only
+  when GitHub's own words say chuck's App lacks the permission
+  (`engine.noPermission`), and for a bypass list, only when GitHub leaves it
+  out of a ruleset it did return. A `self_start` builder's PR is
   not an assignment and does not wait on it.
 - **State is committed before effects.** `internal/engine` writes every
   change and its transition row in one transaction before any GitHub
