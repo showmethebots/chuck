@@ -599,6 +599,40 @@ func TestLabelsNeedAHumanAndTheRightState(t *testing.T) {
 	})
 }
 
+// A line break in a file name hides no risk path, and makes none (#106).
+// The risk paths are this repo's own. The reason shows the name escaped, on
+// one line: it is also the text of a commit status.
+func TestRiskPathHoldWithALineBreakInTheName(t *testing.T) {
+	raw, err := os.ReadFile("../../.claude/loop.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := config.ParseLoop(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := loopCfg(func(c *config.Loop) { c.AutoMerge, c.RiskPaths = true, own.RiskPaths })
+	added := func(name string) Input {
+		p := openPR()
+		p.ChangedFiles = []string{name}
+		return withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: p, ReviewSaysClean: true})
+	}
+	var rows []row
+	for name, shown := range map[string]string{
+		"deploy/a\nb.sh":             `"deploy/a\nb.sh"`,
+		"deploy/a\nb/c.txt":          `"deploy/a\nb/c.txt"`,
+		"docs/migrations/a\nb.txt":   `"docs/migrations/a\nb.txt"`,
+		"docs/a\nb/migrations/c.txt": `"docs/a\nb/migrations/c.txt"`,
+		"deploy/café.sh":             "deploy/café.sh",
+	} {
+		rows = append(rows, row{name: shown, item: pr(13, 12, StateReview), cfg: cfg, in: added(name),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "waiting for human approval: risk paths " + shown})
+	}
+	rows = append(rows, row{name: "matched by no risk path as a whole", item: pr(13, 12, StateReview), cfg: cfg, in: added("docs/a.sql\nb.md"),
+		moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}, reason: "no risk paths"})
+	runRows(t, rows)
+}
+
 // The #24 hold: a risk-path PR waits at awaiting-merge with chuck/loop
 // pending until a human approves the reviewed head.
 func TestRiskPathHold(t *testing.T) {

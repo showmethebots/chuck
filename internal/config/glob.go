@@ -8,7 +8,8 @@ import (
 
 // compileGlob turns a risk-path glob into an anchored regexp. Patterns are
 // matched against the whole repo-relative path from the root, so
-// "package.json" is the root file only and "**/package.json" is any.
+// "package.json" is the root file only and "**/package.json" is any. git
+// allows a line break in a name, and every wildcard matches one.
 //
 //	**/   zero or more directories
 //	**    anything, slashes included (only as a whole segment)
@@ -29,7 +30,9 @@ func compileGlob(g string) (*regexp.Regexp, error) {
 		return nil, fmt.Errorf("%q: [], {} and \\ are not supported", g)
 	}
 	var b strings.Builder
-	b.WriteString("^")
+	// (?s) lets the . of "**" match a line break; [^/] already does. There
+	// is no (?m), so ^ and $ stay the ends of the whole name.
+	b.WriteString("(?s)^")
 	segs := strings.Split(g, "/")
 	for i, seg := range segs {
 		last := i == len(segs)-1

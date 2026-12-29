@@ -3,6 +3,7 @@ package loop
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1225,7 +1226,21 @@ func (t *txn) riskPaths() []string {
 		return []string{tooManyFiles}
 	}
 	files := append(append([]string(nil), t.f.PR.ChangedFiles...), t.f.PR.PreviousNames...)
-	return t.cfg.RiskPathsHit(files)
+	hit := t.cfg.RiskPathsHit(files)
+	for i, f := range hit {
+		hit[i] = showPath(f)
+	}
+	return hit
+}
+
+// showPath is a file name as a reason shows it. A builder picks the name,
+// and git allows line breaks and control characters in one, so a name that
+// holds any is quoted with them escaped (#106).
+func showPath(f string) string {
+	if strings.ContainsFunc(f, func(r rune) bool { return !strconv.IsPrint(r) }) {
+		return strconv.Quote(f)
+	}
+	return f
 }
 
 func (t *txn) validateVerdict(v *ValidateVerdict) {

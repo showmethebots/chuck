@@ -28,7 +28,8 @@ chuck-wide configuration, changed only by pull request.
 Risk-path globs in `loop.json` are matched from the repo root
 (`package.json` is the root file only; `**/package.json` is any), and
 `.claude/**` and `.github/**` are risk paths in every repo whatever the
-file lists.
+file lists. A line break in a file name hides nothing: `*`, `?` and `**`
+match it.
 
 `auto_merge` in `loop.json` decides who merges a pull request whose
 fresh review of the head is clean. On, chuck merges it with no person
