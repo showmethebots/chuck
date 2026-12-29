@@ -6,8 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/doctor"
@@ -19,6 +22,9 @@ var doctorReader doctor.Reader = doctor.GH{}
 
 // runRepo is `chuck repo <subcommand>`.
 func runRepo(ctx context.Context, args []string, getenv func(string) string, configDir string, stdout, stderr io.Writer) int {
+	// Caught, so that writing to a pipe someone closed (| head) is an error
+	// and not the end of the process, which would skip revoking the sign-in.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	if len(args) > 0 {
 		switch args[0] {
 		case "add":
@@ -86,6 +92,21 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 		return 1
 	}
 	return 0
+}
+
+// shown is output a person must have seen before anything is applied: err is
+// the first write that failed.
+type shown struct {
+	w   io.Writer
+	err error
+}
+
+func (s *shown) Write(b []byte) (int, error) {
+	n, err := s.w.Write(b)
+	if s.err == nil && err != nil {
+		s.err = fmt.Errorf("the output was cut off: %w", err)
+	}
+	return n, err
 }
 
 // cutRepo splits "owner/repo".

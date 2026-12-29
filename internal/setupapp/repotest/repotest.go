@@ -20,6 +20,7 @@ import (
 type Commit struct {
 	Tree    string
 	Parents []string
+	Message string
 }
 
 // Repo is acme/app as far as an apply reads and writes it. It serves the
@@ -75,7 +76,7 @@ func (f *Repo) Push(branch string, files map[string]string) {
 		parents = []string{head}
 	}
 	id := sha([]any{tree, parents, len(f.Commits)})
-	f.Commits[id] = Commit{tree, parents}
+	f.Commits[id] = Commit{tree, parents, "Update files"}
 	f.Refs[branch] = id
 }
 
@@ -145,6 +146,7 @@ func (f *Repo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Ref, SHA string
 		Force    bool
 		Head     string
+		Message  string
 	}
 	if r.Method != http.MethodGet {
 		f.Writes = append(f.Writes, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")+" "+r.Method+" "+path)
@@ -195,7 +197,7 @@ func (f *Repo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"object": map[string]string{"sha": id}})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/git/commits/"):
 		c := f.Commits[strings.TrimPrefix(path, "/git/commits/")]
-		reply(map[string]any{"tree": map[string]string{"sha": c.Tree}})
+		reply(map[string]any{"message": c.Message, "tree": map[string]string{"sha": c.Tree}})
 	case r.Method == http.MethodPost && path == "/git/trees":
 		files := maps.Clone(f.Trees[in.BaseTree])
 		for _, e := range in.Tree.([]any) {
@@ -205,7 +207,7 @@ func (f *Repo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		reply(map[string]string{"sha": f.addTree(files)})
 	case r.Method == http.MethodPost && path == "/git/commits":
-		c := Commit{in.Tree.(string), in.Parents}
+		c := Commit{in.Tree.(string), in.Parents, in.Message}
 		id := sha([]any{c.Tree, c.Parents, len(f.Commits)})
 		f.Commits[id] = c
 		w.WriteHeader(http.StatusCreated)

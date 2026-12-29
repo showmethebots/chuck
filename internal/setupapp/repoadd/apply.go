@@ -51,8 +51,8 @@ type Result struct {
 	// or the apply did not get that far.
 	PR string
 	// Unchanged says the apply only found the pull request open already,
-	// holding these files.
-	Unchanged bool
+	// holding these files. Updated says it was open and its branch moved.
+	Unchanged, Updated bool
 }
 
 // applier is one apply in progress.
@@ -64,8 +64,9 @@ type applier struct {
 	// ids are the pinned labels' ids, those of new labels added as made.
 	ids map[string]int64
 	pr  string
-	// moved says the branch was written, opened that the pull request was.
-	moved, opened bool
+	// found says the pull request was open already, moved that its branch
+	// was written.
+	found, moved bool
 }
 
 // Apply makes the changes shown names, as the person behind rd and w. It
@@ -121,7 +122,8 @@ func Apply(ctx context.Context, rd doctor.Reader, w Writer, c *config.Chuck, sho
 		out.Steps = append(out.Steps, st)
 	}
 	out.PR = a.pr
-	out.Unchanged = err == nil && len(steps) == 1 && a.pr != "" && !a.moved && !a.opened
+	out.Unchanged = err == nil && len(steps) == 1 && a.found && !a.moved
+	out.Updated = err == nil && a.found && a.moved
 	return out, err
 }
 
@@ -228,17 +230,18 @@ func escapeRef(branch string) string {
 	return strings.Join(parts, "/")
 }
 
-func (a *applier) treeOf(ctx context.Context, commit string) (string, error) {
+func (a *applier) commitOf(ctx context.Context, commit string) (tree, message string, err error) {
 	var c struct {
-		Tree struct {
+		Message string `json:"message"`
+		Tree    struct {
 			SHA string `json:"sha"`
 		} `json:"tree"`
 	}
-	err := a.w.Do(ctx, http.MethodGet, a.base+"/git/commits/"+url.PathEscape(commit), nil, &c)
+	err = a.w.Do(ctx, http.MethodGet, a.base+"/git/commits/"+url.PathEscape(commit), nil, &c)
 	if err == nil && c.Tree.SHA == "" {
 		err = errors.New("GitHub named no tree for " + commit)
 	}
-	return c.Tree.SHA, err
+	return c.Tree.SHA, strings.TrimSpace(c.Message), err
 }
 
 // make posts one git object and returns its sha.
@@ -256,7 +259,8 @@ func (a *applier) make(ctx context.Context, kind string, in any) (string, error)
 // pushFiles puts HeadBranch at the default branch's files plus the plan's.
 // A branch already there keeps its history and is moved only forward, and
 // anything else it held is left out, so the pull request holds only what
-// the page showed.
+// the plan showed. The exception is an open pull request whose last commit no
+// apply made: replacing that would undo someone's change, so it fails.
 func (a *applier) pushFiles(ctx context.Context) error {
 	files, err := a.files()
 	if err != nil {
@@ -269,7 +273,7 @@ func (a *applier) pushFiles(ctx context.Context) error {
 	if base == "" {
 		return fmt.Errorf("the repo has no commit on %s yet: push one first", a.plan.Branch)
 	}
-	baseTree, err := a.treeOf(ctx, base)
+	baseTree, _, err := a.commitOf(ctx, base)
 	if err != nil {
 		return err
 	}
@@ -293,9 +297,12 @@ func (a *applier) pushFiles(ctx context.Context) error {
 	}
 	parents := []string{base}
 	if head != "" {
-		headTree, err := a.treeOf(ctx, head)
+		headTree, message, err := a.commitOf(ctx, head)
 		if err != nil || headTree == tree {
 			return err
+		}
+		if a.found && message != PRTitle {
+			return errors.New("the pull request already open has a commit no setup made, which this would undo: merge it, or close it to start over")
 		}
 		if head != base {
 			parents = []string{head, base}
@@ -316,9 +323,6 @@ func (a *applier) pushFiles(ctx context.Context) error {
 
 // openPR pushes the files and opens the pull request unless one is open.
 func (a *applier) openPR(ctx context.Context) error {
-	if err := a.pushFiles(ctx); err != nil {
-		return err
-	}
 	type pull struct {
 		URL string `json:"html_url"`
 	}
@@ -328,8 +332,10 @@ func (a *applier) openPR(ctx context.Context) error {
 		return err
 	}
 	if len(open) > 0 {
-		a.pr = open[0].URL
-		return nil
+		a.pr, a.found = open[0].URL, true
+	}
+	if err := a.pushFiles(ctx); err != nil || a.found {
+		return err
 	}
 	var made pull
 	if err := a.w.Do(ctx, http.MethodPost, a.base+"/pulls", map[string]string{
@@ -338,6 +344,6 @@ func (a *applier) openPR(ctx context.Context) error {
 	}, &made); err != nil {
 		return err
 	}
-	a.pr, a.opened = made.URL, true
+	a.pr = made.URL
 	return nil
 }

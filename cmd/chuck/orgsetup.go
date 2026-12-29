@@ -78,6 +78,7 @@ func runOrgSetup(ctx context.Context, args []string, getenv func(string) string,
 		return fail("%v", err)
 	}
 
+	out := &shown{w: stdout}
 	var plan *orgsetup.Plan
 	var changed []string
 	err = newSetupApp(sc).ApplyDevice(ctx, func(c setupapp.DeviceCode) {
@@ -90,9 +91,9 @@ func runOrgSetup(ctx context.Context, args []string, getenv func(string) string,
 		if err != nil {
 			return err
 		}
-		plan.Print(stdout)
-		if !*apply {
-			return nil
+		plan.Print(out)
+		if out.err != nil || !*apply {
+			return out.err
 		}
 		changed, err = plan.Apply(ctx, client, func(b []byte) error {
 			return saveState(stdout, *stateDir, org, b)

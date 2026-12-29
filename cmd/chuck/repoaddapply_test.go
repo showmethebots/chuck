@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,8 +25,27 @@ import (
 func cliApply(t *testing.T, repo *repotest.Repo, token string, args ...string) addRun {
 	t.Helper()
 	var out addRun
+	srv := setupServer(t, repo, token, &out.calls)
+	var stdout, stderr strings.Builder
+	out.code = applyAt(srv.URL, args, &stdout, &stderr)
+	out.stdout, out.stderr = stdout.String(), stderr.String()
+	revokedLast(t, out.calls)
+	return out
+}
+
+func revokedLast(t *testing.T, calls []string) {
+	t.Helper()
+	if n := len(calls); n == 0 || calls[n-1] != "DELETE /applications/id/token" {
+		t.Errorf("the sign-in was not revoked last: %q", calls)
+	}
+}
+
+// setupServer is GitHub with repo on it, signing anyone in with token. It
+// adds each request to calls.
+func setupServer(t *testing.T, repo http.Handler, token string, calls *[]string) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		out.calls = append(out.calls, r.Method+" "+r.URL.Path)
+		*calls = append(*calls, r.Method+" "+r.URL.Path)
 		switch r.URL.Path {
 		case "/login/device/code":
 			_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "d", "user_code": "AB-CD", "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 1})
@@ -36,22 +57,21 @@ func cliApply(t *testing.T, repo *repotest.Repo, token string, args ...string) a
 			repo.ServeHTTP(w, r)
 		}
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// applyAt runs the command against the GitHub at url.
+func applyAt(url string, args []string, stdout, stderr io.Writer) int {
 	old := newSetupApp
 	defer func() { newSetupApp = old }()
 	newSetupApp = func(c config.SetupApp) *setupapp.App {
-		return &setupapp.App{ClientID: c.ClientID, ClientSecret: c.ClientSecret, GitHubURL: srv.URL, APIURL: srv.URL,
+		return &setupapp.App{ClientID: c.ClientID, ClientSecret: c.ClientSecret, GitHubURL: url, APIURL: url,
 			Sleep: func(context.Context, time.Duration) error { return nil }}
 	}
 	env := map[string]string{"CHUCK_SETUP_CLIENT_ID": "id", "CHUCK_SETUP_CLIENT_SECRET": "s"}
-	var stdout, stderr strings.Builder
-	out.code = runRepo(context.Background(), append(append([]string{"add", "--apply"}, args...), "acme/app"),
-		func(k string) string { return env[k] }, "../../config", &stdout, &stderr)
-	out.stdout, out.stderr = stdout.String(), stderr.String()
-	if n := len(out.calls); n == 0 || out.calls[n-1] != "DELETE /applications/id/token" {
-		t.Errorf("the sign-in was not revoked last: %q", out.calls)
-	}
-	return out
+	return runRepo(context.Background(), append(append([]string{"add", "--apply"}, args...), "acme/app"),
+		func(k string) string { return env[k] }, "../../config", stdout, stderr)
 }
 
 const setupPR = "https://github.com/acme/app/pull/1"
@@ -181,6 +201,71 @@ func TestRepoAddApplyAgain(t *testing.T) {
 	}
 	if len(repo.Writes) != 0 || len(repo.Pulls) != 0 {
 		t.Errorf("writes %q, pulls %q", repo.Writes, repo.Pulls)
+	}
+}
+
+// A commit someone added to the open pull request is never undone.
+func TestRepoAddApplyKeepsACommitOnThePR(t *testing.T) {
+	repo := repotest.New()
+	cliApply(t, repo, "ann")
+	files := maps.Clone(repo.Files("chuck-setup"))
+	files[".github/workflows/ci.yml"] += "# fixed\n"
+	repo.Push("chuck-setup", files)
+	head := repo.Refs["chuck-setup"]
+
+	r := cliApply(t, repo, "ann")
+	if r.code != 1 || !strings.Contains(r.stderr, "has a commit no setup made") ||
+		!strings.HasSuffix(r.stdout, "\nSetup pull request: "+setupPR+"\n") {
+		t.Errorf("exit %d: %s%s", r.code, r.stdout, r.stderr)
+	}
+	if repo.Refs["chuck-setup"] != head || len(repo.Pulls) != 1 {
+		t.Errorf("the branch moved, or another pull request: %q", repo.Pulls)
+	}
+}
+
+// Once the default branch moves, the open pull request is brought up to date.
+func TestRepoAddApplyUpdatesTheOpenPR(t *testing.T) {
+	repo := repotest.New()
+	cliApply(t, repo, "ann")
+	main := maps.Clone(repo.Files("main"))
+	main["new.txt"] = "new\n"
+	repo.Push("main", main)
+	r := cliApply(t, repo, "ann")
+	if r.code != 0 || !strings.Contains(r.stdout, "\nThe setup pull request was open already: its branch now holds") ||
+		!strings.HasSuffix(r.stdout, setupPR+"\nMerging it is the step left.\n") {
+		t.Errorf("exit %d: %s%s", r.code, r.stdout, r.stderr)
+	}
+	if repo.Files("chuck-setup")["new.txt"] == "" || len(repo.Pulls) != 1 {
+		t.Errorf("not updated, or another pull request: %q", repo.Pulls)
+	}
+}
+
+// With its output a closed pipe, as in | head, the command must live to
+// revoke the sign-in, and must not apply a plan nobody saw. The process
+// matters: Go ends one that writes to a closed standard output.
+func TestRepoAddApplyClosedOutput(t *testing.T) {
+	if url := os.Getenv("CHUCK_TEST_SETUP_URL"); url != "" {
+		os.Exit(applyAt(url, nil, os.Stdout, os.Stderr))
+	}
+	repo := repotest.New()
+	var calls []string
+	srv := setupServer(t, repo, "ann", &calls)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	defer func() { _ = w.Close() }()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestRepoAddApplyClosedOutput$")
+	cmd.Env = append(os.Environ(), "CHUCK_TEST_SETUP_URL="+srv.URL)
+	var stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), "the output was cut off") {
+		t.Errorf("%v: %s", err, stderr.String())
+	}
+	revokedLast(t, calls)
+	if len(repo.Writes) != 0 {
+		t.Errorf("applied a plan nobody saw: %q", repo.Writes)
 	}
 }
 

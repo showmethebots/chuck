@@ -22,8 +22,10 @@ every change a setup would make, and makes none. With --apply it makes them,
 as you: the labels, Allow auto-merge, merge-gate, then one pull request with
 the files, which you merge. The sign-in is revoked when it ends.
 
-Running it again does only what is left. After the merge, that is nothing,
-and doctor's table is of the repo as set up.
+Running it again does only what is left. If the setup pull request is open, it
+links that one, updating it only if the repo or the settings changed since, and
+never over a commit someone else added to it. After the merge there is nothing
+left, and doctor's table is of the repo as set up.
 `
 
 // addFlags names the flag behind each setting repoadd.Settings.Check can
@@ -121,6 +123,7 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 		return fail("%v", err)
 	}
 
+	out := &shown{w: stdout}
 	var res repoadd.Result
 	err = newSetupApp(sc).ApplyDevice(ctx, func(c setupapp.DeviceCode) {
 		_, _ = fmt.Fprintf(stderr, "Open %s and enter %s\n", c.VerificationURI, c.UserCode)
@@ -138,25 +141,30 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 		if !plan.Changes() {
 			heading = "Now:"
 		}
-		_, _ = fmt.Fprintln(stdout, heading)
-		report.Text(stdout)
-		_, _ = fmt.Fprintln(stdout)
-		plan.Print(stdout)
-		_, _ = fmt.Fprintln(stdout)
+		_, _ = fmt.Fprintln(out, heading)
+		report.Text(out)
+		_, _ = fmt.Fprintln(out)
+		plan.Print(out)
+		_, _ = fmt.Fprintln(out)
 		switch {
+		case out.err != nil:
+			return out.err
 		case !plan.Changes():
-			_, _ = fmt.Fprintln(stdout, "Nothing to change: the repo is already set up with these settings.")
-			return nil
+			_, _ = fmt.Fprintln(out, "Nothing to change: the repo is already set up with these settings.")
+			return out.err
 		case !*apply:
-			_, _ = fmt.Fprintln(stdout, "Nothing was changed. Run again with --apply to make these changes.")
-			return nil
+			_, _ = fmt.Fprintln(out, "Nothing was changed. Run again with --apply to make these changes.")
+			return out.err
 		}
 		// Apply plans again, and stops if the repo changed since the print.
 		res, err = repoadd.Apply(ctx, rd, client, cfg, plan)
-		printApplied(stdout, res)
+		printApplied(out, res, err == nil)
 		return err
 	})
 	switch {
+	case err == nil && out.err != nil:
+		// The changes were made, and the person may not have seen the link.
+		return fail("applied, but %v\nSetup pull request: %s", out.err, res.PR)
 	case err == nil:
 		return 0
 	case len(res.Steps) == 0:
@@ -173,7 +181,7 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 
 // printApplied says how far an apply got, and ends with the setup pull
 // request.
-func printApplied(w io.Writer, res repoadd.Result) {
+func printApplied(w io.Writer, res repoadd.Result, done bool) {
 	switch {
 	case len(res.Steps) == 0:
 		return
@@ -185,7 +193,13 @@ func printApplied(w io.Writer, res repoadd.Result) {
 			_, _ = fmt.Fprintf(w, "  %-7s  %s\n", st.State, st.Name)
 		}
 	}
+	if res.Updated {
+		_, _ = fmt.Fprintln(w, "The setup pull request was open already: its branch now holds this plan on the latest default branch.")
+	}
 	if res.PR != "" {
-		_, _ = fmt.Fprintf(w, "Setup pull request: %s\nMerging it is the step left.\n", res.PR)
+		_, _ = fmt.Fprintf(w, "Setup pull request: %s\n", res.PR)
+		if done {
+			_, _ = fmt.Fprintln(w, "Merging it is the step left.")
+		}
 	}
 }

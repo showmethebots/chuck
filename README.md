@@ -166,7 +166,8 @@ If the repo changed since the plan was shown, nothing is applied and you
 review a new plan. If a step fails, the result page says which were done,
 and planning and applying again does the rest, using the same branch and
 open pull request. That branch is chuck's: an apply replaces what else it
-holds, keeping its history. The result page links the pull request and shows
+holds, keeping its history, except that it stops rather than undo a commit
+someone else added to the open pull request. The result page links the pull request and shows
 doctor's table, read after the apply. Setting `merge-gate` takes an
 organization permission to edit custom property values, which an owner has.
 
@@ -188,8 +189,10 @@ stops after the plan and changes nothing.
 
 If GitHub refuses a step, it names it and stops there, and running it again
 does what is left. While the setup pull request is open, running it again links
-the same one. After the merge there is nothing left to change, and it prints
-doctor's table of the repo as set up.
+the same one. It updates that pull request only if the default branch or the
+settings changed since, and if someone else has added a commit to it, it changes
+nothing there and says so. After the merge there is nothing left to change, and
+it prints doctor's table of the repo as set up.
 
 It is the engine behind the Set up page, with the same settings as flags:
 `--stack`, `--test`, `--builder`, `--gate`, `--risk` (repeatable),
