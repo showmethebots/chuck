@@ -9,7 +9,8 @@ import (
 	"github.com/showmethebots/chuck/internal/preset"
 )
 
-// Print writes every change the plan would make, each file in full.
+// Print writes every change the plan would make. Each file is printed in full
+// except the vendored skills, which are named.
 func (p *Plan) Print(w io.Writer) {
 	say := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format+"\n", a...) }
 	from := "guessed from the repo's files"
