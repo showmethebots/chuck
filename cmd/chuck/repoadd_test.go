@@ -244,7 +244,6 @@ func TestRepoAddBadFlags(t *testing.T) {
 		"-builder":  {"--builder", "tinker", "--builder", "usher"},
 		"--deploy":  {"--deploy"},
 		"--wip":     {"--wip", "0"},
-		"--apply":   {"--apply"},
 	} {
 		r := repoAdd(t, []string{"go.mod"}, append(args, "acme/app")...)
 		if r.code == 0 || !strings.Contains(r.stderr, flag) || len(r.calls) != 0 || r.stdout != "" {

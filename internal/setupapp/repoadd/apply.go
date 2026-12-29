@@ -50,6 +50,9 @@ type Result struct {
 	// PR is the setup pull request's address, "" when the plan needs none
 	// or the apply did not get that far.
 	PR string
+	// Unchanged says the apply only found the pull request open already,
+	// holding these files.
+	Unchanged bool
 }
 
 // applier is one apply in progress.
@@ -61,6 +64,8 @@ type applier struct {
 	// ids are the pinned labels' ids, those of new labels added as made.
 	ids map[string]int64
 	pr  string
+	// moved says the branch was written, opened that the pull request was.
+	moved, opened bool
 }
 
 // Apply makes the changes shown names, as the person behind rd and w. It
@@ -116,6 +121,7 @@ func Apply(ctx context.Context, rd doctor.Reader, w Writer, c *config.Chuck, sho
 		out.Steps = append(out.Steps, st)
 	}
 	out.PR = a.pr
+	out.Unchanged = err == nil && len(steps) == 1 && a.pr != "" && !a.moved && !a.opened
 	return out, err
 }
 
@@ -299,6 +305,7 @@ func (a *applier) pushFiles(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	a.moved = true
 	if head == "" {
 		return a.w.Do(ctx, http.MethodPost, a.base+"/git/refs",
 			map[string]string{"ref": "refs/heads/" + HeadBranch, "sha": commit}, nil)
@@ -327,10 +334,10 @@ func (a *applier) openPR(ctx context.Context) error {
 	var made pull
 	if err := a.w.Do(ctx, http.MethodPost, a.base+"/pulls", map[string]string{
 		"title": a.plan.Title, "head": HeadBranch, "base": a.plan.Branch,
-		"body": "Sets this repo up for chuck: the CI workflow, `.claude/loop.json`, CODEOWNERS, the vendored agent skills, and any agent file the repo lacked.\n\nOpened from chuck's Set up page.",
+		"body": "Sets this repo up for chuck: the CI workflow, `.claude/loop.json`, CODEOWNERS, the vendored agent skills, and any agent file the repo lacked.\n\nOpened by chuck's setup, as the person who applied it.",
 	}, &made); err != nil {
 		return err
 	}
-	a.pr = made.URL
+	a.pr, a.opened = made.URL, true
 	return nil
 }

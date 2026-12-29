@@ -219,7 +219,9 @@ delete it rather than rewrite it.
   A repo apply from the dashboard (#142) writes only the plan the page
   showed: the POST names that held plan and carries none of it, and
   `repoadd.Apply` plans again and writes nothing unless the two are equal
-  (`TestSetupApplyOfAChangedRepo`). It commits only to `repoadd.HeadBranch`,
+  (`TestSetupApplyOfAChangedRepo`). `chuck repo add --apply` (#149) makes the
+  plan it printed through that same call, in the one device sign-in. An apply
+  commits only to `repoadd.HeadBranch`,
   never the default branch, and never forces a ref.
   What an apply reads is saved for, and shown to, only the person whose
   sign-in read it, and a repo it could not read keeps no earlier result

@@ -245,7 +245,8 @@ alone. Its Apply (#142) is one that writes: labels, Allow auto-merge,
 `merge-gate`, the `chuck-setup` branch and a pull request, all as that person.
 The POST only names the held plan, so no browser text reaches a write, and
 `repoadd.Apply` reads the repo again and writes nothing unless it gives that
-same plan.
+same plan. `chuck repo add --apply` (#149) makes the same writes through it,
+from a terminal, as whoever finished its device sign-in.
 `cmd/chuck` mounts none of it unless the engine was built, so
 every `${VAR}` outside `setup_app`, the OAuth client pair included, resolved.
 

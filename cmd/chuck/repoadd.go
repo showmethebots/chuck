@@ -16,11 +16,14 @@ import (
 
 const repoAddUsage = `usage: chuck repo add [flags] owner/repo
 
-Plans the setup of an existing repo for chuck, and changes nothing. It signs
-you in to the chuck-setup App (you must be a repo admin), prints doctor's
-table for the repo as it is, then every change a setup would make, and
-revokes the sign-in. --apply is not built yet (#149): until then, use Apply
-on the dashboard's Set up page.
+Sets an existing repo up for chuck. It signs you in to the chuck-setup App
+(you must be a repo admin), prints doctor's table for the repo as it is, then
+every change a setup would make, and makes none. With --apply it makes them,
+as you: the labels, Allow auto-merge, merge-gate, then one pull request with
+the files, which you merge. The sign-in is revoked when it ends.
+
+Running it again does only what is left. After the merge, that is nothing,
+and doctor's table is of the repo as set up.
 `
 
 // addFlags names the flag behind each setting repoadd.Settings.Check can
@@ -81,7 +84,7 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 	fs.StringVar(&s.Model, "model", s.Model, "model for every other stage")
 	fs.IntVar(&s.WIP, "wip", s.WIP, "issues in progress at once")
 	fs.IntVar(&s.StaleHours, "stale", s.StaleHours, "hours before an idle item is stale")
-	apply := fs.Bool("apply", false, "not built yet (#149)")
+	apply := fs.Bool("apply", false, "make the changes and open the setup pull request")
 	appID := fs.Int64("chuck-app-id", 0, "id of chuck's App, for doctor (default: from config/chuck.yaml, resolved from the environment)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -95,10 +98,6 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 	fail := func(format string, a ...any) int {
 		_, _ = fmt.Fprintf(stderr, "chuck repo add: "+format+"\n", a...)
 		return 1
-	}
-	if *apply {
-		_, _ = fmt.Fprintln(stderr, "chuck repo add: --apply is not built yet (#149): use Apply on the dashboard's Set up page")
-		return 2
 	}
 	s.Stack, s.Builder, s.Risk = preset.Stack(*stack), builder.name, risk
 	cfg, err := checkConfigDir(configDir)
@@ -122,37 +121,71 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 		return fail("%v", err)
 	}
 
-	var plan *repoadd.Plan
-	var report *doctor.Report
+	var res repoadd.Result
 	err = newSetupApp(sc).ApplyDevice(ctx, func(c setupapp.DeviceCode) {
 		_, _ = fmt.Fprintf(stderr, "Open %s and enter %s\n", c.VerificationURI, c.UserCode)
 	}, func(ctx context.Context, client *setupapp.Client) error {
 		rd := repoadd.Reader(client)
 		// The plan first: a repo the person cannot see gets neither.
-		var err error
-		if plan, err = repoadd.Build(ctx, rd, cfg, owner, repo, s); err != nil {
+		plan, err := repoadd.Build(ctx, rd, cfg, owner, repo, s)
+		if err != nil {
 			return err
 		}
-		report = doctor.Run(ctx, rd, doctor.Options{
+		report := doctor.Run(ctx, rd, doctor.Options{
 			Owner: owner, Repo: repo, CodeOwner: cfg.CodeOwner, ChuckAppID: *appID, Chuck: cfg,
 		})
-		return nil
-	})
-	if report != nil {
-		_, _ = fmt.Fprintln(stdout, "Before:")
+		heading := "Before:"
+		if !plan.Changes() {
+			heading = "Now:"
+		}
+		_, _ = fmt.Fprintln(stdout, heading)
 		report.Text(stdout)
 		_, _ = fmt.Fprintln(stdout)
 		plan.Print(stdout)
 		_, _ = fmt.Fprintln(stdout)
-		if plan.Changes() {
-			_, _ = fmt.Fprintln(stdout, "Nothing was changed. Run again with --apply to make these changes.\n"+
-				"(--apply is not built yet, #149: until then, use Apply on the dashboard's Set up page.)")
-		} else {
-			_, _ = fmt.Fprintln(stdout, "Nothing was changed: the repo is already set up with these settings.")
+		switch {
+		case !plan.Changes():
+			_, _ = fmt.Fprintln(stdout, "Nothing to change: the repo is already set up with these settings.")
+			return nil
+		case !*apply:
+			_, _ = fmt.Fprintln(stdout, "Nothing was changed. Run again with --apply to make these changes.")
+			return nil
 		}
-	}
-	if err != nil {
+		// Apply plans again, and stops if the repo changed since the print.
+		res, err = repoadd.Apply(ctx, rd, client, cfg, plan)
+		printApplied(stdout, res)
+		return err
+	})
+	switch {
+	case err == nil:
+		return 0
+	case len(res.Steps) == 0:
 		return fail("%v", err)
 	}
-	return 0
+	for _, st := range res.Steps {
+		if st.State == repoadd.StepFailed {
+			return fail("%s: %v\nRun it again once that is fixed: it does only what is left.", st.Name, err)
+		}
+	}
+	// Every step was done, so what failed is the revoke.
+	return fail("%v", err)
+}
+
+// printApplied says how far an apply got, and ends with the setup pull
+// request.
+func printApplied(w io.Writer, res repoadd.Result) {
+	switch {
+	case len(res.Steps) == 0:
+		return
+	case res.Unchanged:
+		_, _ = fmt.Fprintln(w, "Nothing was changed: the setup pull request is already open.")
+	default:
+		_, _ = fmt.Fprintln(w, "Applied:")
+		for _, st := range res.Steps {
+			_, _ = fmt.Fprintf(w, "  %-7s  %s\n", st.State, st.Name)
+		}
+	}
+	if res.PR != "" {
+		_, _ = fmt.Fprintf(w, "Setup pull request: %s\nMerging it is the step left.\n", res.PR)
+	}
 }

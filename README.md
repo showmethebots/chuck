@@ -108,9 +108,10 @@ documents are current and which are history.
 separate from chuck's own App, which keeps its narrow permissions. chuck
 uses it only as the person who asks, with their user access token, which is
 held in memory for one apply and revoked when the apply ends. chuck never
-holds a private key for it. `chuck repo org-setup` (below) is the one command
-and the Set up page's **Apply** are what write with it. The Repos page's
-Refresh, the Set up form's Show plan and `chuck repo add` only read.
+holds a private key for it. The Set up page's **Apply**, `chuck repo add
+--apply` and `chuck repo org-setup --apply` (below) are what write with it. The
+Repos page's Refresh, the Set up form's Show plan and both commands without
+`--apply` only read.
 
 **Refresh** on `/repos` signs you in to it (a step-up like an approval's),
 reads every repo it can see for you, and revokes the sign-in. Each repo shows
@@ -169,21 +170,30 @@ holds, keeping its history. The result page links the pull request and shows
 doctor's table, read after the apply. Setting `merge-gate` takes an
 organization permission to edit custom property values, which an owner has.
 
-### Plan a repo's setup from the CLI
+### Set up an existing repo from the CLI
 
 ```sh
-chuck repo add owner/repo                                      # the plan; changes nothing
-chuck repo add --builder tinker --risk 'billing/**' owner/repo
+chuck repo add --apply --builder tinker owner/repo
 ```
+
+Then merge the pull request it links: that is the one step left. The org needs
+its one-time setup first (below).
 
 With `CHUCK_SETUP_CLIENT_ID` and `CHUCK_SETUP_CLIENT_SECRET` set, it signs a
 repo admin in to `chuck-setup` by device code, prints `chuck repo doctor`'s
-table for the repo as it is, then every change a setup would make (the labels,
-Allow auto-merge, `merge-gate`, and the setup pull request's files), and
-revokes the sign-in. It is the engine behind the Set up
-page, with the same settings as flags: `--stack`, `--test`, `--builder`,
-`--gate`, `--risk` (repeatable), `--model-intake`, `--model`, `--wip` and
-`--stale`. `--deploy` is refused, and `--apply` is not built yet (#149).
+table for the repo as it is and every change it would make, then makes them as
+that person: the labels, Allow auto-merge, `merge-gate`, and one pull request
+with the files. It revokes the sign-in however it ends. Without `--apply` it
+stops after the plan and changes nothing.
+
+If GitHub refuses a step, it names it and stops there, and running it again
+does what is left. While the setup pull request is open, running it again links
+the same one. After the merge there is nothing left to change, and it prints
+doctor's table of the repo as set up.
+
+It is the engine behind the Set up page, with the same settings as flags:
+`--stack`, `--test`, `--builder`, `--gate`, `--risk` (repeatable),
+`--model-intake`, `--model`, `--wip` and `--stale`. `--deploy` is refused.
 
 The setup pull request holds `ci.yml`, `loop.json`, CODEOWNERS and the
 skills chuck vendors for itself (`.claude/skills/` and `.claude/skills.json`,
@@ -224,7 +234,7 @@ merge a pull request past it; `doctor` accepts that one bypass.
 ## Layout
 
 ```text
-cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96), `repo add` (plan a repo's setup, changes nothing; #115), `repo org-setup` (one-time org gates; #114)
+cmd/chuck/          entrypoint: `run` (server), `validate` (config and loop.json check), `repo doctor` (is a repo ready for chuck, read-only; #96), `repo add` (plan a repo's setup or, with `--apply`, make it; #115), `repo org-setup` (one-time org gates; #114)
 cmd/chuck-worker/   the worker image's entrypoint: spec, token, clone, claude, verdict
 agentskills.go      embeds `.claude/skills`, which `repo add` copies into a repo
 internal/config/    config/chuck.yaml and per-repo .claude/loop.json: strict decoding, validation
