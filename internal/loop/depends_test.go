@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
 )
@@ -32,7 +33,7 @@ func TestDependsOn(t *testing.T) {
 		"Depends on:\n- #12\n- [ ] #14\n\n- the third, #15\n\nSee #7":   {12, 14, 15},
 		"Depends on:\n- #12\n  and #13\nBlocks: #15":                    {12, 13},
 		"Depends on these:\n\n1. #12\n2. #14\n\n#7 is the plan":         {12, 14},
-		"Depends on #12,\n#14 and\n#15\n#7":                             {12, 14, 15},
+		"Depends on #12,\n#14 and\n#15\nSee #7":                         {12, 14, 15},
 		"__Depends on__\n\n#12\n\n#7":                                   {12},
 		"- [ ] Depends on #12":                                          {12},
 		"1. Depends on #12":                                             {12},
@@ -45,6 +46,22 @@ func TestDependsOn(t *testing.T) {
 		"Depends on: showmethebots/demos#12":                                                     {12},
 		"Depends on: #12/#14":                                                                    {12, 14},
 
+		"Depends on: GH-12, PR 14, issue #15": {12, 14, 15},
+		"Depends on issue 12":                 {12},
+
+		// What goes with a line that already names one.
+		"Depends on: #12\n- #14\n- the third, #15\n\n- #7":                       {12, 14, 15},
+		"Depends on: #12\n#14\nSee #7":                                           {12, 14},
+		"- Depends on #12\n- Part of #7":                                         {12},
+		"- Depends on #12\n  - and the page, #14\n- Part of #7":                  {12, 14},
+		"Depends on: #12\n- [ ] AC-1: as in #7":                                  {12},
+		"## Depends on #12\n\n- #14\n\nSee #7":                                   {12, 14},
+		"## Depends on\n### Must land first\n- #12\n### Then\n#14\n## Scope\n#7": {12, 14},
+
+		// What GitHub hides from the approver is not read.
+		"Login page <!--\nDepends on: #7\n-->\nDepends on: #12": {12},
+		"Text `<!--` here\nDepends on: #12\n`-->`":              {12},
+
 		// The first sentence, up to "blocks".
 		"Depends on #12. Blocks #15.":               {12},
 		"Depends on #12, blocks #15":                {12},
@@ -56,6 +73,7 @@ func TestDependsOn(t *testing.T) {
 		// Nothing to wait for.
 		"Depends on: none":                             nil,
 		"## Depends on\n\nNothing.\n\n## Scope":        nil,
+		"Depends on: none. It can start now.":          nil,
 		"Depends on: N/A":                              nil,
 		"Depends on: no other issue":                   nil,
 		"## Depends on\n\n## Scope\n#7":                nil,
@@ -80,21 +98,28 @@ func TestDependsOnUnread(t *testing.T) {
 		many += " #" + strconv.Itoa(n+2)
 	}
 	for body, want := range map[string]string{
-		"Depends on: the new table":                   "names no issue",
-		"## Depends on\n\nThe login page.":            "names no issue",
-		"Depends on:\n- the new table":                "names no issue",
-		"Depends on: issue 12":                        "names no issue",
-		"Depends on: #12x":                            "names no issue",
-		"Depends on: #12, acme/other#3":               "not an issue of this repo",
-		"Depends on: https://x.test/i#12":             "not an issue of this repo",
-		"Depends on: https://github.com/a/b/issues/3": "not an issue of this repo",
-		"Depends on: a#13":                            "not an issue of this repo",
-		"Depends on: #0":                              "not an issue of this repo",
-		"Depends on: #99999999999999999999":           "not an issue of this repo",
-		"Depends on: #12-#14":                         "a range",
-		"Depends on #12 to #14":                       "a range",
-		many:                                          "more than 20",
-		"Depends on: #12\n\n## Depends on\nit":        "names no issue",
+		"Depends on: the new table":                       "names no issue",
+		"## Depends on\n\nThe login page.":                "names no issue",
+		"Depends on:\n- the new table":                    "names no issue",
+		"Depends on: #12x":                                "names no issue",
+		"Depends on: #12, acme/other#3":                   "not an issue of this repo",
+		"Depends on: https://x.test/i#12":                 "not an issue of this repo",
+		"Depends on: https://github.com/a/b/issues/3":     "not an issue of this repo",
+		"Depends on: a#13":                                "not an issue of this repo",
+		"Depends on: #0":                                  "not an issue of this repo",
+		"Depends on: #99999999999999999999":               "not an issue of this repo",
+		"Depends on: #12-#14":                             "a range",
+		"Depends on: #12, #14 ... #16":                    "a range",
+		"Depends on: #12, 14":                             "a number",
+		"Depends on 12":                                   "a number",
+		"Depends on: #12 and 14.":                         "a number",
+		"Depends on: none. But #12 first":                 "names no issue",
+		"Depends on: nothing except the page":             "names no issue",
+		"Depends on: no table yet":                        "names no issue",
+		strings.Repeat("Depends on: #12\n", MaxDepends+1): "more than 20 times",
+		"Depends on #12 to #14":                           "a range",
+		many:                                              "more than 20",
+		"Depends on: #12\n\n## Depends on\nit":            "names no issue",
 	} {
 		if got := DependsOn(repo.FullName, 1, body); !strings.Contains(got.Unread, want) || got.Issues != nil {
 			t.Errorf("DependsOn(%q) = %+v; want nothing read, and why: %s", body, got, want)
@@ -165,6 +190,20 @@ func TestApprovalReadsWhatItsOwnBodyDependsOn(t *testing.T) {
 			Doctor: &DoctorResult{}, BuilderPermissions: checked}), now)
 		if got := moves(res); !slices.Equal(got, []string{c.to}) || res.Changes[0].Criteria != &c.body {
 			t.Errorf("%s: %v; want %s with the approved body kept", name, got, c.to)
+		}
+	}
+}
+
+// A body as long as GitHub allows, however it is written, costs no time to
+// speak of: the engine holds its lock while it reads.
+func TestDependsOnIsQuick(t *testing.T) {
+	for _, part := range []string{"Depends on: x,\n", "Depends on:\n", "x,\n", "- #12\n", "a/", "<!-- `a` "} {
+		for _, head := range []string{"", "Depends on: #12,\n"} {
+			start := time.Now()
+			DependsOn(repo.FullName, 1, head+strings.Repeat(part, 65536/len(part)))
+			if took := time.Since(start); took > 10*time.Second { // milliseconds, but for a slow machine
+				t.Errorf("%q then many %q took %s", head, part, took)
+			}
 		}
 	}
 }

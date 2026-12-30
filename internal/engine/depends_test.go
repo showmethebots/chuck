@@ -127,6 +127,31 @@ func TestAnOpenIssueIsNotAPlan(t *testing.T) {
 	fx.gh.issue(20).subs = []int{20, 21} // names itself
 	fx.tick()
 	fx.wantHeld(14)
+	// A part in another repo is not this repo's issue of that number.
+	fx.gh.issue(20).subs = []int{22}
+	fx.gh.issue(22).foreign = true
+	fx.tick()
+	fx.wantHeld(14)
+	fx.gh.issue(22).closed = true
+	fx.tick()
+	fx.wantBuilding(14)
+}
+
+// A part that names its own plan waits for the plan's other parts only: the
+// plan cannot be done before it is.
+func TestAPartDoesNotWaitForItself(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	fx.seed("issue", 14, 0, "awaiting-approval")
+	fx.seed("issue", 20, 0, "closed")
+	fx.seed("issue", 23, 0, "closed")
+	fx.gh.issue(20).subs = []int{14, 21, 23}
+	fx.gh.issue(23).subs = []int{24} // a part that is a plan
+	fx.gh.issue(24).closed = true
+	fx.approveBody(14, "## Depends on\n\nThe table piece of #20 (#21)")
+	fx.wantHeld(14)
+	fx.gh.issue(21).closed = true
+	fx.tick()
+	fx.wantBuilding(14)
 }
 
 // One issue with a long list holds only itself, and costs one read.
@@ -157,7 +182,7 @@ func TestDependsTimeIsSpentOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	fx.gh.issue(12).closed = true
-	rc.closedSpent = dependsTime
+	rc.dependsSpent = dependsTime
 	var f loop.Facts
 	fx.e.readDepends(fx.ctx, rc, &f, 14, "Depends on: #12")
 	if len(f.DependsClosed) != 0 {

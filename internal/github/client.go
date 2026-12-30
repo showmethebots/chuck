@@ -239,7 +239,10 @@ type Issue struct {
 	// ParentIssueURL is the API URL of the issue this one is a sub-issue
 	// of, or "".
 	ParentIssueURL string `json:"parent_issue_url"`
-	Labels         []struct {
+	// RepositoryURL is the API URL of the issue's repo: a sub-issue may be
+	// in another one of the same owner.
+	RepositoryURL string `json:"repository_url"`
+	Labels        []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
 	PullRequest *struct{} `json:"pull_request"`

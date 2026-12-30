@@ -187,11 +187,10 @@ type repoCtx struct {
 	api  RepoAPI
 	loop loop.Repo
 	bot  int64
-	// closed is, by number, whether an issue others depend on was closed
-	// when this input, or this tick of the repo, read it (#176), and
-	// closedSpent what those reads have taken.
-	closed      map[int]bool
-	closedSpent time.Duration
+	// needed are the issues others depend on, as this input, or this tick
+	// of the repo, read them (#176), and dependsSpent what that has taken.
+	needed       map[int]needed
+	dependsSpent time.Duration
 }
 
 // isBuilder says whether id is the bot user of a builder in

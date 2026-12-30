@@ -163,11 +163,15 @@ func (f *fakeGitHub) IssueEvents(_ context.Context, n int) ([]github.IssueEvent,
 	return append([]github.IssueEvent(nil), f.issue(n).events...), nil
 }
 
-func (f *fakeGitHub) SubIssues(_ context.Context, n int) ([]int, error) {
+func (f *fakeGitHub) SubIssues(_ context.Context, n int) ([]github.Issue, error) {
 	if err := f.enter("SubIssues"); err != nil {
 		return nil, err
 	}
-	return f.issue(n).subs, nil
+	var out []github.Issue
+	for _, s := range f.issue(n).subs {
+		out = append(out, github.Issue{Number: s, State: "open"})
+	}
+	return out, nil
 }
 
 func (f *fakeGitHub) OpenIssuesWithLabel(_ context.Context, label string) ([]github.Issue, error) {
