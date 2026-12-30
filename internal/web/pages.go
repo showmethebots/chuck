@@ -89,8 +89,8 @@ type Pages struct {
 	// IssueAuthors are the bots, besides humans, whose issues Approve all
 	// may take (config issue_authors, #113).
 	IssueAuthors []int64
-	// Survey is what /repos' Refresh holds each repo to (#140). Its
-	// CodeOwner is whoever presses.
+	// Survey is what /repos' Refresh and the read after an apply hold each
+	// repo to (#140). survey fills in its CodeOwner.
 	Survey doctor.SurveyOptions
 	Log    *slog.Logger
 	// MonthlyCapUSD and PerRepoCapUSD are spend.monthly_usd and

@@ -81,7 +81,7 @@
 
 {{define "setupagain"}}
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<input type="hidden" name="stack" value="{{.F.Stack}}"><input type="hidden" name="prefilled_stack" value="{{.F.PrefilledStack}}">
+{{if .F.Stack}}<input type="hidden" name="stack" value="{{.F.Stack}}">{{end}}<input type="hidden" name="prefilled_stack" value="{{.F.PrefilledStack}}">
 <input type="hidden" name="test" value="{{.F.Test}}"><input type="hidden" name="builder" value="{{.F.Builder}}">
 <input type="hidden" name="gate" value="{{.F.Gate}}"><input type="hidden" name="risk" value="{{.F.Risk}}">
 <input type="hidden" name="model_intake" value="{{.F.IntakeModel}}"><input type="hidden" name="model" value="{{.F.Model}}">
@@ -90,6 +90,19 @@
 
 {{define "notrevoked"}}
 <p class="notice">GitHub did not confirm that the sign-in token was revoked. Revoke chuck-setup yourself: open <a href="https://github.com/settings/apps/authorizations">github.com/settings/apps/authorizations</a> and press Revoke beside chuck-setup.</p>
+{{end}}
+
+{{define "finishempty"}}
+<form class="act" method="post" action="/repos/new">
+{{template "createagain" .}}<input type="hidden" name="finish" value="1">
+{{if not .F.Stack}}<label>Stack
+<select name="stack" required>
+<option value="">choose one</option>
+{{range .Stacks}}<option value="{{.}}">{{.}}</option>
+{{end}}</select></label>
+<p class="brief">The repo has no files to guess it from.</p>{{end}}
+<button type="submit">Plan finishing it</button>
+</form>
 {{end}}
 
 {{define "createagain"}}

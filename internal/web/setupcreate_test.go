@@ -106,6 +106,8 @@ func TestCreate(t *testing.T) {
 	for _, tc := range []struct{ visibility, gate string }{{"private", "chuck"}, {"public", "owner"}} {
 		t.Run(tc.visibility, func(t *testing.T) {
 			f := newCreateFixture(t)
+			// Not whoever presses, and doctor holds the repo to it all the same.
+			f.pages.Survey.Chuck.CodeOwner = "acme/platform"
 			plan, id := f.createPlan(map[string]string{"visibility": tc.visibility, "gate": tc.gate})
 			files := []string{".claude/loop.json", ".claude/project-profile.md", ".claude/skills.json", ".github/CODEOWNERS", ".github/workflows/ci.yml", "AGENTS.md", "CLAUDE.md"}
 			_, skills, err := preset.Skills()
@@ -136,7 +138,7 @@ func TestCreate(t *testing.T) {
 			code, to := f.signIn(rec, humanID)
 			body := f.body(to)
 			wants(t, body, "The repo was created as planned.", repoLink, "<td>Create the repo, "+tc.visibility+"</td>",
-				"doctor, read after the apply", "<th>Check</th>")
+				"doctor, read after the apply", "<th>Check</th>", "each naming @acme/platform</td>")
 			lacks(t, body, "<form class=\"act\" method=\"post\" action=\"/repos", "was not revoked", "did not confirm")
 
 			for _, w := range f.repo.Writes {
@@ -229,7 +231,7 @@ func TestCreateOfARepoThatExists(t *testing.T) {
 		over map[string]string
 		want []string
 	}{
-		"with commits": {repotest.New(), nil, []string{"acme/app already exists and has commits. Nothing was changed.", `<a href="/repos/acme/app/setup">`}},
+		"with commits": {repotest.New(), nil, []string{"acme/app already exists and has commits. Nothing was changed.", `action="/repos/acme/app/setup"`, "Plan setting it up"}},
 		"empty":        {repotest.Empty(), nil, []string{"acme/app already exists, private, with no commits. Nothing was changed.", "Plan finishing it"}},
 		"empty, of another visibility": {repotest.Empty(), map[string]string{"visibility": "public"},
 			[]string{"acme/app already exists, empty, and is private, not public", "There is no plan."}},
@@ -377,4 +379,42 @@ func TestCreateStoppedPartWay(t *testing.T) {
 			t.Errorf("gate %q, pulls %q", f.repo.Gate, f.repo.Pulls)
 		}
 	})
+}
+
+// Set up refuses a repo with no commit before it writes anything, and hands
+// it to the Create form with the settings chosen.
+func TestSetUpOfARepoWithNoCommit(t *testing.T) {
+	f := newCreateFixture(t)
+	f.repo = repotest.Empty()
+	f.repo.GitDir = t.TempDir()
+	_, to := f.signIn(f.postForm(setupPath, f.createFields(map[string]string{"gate": "owner"})), humanID)
+	body := f.body(to)
+	wants(t, body, "acme/app has no commit yet", "Nothing was changed.", `action="/repos/new"`,
+		`name="visibility" value="private"`, `name="gate" value="owner"`, `name="finish" value="1"`, "Plan finishing it")
+	lacks(t, body, ">Apply</button>", "There is no plan.")
+	if len(f.repo.Writes) != 0 {
+		t.Errorf("writes %q", f.repo.Writes)
+	}
+
+	// With no stack chosen there is none to guess, so it is asked for here.
+	lacks(t, body, `<select name="stack"`)
+	_, to = f.signIn(f.postForm(setupPath, f.createFields(map[string]string{"stack": ""})), humanID)
+	wants(t, f.body(to), `<select name="stack" required>`, `<option value="static">`)
+
+	body, id := f.createPlan(map[string]string{"gate": "owner", "finish": "1"})
+	wants(t, body, "with no commits. This finishes it.")
+	body, _ = f.create(id)
+	wants(t, body, "The repo was created as planned.")
+	if len(f.repo.Files("main")) == 0 || f.repo.Gate != "owner" {
+		t.Errorf("gate %q, files %d", f.repo.Gate, len(f.repo.Files("main")))
+	}
+}
+
+// The way from Create to Set up keeps the settings chosen.
+func TestCreateHandsItsSettingsToSetUp(t *testing.T) {
+	f := newCreateFixture(t)
+	f.repo = repotest.New()
+	body, _ := f.createPlan(map[string]string{"gate": "owner", "wip": "4"})
+	form := body[strings.Index(body, `action="/repos/acme/app/setup"`):]
+	wants(t, form, `name="gate" value="owner"`, `name="wip" value="4"`, `name="stack" value="go"`, "Plan setting it up")
 }

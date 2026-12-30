@@ -71,10 +71,16 @@ type stack struct {
 	test string
 	// setup is the workflow steps between the checkout and the test.
 	setup string
-	// risk is what chuck never merges by itself. It covers, at least, what
-	// defines the default test command and what names the dependencies.
+	// risk is what chuck never merges by itself, besides agentRisk. It
+	// covers, at least, what defines the default test command and what names
+	// the dependencies.
 	risk []string
 }
+
+// agentRisk is the rules agents read, at any depth, which are risk paths
+// whatever the stack: without them a builder's change to its own rules
+// could merge on a clean review alone.
+var agentRisk = []string{"**/" + AgentsFile, "**/" + ClaudeFile, "**/CLAUDE.local.md"}
 
 var stacks = map[Stack]stack{
 	Node: {
@@ -156,8 +162,6 @@ type Options struct {
 	// Repo ("owner/name") and Visibility, when known, go into the project
 	// profile (AgentFiles).
 	Repo, Visibility string
-	// New says the repo is being created, by `chuck repo new`.
-	New bool
 }
 
 // File is one file a preset writes.
@@ -199,7 +203,7 @@ func Files(o Options) ([]File, error) {
 		return nil, err
 	}
 
-	risk := slices.Clone(s.risk)
+	risk := slices.Concat(agentRisk, s.risk)
 	for _, g := range o.Risk {
 		if err := CheckRisk(g); err != nil {
 			return nil, err

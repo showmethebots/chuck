@@ -66,8 +66,9 @@ type shownPlan struct {
 	// Plan is nil when there is none to show, and Why says why.
 	Plan *repoadd.Plan
 	Why  string
-	// Taken says there is none because the repo to create is there already:
-	// takenEmpty or takenCommits.
+	// Taken says there is none because the plan was asked of the wrong form:
+	// the repo to create is there already (takenEmpty or takenCommits), or
+	// the one to set up has no commit (takenEmpty).
 	Taken      string
 	NotRevoked bool
 	// ID names this reading of the plan: Apply posts it, so that only the
@@ -203,12 +204,14 @@ func (p *Pages) renderSetup(w http.ResponseWriter, r *http.Request, owner, repo 
 	p.render(w, r, "setup", "Set up "+owner+"/"+repo, p.formData(owner, repo, f, problems))
 }
 
+var stacks = []preset.Stack{preset.Node, preset.Go, preset.Static}
+
 // formData is what the Set up and the Create form both show.
 func (p *Pages) formData(owner, repo string, f setupFields, problems repoadd.Problems) map[string]any {
 	return map[string]any{
 		"Owner": owner, "Name": repo, "F": f, "Problems": problems,
 		"Builders": builderNames(p.Survey.Chuck), "CanSetup": p.canSetup(),
-		"Stacks": []preset.Stack{preset.Node, preset.Go, preset.Static},
+		"Stacks": stacks,
 	}
 }
 
@@ -276,7 +279,12 @@ func (p *Pages) showPlan(w http.ResponseWriter, r *http.Request) {
 		return buildErr
 	}, func(w http.ResponseWriter, r *http.Request, err error) {
 		shown := &shownPlan{Plan: plan, NotRevoked: errors.Is(err, setupapp.ErrNotRevoked), ID: randomToken(), Fields: f}
-		if plan == nil {
+		var refused *repoadd.Refusal
+		switch {
+		case errors.As(buildErr, &refused) && refused.NoCommits:
+			// Only the Create form can finish it, and it asks for this.
+			shown.Taken, shown.Fields.Visibility = takenEmpty, refused.Visibility
+		case plan == nil:
 			shown.Why = noPlan(buildErr)
 		}
 		p.keepPlan(k, shown)
@@ -346,7 +354,7 @@ func (p *Pages) planPage(kind planKind) http.HandlerFunc {
 			"Owner": owner, "Name": repo, "Shown": shown, "Plan": shown.Plan, "Files": files,
 			"Skills": skills, "F": shown.Fields, "Create": kind == create,
 			"CanApply": p.canSetup(), "Superseded": r.URL.Query().Has("newer"),
-			"LoopFile": config.LoopFile,
+			"LoopFile": config.LoopFile, "Stacks": stacks,
 		})
 	}
 }

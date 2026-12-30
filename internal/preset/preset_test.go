@@ -145,12 +145,48 @@ func TestLoopJSON(t *testing.T) {
 	}
 }
 
+// chuck never merges a change to a file its own setup wrote by itself.
+func TestEveryFileOfASetupIsARiskPath(t *testing.T) {
+	_, skills, err := Skills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []Stack{Node, Go, Static} {
+		o := opts(s)
+		wrote, err := Files(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, err := AgentFiles(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := config.ParseLoop([]byte(files(t, o)[config.LoopFile]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range slices.Concat(wrote, agent, skills) {
+			if !l.IsRiskPath(f.Path) {
+				t.Errorf("%s: %s is not a risk path", s, f.Path)
+			}
+		}
+		for _, p := range []string{"sub/AGENTS.md", "sub/CLAUDE.md", "CLAUDE.local.md"} {
+			if !l.IsRiskPath(p) {
+				t.Errorf("%s: %s is not a risk path", s, p)
+			}
+		}
+	}
+}
+
 func TestCodeowners(t *testing.T) {
 	o := opts(Static)
 	o.CodeOwner = "@clark"
 	o.Risk = []string{"Makefile", ".github/**", "infra/**"}
 	want := `/.claude/** @clark
 /.github/** @clark
+/**/AGENTS.md @clark
+/**/CLAUDE.md @clark
+/**/CLAUDE.local.md @clark
 /GNUmakefile @clark
 /makefile @clark
 /Makefile @clark

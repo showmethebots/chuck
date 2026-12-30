@@ -224,6 +224,10 @@ type Refusal struct {
 	// HasCommits says the repo to create is there already, with commits: it
 	// is Build's to plan, not BuildNew's.
 	HasCommits bool
+	// NoCommits says the repo to set up has no commit: it is BuildNew's to
+	// plan, not Build's. Visibility is then what the repo is.
+	NoCommits  bool
+	Visibility string
 }
 
 func (r *Refusal) Error() string { return r.why }
@@ -267,6 +271,14 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 	if r.Owner.Type == "User" {
 		return nil, refuse("only an organization's repo has a merge-gate property to set")
 	}
+	// A setup is a pull request, which takes a commit to open against. Said
+	// here, before an apply has made labels and set the gate.
+	if empty, err := noCommits(ctx, rd, base); err != nil {
+		return nil, err
+	} else if empty {
+		return nil, &Refusal{NoCommits: true, Visibility: r.Visibility,
+			why: fmt.Sprintf("%s/%s has no commit yet: `chuck repo new %s/%s` makes its first", owner, repo, owner, repo)}
+	}
 	// Apply commits to HeadBranch, which must never be the default branch.
 	if strings.EqualFold(r.DefaultBranch, HeadBranch) {
 		return nil, refuse("the default branch is %s, which the setup pull request needs for its own", HeadBranch)
@@ -281,7 +293,7 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 		var root []struct {
 			Name string `json:"name"`
 		}
-		// An empty repo answers 404.
+		// A repo with no files may answer 404.
 		if err := get(ctx, rd, base+"/contents", &root); err != nil && !notFound(err) {
 			return nil, err
 		}
@@ -306,6 +318,16 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 		return nil, err
 	}
 	return out, nil
+}
+
+// noCommits reads whether the repo has none, which GitHub answers with 409.
+func noCommits(ctx context.Context, rd doctor.Reader, base string) (bool, error) {
+	_, err := rd.Get(ctx, base+"/commits?per_page=1")
+	var se *doctor.StatusError
+	if errors.As(err, &se) && se.Status == http.StatusConflict {
+		return true, nil
+	}
+	return false, err
 }
 
 // readGate is the repo's merge-gate value, "" when it has none.
@@ -377,7 +399,7 @@ func (p *Plan) render(ctx context.Context, rd doctor.Reader, base, codeOwner, vi
 		Stack: p.Stack, DefaultBranch: p.Branch, CodeOwner: codeOwner, Gate: gate,
 		Test: s.Test, Risk: s.Risk, Builder: s.Builder, IntakeModel: s.IntakeModel, Model: s.Model,
 		WIP: s.WIP, StaleHours: s.StaleHours, Labels: pins,
-		Repo: p.Owner + "/" + p.Repo, Visibility: visibility, New: p.New,
+		Repo: p.Owner + "/" + p.Repo, Visibility: visibility,
 	}
 	files, err := preset.Files(p.options)
 	// Files reads nothing, so what it rejects is no failed read.

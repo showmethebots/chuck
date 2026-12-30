@@ -52,8 +52,7 @@ func (p *Pages) applyPlan(kind planKind) http.HandlerFunc {
 			http.Redirect(w, r, at+"/plan?newer=1", http.StatusSeeOther)
 			return
 		}
-		opt, userID := p.Survey, sess.UserID
-		opt.CodeOwner = sess.Login
+		opt, userID := p.survey(), sess.UserID
 		plan, cfg := shown.Plan, p.Survey.Chuck
 		there := kind == setUp || plan.Exists
 		// The apply and the answer to it run one after the other, in the
