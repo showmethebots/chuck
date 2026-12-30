@@ -292,6 +292,8 @@ misses without them, and chuck gives out no work in a repo with a miss
   Two rulesets do too: a lock that leaves out all of `builders/**`, and a
   second on `builders/**` that leaves out only those lanes. `doctor` then
   marks one row `review`, which holds nothing.
+  Let org owners bypass it: setting up a repo makes a `chuck-setup` branch as
+  the person who pressed Apply. Never let a builder's App bypass it.
 - **A tag lock** that restricts creations, updates and deletions of every tag.
 
 `chuck repo doctor` names what is still open.

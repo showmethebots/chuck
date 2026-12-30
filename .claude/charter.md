@@ -412,11 +412,10 @@ answer, and then for Clark's change to this file.
 | Where does the warden run once it decides, and who holds its keys? | A key that can clear a gate, in chuck's process or in an app of its own | no issue yet |
 | Does it ever clear the rest of the kernel, the code that decides merges? | A model could then pass a change to the gate itself | no issue yet |
 
-Open work that needs no new power, so only its issue has to be approved: #52
-(GitHub's webhook ranges), #130 (a clean shutdown), #156 (counted findings),
-#176 (an issue waits until those it needs are merged, or are in the same
-roll-up), #184 (release a stuck issue) and #191 (setting up a repo never
-overwrites its own CI or code owner rules).
+Open work that needs no new power, so only its issue has to be approved: #176
+(an issue waits until those it needs are merged, or are in the same roll-up),
+#184 (release a stuck issue) and #191 (setting up a repo never overwrites its
+own CI or code owner rules).
 
 ## Known gaps
 
