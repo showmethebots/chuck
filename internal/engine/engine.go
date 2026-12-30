@@ -197,11 +197,11 @@ type repoCtx struct {
 	api  RepoAPI
 	loop loop.Repo
 	bot  int64
-	// needed are the issues others depend on, and plans what the open ones
-	// were split into, as this input, or this tick of the repo, read them
-	// (#176); dependsSpent is what that has taken.
+	// needed are the issues others depend on and those above, and parts the
+	// sub-issues of the plans among them, as this input, or this tick of the
+	// repo, read them (#176); dependsSpent is what that has taken.
 	needed       map[int]github.Issue // State "" when it could not be read
-	plans        map[int]plan
+	parts        map[int][]github.Issue
 	dependsSpent time.Duration
 }
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -199,6 +200,11 @@ func (f *fakeGitHub) GetIssue(_ context.Context, n int) (github.Issue, error) {
 	out := github.Issue{Number: n, Title: is.title, Body: is.body, State: "open"}
 	if is.closed {
 		out.State = "closed"
+	}
+	for up, p := range f.issues {
+		if slices.Contains(p.subs, n) && up != n {
+			out.ParentIssueURL = fmt.Sprintf("https://api.github.com/repos/showmethebots/demos/issues/%d", up)
+		}
 	}
 	if is.isPR {
 		out.PullRequest = &struct{}{}

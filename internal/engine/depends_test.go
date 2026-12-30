@@ -76,6 +76,7 @@ func TestATickReadsADependencyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fx.gh.issue(12).body = "- [ ] AC-1: x"
 	before := fx.gh.count("GetIssue")
 	for _, n := range []int{14, 15, 16} {
 		it := fx.item("issue", n)
@@ -186,6 +187,31 @@ func TestAPartOfAPlanNotApproved(t *testing.T) {
 	fx.gh.issue(20).body = "the approach"
 	fx.tick()
 	fx.wantBuilding(14)
+}
+
+// An open issue with many parts costs the one that names it a read or two,
+// not one for each part, so it holds nobody else.
+func TestABigOpenPlanIsNotReadThrough(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	fx.seed("issue", 14, 0, "awaiting-approval")
+	fx.seed("issue", 20, 0, "closed")
+	for n := range 50 {
+		fx.seed("issue", 100+n, 0, "closed")
+		fx.gh.issue(20).subs = append(fx.gh.issue(20).subs, 100+n)
+	}
+	fx.approveBody(14, "Depends on: #20")
+	fx.wantHeld(14)
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := fx.gh.count("GetIssue") + fx.gh.count("SubIssues")
+	var f loop.Facts
+	fx.e.readDepends(fx.ctx, rc, &f, 14, "Depends on: #20")
+	// #20, #14, and the parts of #20 and of its first.
+	if n := fx.gh.count("GetIssue") + fx.gh.count("SubIssues") - before; n != 4 || len(f.DependsClosed)+len(f.OwnPlans) != 0 {
+		t.Errorf("%d reads for one open plan, facts %+v; want 4 and none", n, f)
+	}
 }
 
 // One issue with a long list holds only itself, and costs one read.

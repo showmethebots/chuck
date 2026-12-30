@@ -34,20 +34,22 @@ var (
 		`\b(?:GH-|(?:issues?|prs?|pull requests?)[ \t]*#?)([0-9]+)\b|(\w*)#([0-9]+)\b`)
 	// bareRe and rangeRe look at a line whose issues are each made one "#":
 	// a number standing where an issue would, and a range.
-	bareRe  = regexp.MustCompile(`(?i)(?:^|[,;&+]|#[ \t]*/|\band\b|\bor\b)[ \t*_(\[]*[0-9]+\b`)
+	bareRe  = regexp.MustCompile(`(?i)(?:^|[,;&+]|#[ \t]*/|\b(?:and|or|plus|then|also)\b)[ \t*_(\[]*[0-9]+\b|#[*_)\]]*[ \t]+[0-9]+\b`)
 	rangeRe = regexp.MustCompile(`(?i)[#0-9][*_)\]]*[ \t]*(?:[-–—…]|(?:up )?to|thru|through|till|until)[ \t]*[*_(\[]*#|#[*_)\]]*[ \t]*(?:[-–—…]|(?:up )?to|thru|through|till|until)[ \t]*[*_(\[]*[0-9]`)
 	dotsRe  = regexp.MustCompile(`\.\.+`)
 	// What a line says it blocks is not what it waits for.
 	blocksNoneRe = regexp.MustCompile(`(?i)^\W*(?:un)?blocks\b`)
-	blocksRe     = regexp.MustCompile(`(?i)\b(?:un)?block(?:s|ing)\b`)
+	blocksRe     = regexp.MustCompile(`(?i)\b(?:un)?blocks\b`)
 	// A sentence after the first counts only if it opens with an issue.
 	sentenceRe = regexp.MustCompile(`[.!?][)\]*_"']*(?:[ \t]+|$)`)
 	alsoRe     = regexp.MustCompile(`(?i)^[ \t*_(\[]*(?:(?:and|also|plus)[ \t]+)?`)
 	// "None" holds nothing, unless what follows takes it back.
 	noneRe   = regexp.MustCompile(`(?i)^\W*(?:none|nothing|n/?a|nil|no(?: (?:other|open))?(?: (?:issues?|dependenc(?:y|ies)))?)(?: (?:yet|at all|else|here|so far))?[*_]*[ \t]*(?:$|[.!;(\n–—-])`)
 	exceptRe = regexp.MustCompile(`(?i)\b(?:but|except|besides|apart|aside|than|only|until|unless|after|once|needs?|requires?|waits?)\b|[0-9]`)
-	// lowerRe is a line that goes on from the one before, endedRe one that
-	// ended its sentence, and wholeRe one that may have.
+	// lowerRe is a line that may go on from the one before, and andRe one
+	// that does; endedRe is one that ended its sentence, and wholeRe one
+	// that may have.
+	andRe   = regexp.MustCompile(`^[\s>*_(\["']*(?:and|or|plus|then)\b`)
 	lowerRe = regexp.MustCompile(`^[\s>*_(\["']*[\p{Ll}]`)
 	endedRe = regexp.MustCompile(`[.!?][)\]*_"']*$`)
 	wholeRe = regexp.MustCompile(`[.!?;)\]*_"'0-9]$`)
@@ -60,13 +62,15 @@ var (
 // sentence counts, up to "blocks". Every line is read at most once: the
 // body may be long, and the engine holds its lock meanwhile.
 func DependsOn(repo string, self int, body string) Depends {
-	shown, hidden := uncomment(body)
-	d := parseDepends(repo, self, shown)
-	if h := parseDepends(repo, self, hidden); len(h.Issues) > 0 || h.Unread != "" && h.Unread != noIssue {
-		// Nobody saw it when they approved, or chuck misread what they saw.
+	shown, hidden, inline := uncomment(body)
+	h, in := parseDepends(repo, self, hidden), parseDepends(repo, self, inline)
+	// A template's "Depends on: #N" says nothing. Any other nobody saw when
+	// they approved, or chuck misread what they saw: a "<!--" further along
+	// a line may only be text.
+	if len(h.Issues)+len(in.Issues) > 0 || h.Unread != "" && h.Unread != noIssue || in.Unread != "" {
 		return Depends{Unread: "it has a \"Depends on\" inside an HTML comment"}
 	}
-	return d
+	return parseDepends(repo, self, shown)
 }
 
 // OnlyOwnPlan is why an issue is held that names nothing but its own plan.
@@ -116,10 +120,11 @@ func parseDepends(repo string, self int, body string) Depends {
 }
 
 // uncomment parts a body from what stands between "<!--" and "-->", which
-// GitHub hides from whoever approves the issue. Inside backticks it is
-// text, and one never closed stays.
-func uncomment(s string) (shown, hidden string) {
-	var b, h strings.Builder
+// GitHub hides from whoever approves the issue: hidden where the comment
+// starts its line, inline where it does not. Inside backticks it is text,
+// and one never closed stays.
+func uncomment(s string) (shown, hidden, inline string) {
+	var b, h, in strings.Builder
 	for {
 		i := strings.IndexAny(s, "`<")
 		if i < 0 {
@@ -137,7 +142,11 @@ func uncomment(s string) (shown, hidden string) {
 			if end < 0 {
 				break
 			}
-			h.WriteString(s[min(4, end):end] + "\n")
+			to, before := &h, b.String()
+			if strings.TrimSpace(before[strings.LastIndexByte(before, '\n')+1:]) != "" {
+				to = &in
+			}
+			to.WriteString(s[min(4, end):end] + "\n")
 			s = s[end+3:]
 			continue
 		}
@@ -145,7 +154,7 @@ func uncomment(s string) (shown, hidden string) {
 		s = s[n:]
 	}
 	b.WriteString(s)
-	return b.String(), h.String()
+	return b.String(), h.String(), in.String()
 }
 
 // under returns the lines that go with lines[0], a "Depends on" line that
@@ -192,12 +201,14 @@ func under(lines []string, level int, rest string) (more []string, torn bool) {
 			if !opens(l) && listRe.MatchString(first) && indent(l) <= indent(first) {
 				break // one beside a "- Depends on" is another matter
 			}
-		} else if !runsOn(last) && !opens(l) && (level > 0 || endedRe.MatchString(last) || !lowerRe.MatchString(l)) {
-			if wholeRe.MatchString(last) || noneRe.MatchString(last) {
+		} else if !runsOn(last) && !opens(l) {
+			lower, whole := level == 0 && lowerRe.MatchString(l), wholeRe.MatchString(last)
+			if endedRe.MatchString(last) || noneRe.MatchString(last) || whole && !lower {
 				break
 			}
-			// A new line, though the last one stops short.
-			torn = torn || refRe.MatchString(l)
+			// A new line though the last one stops short, or the same
+			// sentence though that one may have ended.
+			torn = torn || lower == whole && !andRe.MatchString(l) && refRe.MatchString(l)
 		}
 		took, last = i+1, l
 	}

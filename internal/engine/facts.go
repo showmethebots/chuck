@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -187,108 +188,107 @@ func (e *Engine) readDepends(ctx context.Context, rc *repoCtx, f *loop.Facts, nu
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, dependsTime-rc.dependsSpent)
 	defer func() { cancel(); rc.dependsSpent += time.Since(start) }()
+	var own []int // read once one of them is open, and has no criteria
 	for _, n := range needs {
-		is, seen := rc.needed[n]
-		if !seen && ctx.Err() == nil {
-			var err error
-			if is, err = rc.api.GetIssue(ctx, n); err != nil {
-				e.unread(rc, n, err)
-				is = github.Issue{Number: n}
-			}
-			if rc.needed == nil {
-				rc.needed = map[int]github.Issue{}
-			}
-			rc.needed[n] = is
+		is := e.needed(ctx, rc, n)
+		if is.State == "open" && own == nil && len(loop.IssueCriteria(is.Body)) == 0 {
+			own = e.ownPlans(ctx, rc, number)
 		}
-		switch e.standing(ctx, rc, is, number, map[int]bool{}) {
-		case isOpen:
-			return
-		case isClosed:
-			if !slices.Contains(f.DependsClosed, n) {
-				f.DependsClosed = append(f.DependsClosed, n)
-			}
-		case isOwnPlan:
+		switch {
+		case slices.Contains(own, n):
 			f.OwnPlans = append(f.OwnPlans, loop.OwnPlan{Issue: number, Plan: n})
+		case !e.isClosed(ctx, rc, is, map[int]bool{}):
+			return
+		case !slices.Contains(f.DependsClosed, n):
+			f.DependsClosed = append(f.DependsClosed, n)
 		}
 	}
+}
+
+// needed reads an issue others depend on, or one above it, once per input
+// or tick. One that could not be read has no State, and is read again on a
+// later tick.
+func (e *Engine) needed(ctx context.Context, rc *repoCtx, n int) github.Issue {
+	is, seen := rc.needed[n]
+	if seen || ctx.Err() != nil {
+		return is
+	}
+	is, err := rc.api.GetIssue(ctx, n)
+	if err != nil {
+		e.unread(rc, n, err)
+		is = github.Issue{}
+	}
+	if rc.needed == nil {
+		rc.needed = map[int]github.Issue{}
+	}
+	rc.needed[n] = is
+	return is
 }
 
 func (e *Engine) unread(rc *repoCtx, n int, err error) {
 	e.Log.Warn("read an issue another depends on", "repo", rc.loop.FullName, "issue", n, "err", err.Error())
 }
 
-// standing is how an issue stands for one that depends on it.
-type standing int
+// ownPlans are the plans issue n is part of, which cannot end before it: the
+// issues above it, up to one with criteria, and so work, of its own. Never
+// nil.
+func (e *Engine) ownPlans(ctx context.Context, rc *repoCtx, n int) []int {
+	own := []int{}
+	for {
+		repo, num, _ := strings.Cut(strings.ToLower(e.needed(ctx, rc, n).ParentIssueURL), "/issues/")
+		up, err := strconv.Atoi(num)
+		if err != nil || !strings.HasSuffix(repo, "/repos/"+strings.ToLower(rc.loop.FullName)) || slices.Contains(own, up) {
+			return own
+		}
+		if is := e.needed(ctx, rc, up); is.State == "" || len(loop.IssueCriteria(is.Body)) > 0 {
+			return own
+		}
+		own, n = append(own, up), up
+	}
+}
 
-const (
-	isOpen    standing = iota // or was not read: a later tick reads it again
-	isClosed                  // on GitHub; or a plan, and every part of it is
-	isOwnPlan                 // a plan the asking issue is part of, which cannot end before it
-)
-
-// standing says how is stands for issue self. A merge that says "Closes #N"
-// closes N, but chuck leaves a plan open when its approach is approved
-// (#113), so its parts say whether it is done.
-func (e *Engine) standing(ctx context.Context, rc *repoCtx, is github.Issue, self int, asked map[int]bool) standing {
+// isClosed says whether GitHub has closed an issue; a merge that says
+// "Closes #N" closes N. chuck leaves a plan open when its approach is
+// approved (#113), so one counts once every part of it is closed.
+func (e *Engine) isClosed(ctx context.Context, rc *repoCtx, is github.Issue, asked map[int]bool) bool {
 	if is.State == "closed" {
-		return isClosed
+		return true
 	}
 	if is.State == "" || asked[is.Number] { // a plan inside itself is asked about once
-		return isOpen
+		return false
 	}
 	asked[is.Number] = true
-	pl, seen := rc.plans[is.Number]
+	parts, seen := rc.parts[is.Number]
 	if !seen {
 		var err error
-		if pl, err = e.planOf(ctx, rc, is); err != nil {
+		if parts, err = e.planParts(ctx, rc, is); err != nil {
 			e.unread(rc, is.Number, err)
 		}
-		if rc.plans == nil {
-			rc.plans = map[int]plan{}
+		if rc.parts == nil {
+			rc.parts = map[int][]github.Issue{}
 		}
-		rc.plans[is.Number] = pl
+		rc.parts[is.Number] = parts
 	}
-	out := isOpen
-	if pl.approved && len(pl.parts) > 0 {
-		out = isClosed
-	}
-	for _, p := range pl.parts {
+	for _, p := range parts {
 		ours := strings.HasSuffix(strings.ToLower(p.RepositoryURL), "/repos/"+strings.ToLower(rc.loop.FullName))
-		switch {
-		case ours && p.Number == self:
-			return isOwnPlan
-		case p.State == "closed":
-		case !ours:
-			out = isOpen
-		default:
-			switch e.standing(ctx, rc, p, self, asked) {
-			case isOwnPlan:
-				return isOwnPlan
-			case isOpen:
-				out = isOpen
-			}
+		if p.State != "closed" && (!ours || !e.isClosed(ctx, rc, p, asked)) {
+			return false
 		}
 	}
-	return out
+	return len(parts) > 0
 }
 
-// plan is what an open issue with no work of its own was split into, and
-// whether its approach was approved.
-type plan struct {
-	parts    []github.Issue
-	approved bool
-}
-
-func (e *Engine) planOf(ctx context.Context, rc *repoCtx, is github.Issue) (plan, error) {
-	if len(loop.IssueCriteria(is.Body)) > 0 {
-		return plan{}, nil
-	}
+// planParts are the sub-issues of an open issue that is only a plan, whose
+// approach was approved; nil for any other.
+func (e *Engine) planParts(ctx context.Context, rc *repoCtx, is github.Issue) ([]github.Issue, error) {
 	it, err := e.Store.ItemByNumber(ctx, rc.row.ID, memory.KindIssue, is.Number)
-	if err != nil && !errors.Is(err, memory.ErrNotFound) {
-		return plan{}, err
+	if errors.Is(err, memory.ErrNotFound) {
+		return nil, nil
 	}
-	parts, perr := rc.api.SubIssues(ctx, is.Number)
-	return plan{parts: parts, approved: err == nil && loop.State(it.State) == loop.StateClosed}, perr
+	if err != nil || loop.State(it.State) != loop.StateClosed || len(loop.IssueCriteria(is.Body)) > 0 {
+		return nil, err
+	}
+	return rc.api.SubIssues(ctx, is.Number)
 }
 
 // subIssues are the numbers of an issue's sub-issues.
