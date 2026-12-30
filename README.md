@@ -213,9 +213,14 @@ It is the engine behind the Set up page, with the same settings as flags:
 `--model-intake`, `--model`, `--wip` and `--stale`. `--deploy` is refused.
 Without `--stack` it guesses from the files at the repo's root: `go.mod` is
 `go`, `package.json` beside a `wrangler` file is `worker` (a Cloudflare Worker:
-CI installs a browser when there is a Playwright config, and files named for
-sign-in, dot files and tool configs are risk paths), `package.json` alone is
-`node`, and anything else is `static`.
+CI installs a browser when there is a Playwright config), `package.json` alone
+is `node`, and anything else is `static`.
+
+Besides npm's files, SQL and migrations, `worker` makes these risk paths: dot
+files, `*.config.*`, `wrangler.*`, `tsconfig*.json`, `jsconfig*.json`,
+`Dockerfile`, and any file or folder with `auth`, `access`, `identity` or `jwt`
+in its name. A repo whose sign-in code has other names (`login.ts`,
+`session.ts`) adds them with `--risk`.
 
 The setup pull request holds `ci.yml`, `loop.json`, CODEOWNERS and the
 skills chuck vendors for itself (`.claude/skills/` and `.claude/skills.json`,

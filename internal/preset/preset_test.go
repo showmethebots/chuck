@@ -187,7 +187,7 @@ func TestWorker(t *testing.T) {
 		"src/auth.ts", "src/lib/requireAuth.ts", "src/AUTH/x.ts", "src/access/policy.ts", "src/AccessPolicy.ts",
 		"src/identity.ts", "test/jwt.test.ts", "src/JWT.ts",
 		"package.json", "apps/web/package-lock.json", "npm-shrinkwrap.json", "node_modules/x/index.js", "binding.gyp",
-		"tsconfig.build.json", "jsconfig.json", "vite.config.ts", "playwright.config.ts", "wrangler.jsonc",
+		"tsconfig.build.json", "jsconfig.json", "vite.config.ts", "playwright.config.ts", "wrangler.jsonc", "box/Dockerfile",
 	} {
 		if !l.IsRiskPath(p) {
 			t.Errorf("%s is not a risk path", p)
