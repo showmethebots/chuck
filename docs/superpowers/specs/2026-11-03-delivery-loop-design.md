@@ -658,18 +658,27 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   `loop.json` names a builder; any other input reuses a result up to 2
   minutes old. `/r/{owner}/{repo}` shows the last run. Starting a
   `self_start` builder's own PR is not an assignment and does not wait on it.
-- **Issues that wait for others (#176).** A line in an issue's body that
-  starts with `Depends on` names, as `#N`, the issues of the same repo that
-  must be closed before chuck gives it to a builder; intake writes one where
-  a part of a plan needs another first. chuck reads it from the body as
-  approved, so a later edit neither holds nor frees an issue: Withdraw
-  approval, fix the line and approve again. It asks GitHub on every input
-  that could assign, so a merge that closes the last one frees the issue by
-  the next tick. Closed for any reason counts. One that is open, missing or
-  unreadable holds the issue, and the issues behind it go first. Two that
-  name each other both wait; the dashboard's Moving tab and the issue's page
-  say what an issue waits for. chuck has no roll-ups: work stacked in one
-  is not given out by chuck, so it orders its own pieces.
+- **Issues that wait for others (#176).** `Depends on` at the start of a
+  line in an issue's body names the issues of the same repo that must be
+  closed before chuck gives it to a builder; intake writes one where a part
+  of a plan needs another first. The issues are on that line, or under it
+  when it is a heading or only introduces a list, each as `#N`, this repo's
+  `owner/name#N` or a link. On each line only the first sentence counts, up
+  to the word "blocks", and a later one that opens with an issue. A `Depends
+  on:` whose words name no issue, or any that names another repo's, a range
+  or more than 20, holds the issue until a person fixes the text; "none"
+  holds nothing. chuck reads it from the body as approved, so a later edit
+  neither holds nor frees an issue: Withdraw approval, fix the line and
+  approve again. It asks GitHub on every input that could assign, so a merge
+  that closes the last one frees the issue by the next tick. Closed for any
+  reason counts. A plan whose approach was approved stays open on GitHub, so
+  it counts once every one of its parts is closed. chuck stops at the first
+  open one and spends at most 20 seconds of an input on these reads. One
+  that is open, missing or unreadable holds the issue, and the issues behind
+  it go first. Two that name each other both wait; the dashboard's Moving
+  tab and the issue's page say what an issue waits for. chuck has no
+  roll-ups: work stacked in one is not given out by chuck, so it orders its
+  own pieces.
 - **No App approval counts.** chuck and its workers never post an
   `APPROVE` review, and a builder's approval is not a human's (its
   `bot_id` may not be in `humans`). A ruleset cannot say whose approval

@@ -55,13 +55,11 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 	if e.mayAssign(rc, items, item, f.ActiveCount) {
 		if f.Doctor = e.doctorResult(ctx, rc, false); f.Doctor != nil && len(f.Doctor.Misses) == 0 {
 			f.BuilderPermissions = e.builderPermissions(ctx, rc)
-			var needs []int
 			for i := range items {
 				if it := &items[i]; mayTurnReady(it, item) {
-					needs = append(needs, loop.DependsOn(it.Criteria)...)
+					e.readDepends(ctx, rc, &f, it.Number, it.Criteria)
 				}
 			}
-			e.readDepends(ctx, rc, &f, needs)
 		}
 	}
 	if item == nil {
@@ -176,36 +174,67 @@ func mayTurnReady(it, item *memory.Item) bool {
 	return false
 }
 
-// dependsTimeout bounds one readDepends. The engine holds its lock
-// meanwhile; what is unread by then counts as open.
-const dependsTimeout = 30 * time.Second
+// dependsTime is what one input, or one tick of a repo, may spend on
+// reading what issues depend on. The engine holds its lock meanwhile; what
+// is unread by then counts as open.
+const dependsTime = 20 * time.Second
 
-// readDepends adds to f which of the issues in needs GitHub says are closed
-// (#176); a merge that says "Closes #N" closes its issue. One that cannot
-// be read counts as open, so what depends on it waits for a later tick.
-func (e *Engine) readDepends(ctx context.Context, rc *repoCtx, f *loop.Facts, needs []int) {
-	ctx, cancel := context.WithTimeout(ctx, dependsTimeout)
-	defer cancel()
-	for _, n := range needs {
-		if slices.Contains(f.DependsClosed, n) {
-			continue
+// readDepends adds to f which of the issues that number's body names are
+// closed (#176), up to the first that is not: one is enough to hold it.
+func (e *Engine) readDepends(ctx context.Context, rc *repoCtx, f *loop.Facts, number int, body string) {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, dependsTime-rc.closedSpent)
+	defer func() { cancel(); rc.closedSpent += time.Since(start) }()
+	for _, n := range loop.DependsOn(rc.loop.FullName, number, body).Issues {
+		if ctx.Err() != nil || !e.isClosed(ctx, rc, n) {
+			return
 		}
-		closed, seen := rc.closed[n]
-		if !seen {
-			is, err := rc.api.GetIssue(ctx, n)
-			if err != nil {
-				e.Log.Warn("read an issue another depends on", "repo", rc.loop.FullName, "issue", n, "err", err.Error())
-			}
-			closed = err == nil && is.State == "closed"
-			if rc.closed == nil {
-				rc.closed = map[int]bool{}
-			}
-			rc.closed[n] = closed
-		}
-		if closed {
+		if !slices.Contains(f.DependsClosed, n) {
 			f.DependsClosed = append(f.DependsClosed, n)
 		}
 	}
+}
+
+// isClosed says whether GitHub has closed an issue; a merge that says
+// "Closes #N" closes it. A plan whose approach was approved stays open on
+// GitHub (#113), so it counts once every part of it is closed. One that
+// cannot be read counts as open, and is read again on a later tick.
+func (e *Engine) isClosed(ctx context.Context, rc *repoCtx, n int) bool {
+	if closed, seen := rc.closed[n]; seen {
+		return closed
+	}
+	if rc.closed == nil {
+		rc.closed = map[int]bool{}
+	}
+	rc.closed[n] = false // also what a plan inside itself reads
+	is, err := rc.api.GetIssue(ctx, n)
+	if err == nil && is.State != "closed" {
+		var plan memory.Item
+		plan, err = e.Store.ItemByNumber(ctx, rc.row.ID, memory.KindIssue, n)
+		if errors.Is(err, memory.ErrNotFound) {
+			return false
+		}
+		if err == nil {
+			if loop.State(plan.State) != loop.StateClosed || len(loop.IssueCriteria(is.Body)) > 0 {
+				return false
+			}
+			var parts []int
+			if parts, err = rc.api.SubIssues(ctx, n); err == nil && len(parts) == 0 {
+				return false
+			}
+			for _, p := range parts {
+				if !e.isClosed(ctx, rc, p) {
+					return false
+				}
+			}
+		}
+	}
+	if err != nil {
+		e.Log.Warn("read an issue another depends on", "repo", rc.loop.FullName, "issue", n, "err", err.Error())
+		return false
+	}
+	rc.closed[n] = true
+	return true
 }
 
 // linked is the issue a PR serves, or the newest PR an issue follows.
@@ -280,7 +309,7 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 					return f, err
 				}
 				if f.BuilderPermissions != nil { // it may be assigned at once
-					e.readDepends(ctx, rc, &f, loop.DependsOn(*f.ApprovalBody))
+					e.readDepends(ctx, rc, &f, item.Number, *f.ApprovalBody)
 				}
 			}
 		}

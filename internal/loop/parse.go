@@ -34,27 +34,6 @@ func SupersedesTargets(body string) []string {
 	return out
 }
 
-var (
-	dependsRe = regexp.MustCompile(`(?im)^[ \t]*(?:[-*][ \t]+)?[*_]{0,2}Depends on\b(.*)$`)
-	// issueRef is a bare #N: not owner/repo#N, which is another repo's.
-	issueRef = regexp.MustCompile(`(?:^|[^\w/.#-])#([0-9]{1,9})\b`)
-)
-
-// DependsOn lists the issues an issue body says must be closed before it is
-// built (#176): every #N on a line that starts with "Depends on", in order,
-// each once.
-func DependsOn(body string) []int {
-	var out []int
-	for _, line := range dependsRe.FindAllStringSubmatch(body, -1) {
-		for _, m := range issueRef.FindAllStringSubmatch(line[1], -1) {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && !slices.Contains(out, n) {
-				out = append(out, n)
-			}
-		}
-	}
-	return out
-}
-
 // ClosesIssue reports whether a PR body uses a closing keyword on the
 // issue ("Closes #12"), which a builder's handoff requires.
 func ClosesIssue(body string, issue int) bool {

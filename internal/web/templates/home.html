@@ -116,4 +116,4 @@
 {{end}}
 {{end}}
 
-{{define "after"}}after {{range $i, $n := .After}}{{if $i}}, {{end}}<a href="{{ghIssue $.Repo.Owner $.Repo.Name $n}}">#{{$n}}</a>{{end}}{{end}}
+{{define "after"}}{{if .After.Unread}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">held: fix its Depends on</a>{{else}}after {{template "afterIssues" .}}{{end}}{{end}}

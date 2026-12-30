@@ -188,8 +188,10 @@ type repoCtx struct {
 	loop loop.Repo
 	bot  int64
 	// closed is, by number, whether an issue others depend on was closed
-	// when this input, or this tick of the repo, read it (#176).
-	closed map[int]bool
+	// when this input, or this tick of the repo, read it (#176), and
+	// closedSpent what those reads have taken.
+	closed      map[int]bool
+	closedSpent time.Duration
 }
 
 // isBuilder says whether id is the bot user of a builder in
@@ -249,7 +251,7 @@ func toLoop(it *memory.Item) *loop.Item {
 		State: loop.State(it.State), StateSince: it.StateSince,
 		EscalatedFrom: loop.State(it.EscalatedFrom), PendingStage: config.Stage(it.PendingStage),
 		Builder: it.Builder, NudgedAt: it.NudgedAt,
-		DependsOn: loop.DependsOn(it.Criteria),
+		ApprovedBody: it.Criteria,
 	}
 }
 

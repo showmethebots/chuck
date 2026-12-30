@@ -86,3 +86,81 @@ func TestATickReadsADependencyOnce(t *testing.T) {
 		t.Errorf("read #12 %d times in one tick; want 1", n)
 	}
 }
+
+// A plan whose approach was approved stays open on GitHub, so it counts
+// once its last part is closed.
+func TestAPlanCountsOnceEveryPartIsClosed(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	fx.seed("issue", 14, 0, "awaiting-approval")
+	fx.seed("issue", 20, 0, "closed")
+	fx.gh.issue(20).subs = []int{21, 22}
+	fx.gh.issue(21).closed = true
+	fx.approveBody(14, "## Depends on\n\nThe plan (#20)")
+	fx.wantHeld(14)
+	fx.gh.issue(22).closed = true
+	fx.gh.setFail("SubIssues", errors.New("HTTP 502"))
+	fx.tick()
+	fx.wantHeld(14)
+	fx.gh.setFail("SubIssues", nil)
+	// Criteria of its own make it work, not only a plan.
+	fx.gh.issue(20).body = "- [ ] AC-1: x"
+	fx.tick()
+	fx.wantHeld(14)
+	fx.gh.issue(20).body = "the approach"
+	fx.tick()
+	fx.wantBuilding(14)
+}
+
+// An open issue with every part closed still waits for a person when the
+// loop has not closed it, and a plan with no parts is no plan.
+func TestAnOpenIssueIsNotAPlan(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	fx.seed("issue", 14, 0, "awaiting-approval")
+	fx.gh.issue(20).subs = []int{21}
+	fx.gh.issue(21).closed = true
+	fx.approveBody(14, "Depends on: #20")
+	fx.wantHeld(14)
+	fx.seed("issue", 20, 0, "closed")
+	fx.gh.issue(20).subs = nil
+	fx.tick()
+	fx.wantHeld(14)
+	fx.gh.issue(20).subs = []int{20, 21} // names itself
+	fx.tick()
+	fx.wantHeld(14)
+}
+
+// One issue with a long list holds only itself, and costs one read.
+func TestALongListHoldsNobodyElse(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	fx.seed("issue", 14, 0, "awaiting-approval")
+	fx.seed("issue", 15, 0, "awaiting-approval")
+	fx.gh.issue(12).closed = true
+	list := "Depends on:"
+	for n := range loop.MaxDepends {
+		list += fmt.Sprintf(" #%d", 100+n)
+	}
+	before := fx.gh.count("GetIssue")
+	fx.approveBody(14, list)
+	fx.wantHeld(14)
+	if n := fx.gh.count("GetIssue") - before; n > 3 { // the approval's own reads, and #100
+		t.Errorf("an approval read %d issues; want it to stop at the first open one", n)
+	}
+	fx.approveBody(15, "Depends on: #12")
+	fx.wantBuilding(15)
+}
+
+// What reading dependencies may take is shared by one input's reads.
+func TestDependsTimeIsSpentOnce(t *testing.T) {
+	fx := builderFixture(t, map[string]string{"contents": "write"})
+	rc, err := fx.e.openRepo(fx.ctx, fx.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.gh.issue(12).closed = true
+	rc.closedSpent = dependsTime
+	var f loop.Facts
+	fx.e.readDepends(fx.ctx, rc, &f, 14, "Depends on: #12")
+	if len(f.DependsClosed) != 0 {
+		t.Errorf("read %v with no time left", f.DependsClosed)
+	}
+}

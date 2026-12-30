@@ -208,23 +208,24 @@ func (t *txn) startNext() {
 	}
 }
 
-// dependsHold names the issues a ready item waits for, or "" when GitHub
-// says every one it depends on is closed (#176).
+// dependsHold says what a ready item waits for, or "" when GitHub says
+// every issue it depends on is closed (#176). It names the first that is
+// not: chuck reads no further.
 func (t *txn) dependsHold(r Item) string {
-	needs := r.DependsOn
+	body := r.ApprovedBody
 	if t.approved != nil && *t.approved == r.Key() && t.f.ApprovalBody != nil {
-		needs = DependsOn(*t.f.ApprovalBody) // what this input approved
+		body = *t.f.ApprovalBody // what this input approved
 	}
-	var open []string
-	for _, n := range needs {
-		if n != r.Number && !slices.Contains(t.f.DependsClosed, n) {
-			open = append(open, fmt.Sprintf("#%d", n))
+	d := DependsOn(t.repo.FullName, r.Number, body)
+	if d.Unread != "" {
+		return "not assigned: " + d.Unread
+	}
+	for _, n := range d.Issues {
+		if !slices.Contains(t.f.DependsClosed, n) {
+			return fmt.Sprintf("not assigned: waits for #%d", n)
 		}
 	}
-	if len(open) == 0 {
-		return ""
-	}
-	return "not assigned: waits for " + strings.Join(open, ", ")
+	return ""
 }
 
 // doctorHold says why the repo may not be given work now, or "" when

@@ -130,8 +130,8 @@ type flowRow struct {
 	// Doctor says a check doctor misses holds this issue from a builder
 	// (#168); the repo's page says which.
 	Doctor bool
-	// After are the issues this one waits for (#176).
-	After []int
+	// After is what this issue waits for (#176), nil when nothing.
+	After *waitsFor
 }
 
 type flowGroup struct {
@@ -344,7 +344,7 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 				}
 				row := flowRow{Repo: rp, Item: it, Title: titleOf(it, byNumber), Since: it.StateSince, Note: string(st)}
 				row.Doctor = doctorHeld && st == loop.StateReady
-				row.After = afterOf(it, items)
+				row.After = afterOf(rp, it, items)
 				if run := openByItem[it.ID]; run != nil {
 					row.Run = run.ID
 					row.Note = run.Stage + " run"
