@@ -194,7 +194,7 @@ func TestCreateFormProblems(t *testing.T) {
 		".git":           {map[string]string{"name": "app.git"}, badName},
 		"no owner":       {map[string]string{"owner": ""}, `<p class="invalid">Name the GitHub organization`},
 		"owner a path":   {map[string]string{"owner": "acme/x"}, `<p class="invalid">Name the GitHub organization`},
-		"no stack":       {map[string]string{"stack": ""}, `<p class="invalid">Choose node, go or static`},
+		"no stack":       {map[string]string{"stack": ""}, `<p class="invalid">Choose worker, node, go or static`},
 		"visibility":     {map[string]string{"visibility": "internal"}, `<p class="invalid">Choose private or public.`},
 		"unknown gate":   {map[string]string{"gate": "none"}, `<p class="invalid">Choose chuck or owner.`},
 		"deploy and e2e": {map[string]string{"deploy": "on"}, `<p class="invalid">Creating a repo does not support deploy`},

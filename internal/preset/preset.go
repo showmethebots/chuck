@@ -25,10 +25,17 @@ type Stack string
 
 // The stacks with a preset.
 const (
+	Worker Stack = "worker"
 	Node   Stack = "node"
 	Go     Stack = "go"
 	Static Stack = "static"
 )
+
+// All is every stack with a preset, in the order a person picks from, and
+// Choices is how a message lists them.
+var All = []Stack{Worker, Node, Go, Static}
+
+const Choices = "worker, node, go or static"
 
 // The files a preset writes.
 const (
@@ -82,7 +89,44 @@ type stack struct {
 // could merge on a clean review alone.
 var agentRisk = []string{"**/" + AgentsFile, "**/" + ClaudeFile, "**/CLAUDE.local.md"}
 
+// inAnyName matches every file and directory with one of the words in its
+// name, in the cases code spells it. Globs are case sensitive.
+func inAnyName(words ...string) []string {
+	var globs []string
+	for _, w := range words {
+		for _, s := range []string{w, strings.ToUpper(w[:1]) + w[1:], strings.ToUpper(w)} {
+			globs = append(globs, "**/*"+s+"*", "**/*"+s+"*/**")
+		}
+	}
+	return globs
+}
+
 var stacks = map[Stack]stack{
+	// A Cloudflare Worker with npm, D1 migrations and Playwright. Its
+	// sign-in checks are its own code, so files named for them are risk
+	// paths, as is every dot file and every tool's config: any of those can
+	// change what npm run ci runs.
+	Worker: {
+		test: "npm run ci",
+		setup: "      - uses: " + setupNode + "\n" +
+			"        with:\n" +
+			"          node-version: 24\n" +
+			"          package-manager-cache: false\n" +
+			"      - run: npm ci\n" +
+			// Without a Playwright config there may be no Playwright in the
+			// lockfile, and npx would fetch whatever is newest.
+			"      - if: hashFiles('playwright.config.*') != ''\n" +
+			"        run: npx playwright install --with-deps chromium\n",
+		risk: slices.Concat(
+			[]string{"**/.*", "**/.*/**", "**/migrations/**", "**/*.sql"},
+			inAnyName("auth", "access", "identity", "jwt"),
+			[]string{
+				"**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json",
+				"**/node_modules", "**/node_modules/**", "**/binding.gyp",
+				"**/tsconfig*.json", "**/jsconfig*.json", "**/*.config.*", "**/wrangler.*",
+			},
+		),
+	},
 	Node: {
 		test: "npm run ci",
 		setup: "      - uses: " + setupNode + "\n" +
@@ -110,10 +154,17 @@ func Guess(rootFiles []string) Stack {
 	switch {
 	case slices.Contains(rootFiles, "go.mod"):
 		return Go
+	case slices.Contains(rootFiles, "package.json") && slices.ContainsFunc(rootFiles, isWrangler):
+		return Worker
 	case slices.Contains(rootFiles, "package.json"):
 		return Node
 	}
 	return Static
+}
+
+// isWrangler is whether a file is where wrangler reads a Worker's settings.
+func isWrangler(name string) bool {
+	return name == "wrangler.jsonc" || name == "wrangler.json" || name == "wrangler.toml"
 }
 
 // TestCommand is the stack's default CI test command, "" for a stack with
@@ -180,7 +231,7 @@ var (
 func Files(o Options) ([]File, error) {
 	s, ok := stacks[o.Stack]
 	if !ok {
-		return nil, fmt.Errorf("stack %q: want node, go or static", o.Stack)
+		return nil, fmt.Errorf("stack %q: want "+Choices, o.Stack)
 	}
 	if o.Gate == doctor.GateAuto {
 		o.Gate = doctor.GateChuck

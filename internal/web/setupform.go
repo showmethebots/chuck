@@ -204,7 +204,7 @@ func (p *Pages) renderSetup(w http.ResponseWriter, r *http.Request, owner, repo 
 	p.render(w, r, "setup", "Set up "+owner+"/"+repo, p.formData(owner, repo, f, problems))
 }
 
-var stacks = []preset.Stack{preset.Node, preset.Go, preset.Static}
+var stacks = preset.All
 
 // formData is what the Set up and the Create form both show.
 func (p *Pages) formData(owner, repo string, f setupFields, problems repoadd.Problems) map[string]any {
