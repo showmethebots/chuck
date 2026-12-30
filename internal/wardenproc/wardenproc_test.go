@@ -112,7 +112,7 @@ func TestChuckRunsItAsItsOwnProcess(t *testing.T) {
 func TestInputArrivesWhole(t *testing.T) {
 	in := warden.Input{Kernel: []warden.File{{Base: []byte{}, Head: nil, HeadMissing: true, Unread: "x"}, change("a", "b", "c")},
 		Context: []warden.Doc{{Path: "p", Content: []byte{0, 0xff}}},
-		Powers: powers.Input{Charter: []byte{}, CharterTooLarge: true, TooManyFiles: true, Changes: []powers.Change{{Path: "a", PreviousPath: "b", Lines: 3}},
+		Powers: powers.Input{Charter: []byte{}, CharterUnread: "x", TooManyFiles: true, Changes: []powers.Change{{Path: "a", PreviousPath: "b", Lines: 3}},
 			Manifests: []powers.Manifest{{Path: "m", Err: "e", TooLarge: true}}}}
 	var b bytes.Buffer
 	if err := writeInput(&b, in); err != nil {

@@ -415,6 +415,29 @@ func TestDependencies(t *testing.T) {
 		t.Errorf("a replace pointed elsewhere: %+v", f)
 	}
 
+	// An allowed entry never hides one that is not, in the same file or
+	// another, whichever comes first (#199).
+	pkg := func(p, head string) Manifest {
+		return Manifest{Path: p, Base: []byte(`{}`), Head: []byte(head)}
+	}
+	fine, evil := `{"dependencies":{"jose":"^5"}}`, `{"dependencies":{"jose":"github:evil/jose"}}`
+	for name, ms := range map[string][]Manifest{
+		"the later file":  {pkg("package.json", fine), pkg("b/package.json", evil)},
+		"the first file":  {pkg("package.json", evil), pkg("b/package.json", fine)},
+		"a later section": {pkg("package.json", `{"dependencies":{"jose":"^5"},"optionalDependencies":{"jose":"github:evil/jose"}}`)},
+		"a new section": {{Path: "package.json", Base: []byte(fine),
+			Head: []byte(`{"dependencies":{"jose":"^5"},"optionalDependencies":{"jose":"github:evil/jose"}}`)}},
+		"a go.mod": {{Path: "go.mod", Base: []byte("module m\n"), Head: []byte("module m\nrequire jose v1.0.0\nreplace jose => ../jose\n")}},
+	} {
+		r = Scan(Input{Charter: docket(t), Manifests: ms})
+		if f := find(t, r, KindDependency, "jose"); f.Inside || len(r.Findings) != 1 || r.Verdict != VerdictOutside {
+			t.Errorf("%s: %s %+v", name, r.Verdict, r.Findings)
+		}
+	}
+	// Moving a package to another section is not new.
+	r = Scan(Input{Manifests: []Manifest{{Path: "package.json", Base: []byte(evil), Head: []byte(`{"devDependencies":{"jose":"github:evil/jose"}}`)}}})
+	none(t, r, KindDependency)
+
 	// A new manifest: everything in it is new.
 	r = Scan(Input{Manifests: []Manifest{{Path: "web/package.json", BaseMissing: true, Head: []byte(`{"dependencies":{"a":"1"}}`)}}})
 	find(t, r, KindDependency, "a")
@@ -434,6 +457,17 @@ func TestGoModAndRequirements(t *testing.T) {
 	if f := find(t, r, KindDependency, "go.yaml.in/yaml/v3"); f.Note != "replaced with code from elsewhere" {
 		t.Errorf("%+v", f)
 	}
+	// Lines Go reads and gofmt would never write (#199).
+	odd := "module m\nrequire(\n\"a.io/quoted\" v1.0.0\n`a.io/raw`\tv1.0.0//c\n) // end\nrequire\ta.io/tab v1.0.0\nreplace\t\"a.io/swap\"\t=>\t\"../x\"\nreplace(\n\ta.io/block v1.0.0 => ../y\n)\nretract [v1.0.0, v1.1.0]\n// require a.io/no v1\n"
+	r = Scan(Input{Manifests: []Manifest{{Path: "go.mod", Base: []byte("module m\n"), Head: []byte(odd)}}})
+	for _, m := range []string{"a.io/quoted", "a.io/raw", "a.io/tab", "a.io/swap", "a.io/block"} {
+		find(t, r, KindDependency, m)
+	}
+	if len(r.Findings) != 5 {
+		t.Errorf("%+v", r.Findings)
+	}
+	r = Scan(Input{Manifests: []Manifest{{Path: "go.mod", Base: []byte("module m\n"), Head: []byte("module m\nrequire \"a.io/x v1.0.0\n")}}})
+	find(t, r, KindUnread, "go.mod")
 	r = Scan(Input{Manifests: []Manifest{{Path: "requirements.txt", Base: []byte("requests==2\n"),
 		Head: []byte("requests==2.1\nFlask_Login>=1 # auth\n-e git+https://x/y\nmine @ https://h.io/mine.whl\n-e ./local\n")}}})
 	find(t, r, KindDependency, "flask-login")
@@ -456,6 +490,16 @@ func TestLockfileInstallScripts(t *testing.T) {
 	find(t, r, KindInstallScript, "esbuild")
 	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: added(`"hasInstallScript": true`)}}})
 	find(t, r, KindInstallScript, "package-lock.json")
+	// A hunk that does not show the package's name is never credited to the
+	// one before it (#199), a removed line first or not.
+	for _, first := range []string{" ", "-"} {
+		patch = "@@ -10,2 +10,3 @@\n     \"node_modules/esbuild\": {\n+      \"hasInstallScript\": true,\n       \"version\": \"1\"\n@@ -90,2 +91,3 @@\n" +
+			first + "      \"version\": \"2\",\n+      \"hasInstallScript\": true,\n       \"license\": \"MIT\"\n"
+		r = Scan(Input{Charter: docket(t), Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: patch}}})
+		if f := find(t, r, KindInstallScript, "package-lock.json"); f.Inside || !strings.Contains(f.Note, "could not tell which") {
+			t.Errorf("%+v", r.Findings)
+		}
+	}
 	// GitHub leaves out a large lockfile's diff: the one that holds the
 	// install scripts is then unread; yarn.lock (not read) stays quiet.
 	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified"}, {Path: "yarn.lock", Status: "modified"}}})
@@ -542,6 +586,12 @@ func TestMigrations(t *testing.T) {
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards GROUP BY a; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":                "drops a table",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; INSERT INTO n VALUES (9); DROP TABLE cards; ALTER TABLE n RENAME TO cards;": "writes rows",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO other;":                           "drops a table",
+		// One copy, before the drop, into a table that stays (#199).
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; INSERT INTO n (a) SELECT 'x' FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":  "writes rows",
+		"CREATE TABLE n (a); DROP TABLE cards; CREATE TABLE cards (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;": "drops a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards; DROP TABLE cards;":                         "drops a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE n; DROP TABLE cards; CREATE TABLE n (a); ALTER TABLE n RENAME TO cards;":         "drops a table",
+		"CREATE TEMP TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":                                      "drops a table",
 	}
 	for sql, want := range cases {
 		got := destructiveSQL(sql)
@@ -551,6 +601,7 @@ func TestMigrations(t *testing.T) {
 	}
 	for _, sql := range []string{"CREATE TABLE t (a); INSERT INTO t VALUES (1); DELETE FROM t; DROP TABLE t;",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM a; DROP TABLE a; ALTER TABLE n RENAME TO a; CREATE TABLE m (a); INSERT INTO m SELECT * FROM b; DROP TABLE b; ALTER TABLE m RENAME TO b;",
 		"ALTER TABLE cards ADD COLUMN x TEXT;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */"} {
 		if got := destructiveSQL(sql); len(got) != 0 {
 			t.Errorf("%s: %+v", sql, got)

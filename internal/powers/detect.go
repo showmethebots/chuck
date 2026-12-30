@@ -174,6 +174,10 @@ var (
 func (s *scan) lockfile(p string, lines []line) {
 	current := ""
 	for _, l := range lines {
+		if l.first {
+			// The package this line belongs to may be outside the hunk.
+			current = ""
+		}
 		if l.op == '-' {
 			continue
 		}

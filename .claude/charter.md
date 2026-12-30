@@ -407,7 +407,7 @@ answer, and then for Clark's change to this file.
 
 | Question | Power it would add | From |
 | --- | --- | --- |
-| When does the powers check start to decide? | This file becomes a gate. #199's gaps close first | #196, #199 |
+| When does the powers check start to decide? | This file becomes a gate. What #205 lists of the check closes first | #196, #205 |
 | May chuck ask its questions, and take answers, in another app? | A new host, and trust in an answer given outside chuck | no issue yet |
 | Where does the warden run once it decides, and who holds its keys? | A key that can clear a gate, in chuck's process or in an app of its own | no issue yet |
 | Does it ever clear the rest of the kernel, the code that decides merges? | A model could then pass a change to the gate itself | no issue yet |
@@ -426,7 +426,7 @@ own CI or code owner rules).
   through the `getenv` argument `cmd/chuck` uses, a `${VAR}` in
   `config/chuck.yaml`, a new HTTP route, a GitHub permission, a host built from
   parts, or a program started. `cmd/**`, `config/**` and the packages that do
-  these are kernel for that reason. #199 lists the check's other gaps.
+  these are kernel for that reason. #205 lists what else is left of the check.
 - **Package age is not checked** (#197, decided above).
 - **Kernel changes wait for Clark.** The warden reads them in shadow and decides
   nothing. It will take over changes to rules, CI and config, with chuck the

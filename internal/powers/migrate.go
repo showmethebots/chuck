@@ -54,6 +54,7 @@ var (
 	sqlBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	sqlSpace        = regexp.MustCompile(`\s+`)
 	sqlCreate       = regexp.MustCompile(`(?i)^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?` + ident)
+	sqlTemp         = regexp.MustCompile(`(?i)^CREATE\s+TEMP`)
 	sqlDropTable    = regexp.MustCompile(`(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?` + ident)
 	sqlAlterDrop    = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+` + ident + `\s+DROP\b`)
 	sqlRenameTable  = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+` + ident + `\s+RENAME\s+TO\s+` + ident)
@@ -88,12 +89,10 @@ func destructiveSQL(sql string) []sqlLoss {
 			stmts = append(stmts, st)
 		}
 	}
-	// What the file does as a whole: which table takes which name, and
-	// which old table is copied whole (or by a column list) into which.
+	// What the file does as a whole: which table takes which name, and which
+	// tables it drops.
 	takes := map[string]string{} // new table -> the name it is renamed to
-	whole := map[string]string{} // old table -> the table it is copied whole into
-	listed := map[string]string{}
-	drops := map[string]bool{} // tables the file drops
+	drops := map[string]bool{}
 	for _, st := range stmts {
 		if m := sqlRenameTable.FindStringSubmatch(st); m != nil {
 			takes[norm(m[1])] = norm(m[2])
@@ -101,21 +100,20 @@ func destructiveSQL(sql string) []sqlLoss {
 		if m := sqlDropTable.FindStringSubmatch(st); m != nil {
 			drops[norm(m[1])] = true
 		}
-		if m := sqlCopyAll.FindStringSubmatch(st); m != nil {
-			whole[norm(m[2])] = norm(m[1])
-		} else if m := sqlCopyList.FindStringSubmatch(st); m != nil {
-			listed[norm(m[2])] = norm(m[1])
-		}
 	}
 	// created are tables an earlier statement made, fresh (not IF NOT
 	// EXISTS, which may name a table that already holds rows).
 	created := map[string]bool{}
-	// rebuilt says whether old table t is rebuilt through via: copied into
-	// a table made here, which then takes t's name.
-	rebuilt := func(t string, via map[string]string) bool {
-		to, ok := via[t]
-		return ok && created[to] && takes[to] == t
+	temp := map[string]bool{} // those gone when the connection closes
+	// The rebuilds under way: the one copy an earlier statement made into
+	// each new table, and the last one made of each old table. Only
+	// statements already read count, so a drop is excused by a copy before
+	// it, never by one after it, and only once.
+	type rebuild struct {
+		old   string
+		whole bool // every column, not a column list
 	}
+	into, of := map[string]*rebuild{}, map[string]*rebuild{}
 	// own says whether writing to t touches only rows this migration made:
 	// t is new and never takes the name of a table the file drops (a
 	// rebuild's new table must hold only what the copy put there).
@@ -124,27 +122,37 @@ func destructiveSQL(sql string) []sqlLoss {
 	for _, st := range stmts {
 		switch {
 		case sqlCreate.MatchString(st):
-			if !sqlIfNotExists.MatchString(st) {
-				created[norm(sqlCreate.FindStringSubmatch(st)[1])] = true
+			if t := norm(sqlCreate.FindStringSubmatch(st)[1]); !sqlIfNotExists.MatchString(st) {
+				created[t], temp[t] = true, sqlTemp.MatchString(st)
 			}
 		case sqlTrigger.MatchString(st):
 			out = append(out, sqlLoss{"adds a trigger, which writes on its own", norm(sqlTrigger.FindStringSubmatch(st)[1])})
 		case sqlDropTable.MatchString(st):
 			t := norm(sqlDropTable.FindStringSubmatch(st)[1])
+			r := of[t]
 			switch {
-			case own(t) || rebuilt(t, whole):
-			case rebuilt(t, listed):
+			case own(t) || r != nil && r.whole:
+			case r != nil:
 				out = append(out, sqlLoss{"rebuilds a table copying a column list: check it keeps every column", t})
 			default:
 				out = append(out, sqlLoss{"drops a table", t})
 			}
+			delete(of, t)
 			delete(created, t)
+			if r := into[t]; r != nil { // its copy goes with it
+				if of[r.old] == r {
+					delete(of, r.old)
+				}
+				delete(into, t)
+			}
 		case sqlRenameTable.MatchString(st):
 			m := sqlRenameTable.FindStringSubmatch(st)
 			from, to := norm(m[1]), norm(m[2])
-			if !created[from] || (whole[to] != from && listed[to] != from) {
+			if r := into[from]; r == nil || r.old != to {
 				out = append(out, sqlLoss{"renames a table", from})
 			}
+			delete(created, from)
+			delete(into, from)
 		case sqlRenameColumn.MatchString(st):
 			out = append(out, sqlLoss{"renames a column", norm(sqlRenameColumn.FindStringSubmatch(st)[1])})
 		case sqlAlterDrop.MatchString(st):
@@ -152,12 +160,17 @@ func destructiveSQL(sql string) []sqlLoss {
 		case sqlTruncate.MatchString(st):
 			out = append(out, sqlLoss{"empties a table", norm(sqlTruncate.FindStringSubmatch(st)[1])})
 		case sqlCopyAll.MatchString(st) || sqlCopyList.MatchString(st):
-			// A rebuild's own copy is not a write; any other copy is.
-			m := sqlCopyList.FindStringSubmatch(st)
+			// A rebuild's own copy is not a write; any other copy is, a
+			// second one into the same table too.
+			m, whole := sqlCopyAll.FindStringSubmatch(st), true
 			if m == nil {
-				m = sqlCopyAll.FindStringSubmatch(st)
+				m, whole = sqlCopyList.FindStringSubmatch(st), false
 			}
-			if to, from := norm(m[1]), norm(m[2]); (!created[to] || takes[to] != from) && !own(to) {
+			switch to, from := norm(m[1]), norm(m[2]); {
+			case created[to] && !temp[to] && takes[to] == from && into[to] == nil:
+				r := &rebuild{old: from, whole: whole}
+				into[to], of[from] = r, r
+			case !own(to):
 				out = append(out, sqlLoss{"writes rows", to})
 			}
 		case sqlDelete.MatchString(st):

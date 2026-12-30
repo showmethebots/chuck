@@ -11,7 +11,7 @@ import (
 
 // Version is the scanner's version. A report made by another version is
 // made again, so a better scanner re-reads every open PR.
-const Version = 1
+const Version = 2
 
 // Kind is what a finding says the change can newly do.
 type Kind string
@@ -126,8 +126,10 @@ type Input struct {
 	// there is none. CharterSHA is its blob sha.
 	Charter    []byte
 	CharterSHA string
-	// CharterTooLarge is a charter GitHub would not return inline.
-	CharterTooLarge bool
+	// CharterUnread says, in fixed words, why a charter that is there could
+	// not be read: too large, or not a plain file. "" when it was read or
+	// there is none.
+	CharterUnread string
 }
 
 // manifestNames are the files read whole: their base name.
@@ -145,8 +147,8 @@ func IsManifest(p string) bool {
 func Scan(in Input) Report {
 	r := Report{Version: Version, CharterSHA: in.CharterSHA}
 	var ch *Charter
-	if in.CharterTooLarge {
-		r.Verdict, r.CharterErr = VerdictBadCharter, "the charter is over 1 MB"
+	if in.CharterUnread != "" {
+		r.Verdict, r.CharterErr = VerdictBadCharter, in.CharterUnread
 	} else if in.Charter == nil {
 		r.Verdict = VerdictNoCharter
 	} else if c, err := ParseCharter(in.Charter); err != nil {
@@ -213,7 +215,7 @@ type scan struct {
 	// host or name that only moved is not new.
 	removed map[string]map[string]bool
 	found   []Finding
-	seen    map[string]bool // each finding's kind and raw What
+	seen    map[string]int // where in found each kind and raw What is
 	// more are the findings past maxFound, and moreOutside those of them
 	// the charter does not allow.
 	more, moreOutside int
@@ -224,29 +226,35 @@ type scan struct {
 // always kept, one for each file, since the verdict turns on it.
 const maxFound = 2000
 
-// add keeps a finding, the first of its kind and what.
+// add keeps one finding of each kind and what: the first, or the first the
+// charter does not allow, so that an allowed one never hides it.
 func (s *scan) add(f Finding) {
 	f.What = clip(f.What, maxEntry)
 	f.Inside = !f.never && s.charter.allows(f)
 	key := string(f.Kind) + "\x00" + f.What
-	if s.seen[key] {
+	at, seen := s.seen[key]
+	if seen && (f.Inside || !s.found[at].Inside) {
 		return
 	}
-	if len(s.found) >= maxFound && f.Kind != KindKernel {
+	if !seen && len(s.found) >= maxFound && f.Kind != KindKernel {
 		s.more++
 		if !f.Inside {
 			s.moreOutside++
 		}
 		return
 	}
-	if s.seen == nil {
-		s.seen = map[string]bool{}
-	}
-	s.seen[key] = true
 	f.What = shownAs(f.Kind, f.What)
 	if f.File != "" && !pathRe.MatchString(f.File) {
 		f.File = unshown
 	}
+	if seen {
+		s.found[at] = f
+		return
+	}
+	if s.seen == nil {
+		s.seen = map[string]int{}
+	}
+	s.seen[key] = len(s.found)
 	s.found = append(s.found, f)
 }
 
@@ -362,14 +370,22 @@ type line struct {
 	op   byte // '+', '-' or ' '
 	text string
 	num  int
+	// first is whether it starts a hunk: the lines before it in the patch
+	// are not next to it in the file.
+	first bool
 }
 
 func patchLines(patch string) []line {
 	var out []line
-	num := 0
+	num, first := 0, true
+	add := func(op byte, text string, num int) {
+		out = append(out, line{op, text, num, first})
+		first = false
+	}
 	for raw := range strings.SplitSeq(patch, "\n") {
 		if m := hunkRe.FindStringSubmatch(raw); m != nil {
 			num, _ = strconv.Atoi(m[1])
+			first = true
 			continue
 		}
 		if raw == "" {
@@ -377,12 +393,12 @@ func patchLines(patch string) []line {
 		}
 		switch raw[0] {
 		case '+':
-			out = append(out, line{'+', raw[1:], num})
+			add('+', raw[1:], num)
 			num++
 		case '-':
-			out = append(out, line{'-', raw[1:], 0})
+			add('-', raw[1:], 0)
 		case ' ':
-			out = append(out, line{' ', raw[1:], num})
+			add(' ', raw[1:], num)
 			num++
 		}
 	}

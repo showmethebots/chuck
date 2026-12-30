@@ -36,18 +36,10 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 		return
 	}
 	name := rc.loop.FullName
-	var charter []byte
-	charterSHA := ""
-	charterTooLarge := false
-	switch blob, err := rc.api.ReadSmallFile(ctx, powers.CharterPath, rc.row.DefaultBranch); {
-	case errors.Is(err, github.ErrNotFound):
-	case errors.Is(err, github.ErrTooLarge):
-		charterTooLarge, charterSHA = true, blob.SHA
-	case err != nil:
+	ch, err := readCharter(ctx, rc)
+	if err != nil {
 		e.Log.Warn("powers: read charter", "repo", name, "err", err.Error())
 		return
-	default:
-		charter, charterSHA = blob.Content, blob.SHA
 	}
 	scans := 0
 	for _, it := range prs {
@@ -67,7 +59,7 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 			e.Log.Error("powers: read report", "item", it.ID, "err", err.Error())
 			continue
 		}
-		if ok && prev.CharterSHA == charterSHA && prev.Scanner == powers.Version {
+		if ok && prev.CharterSHA == ch.sha && prev.Scanner == powers.Version {
 			continue
 		}
 		scans++
@@ -77,20 +69,47 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 			e.Log.Warn("powers: read PR files", "repo", name, "number", it.Number, "err", err.Error())
 			continue
 		}
-		in.Charter, in.CharterSHA, in.CharterTooLarge = charter, charterSHA, charterTooLarge
+		in.Charter, in.CharterSHA, in.CharterUnread = ch.content, ch.sha, ch.unread
 		rep := powers.Scan(in)
 		b, err := json.Marshal(rep)
 		if err != nil {
 			e.Log.Error("powers: encode report", "item", it.ID, "err", err.Error())
 			continue
 		}
-		if err := e.Store.SavePowers(ctx, memory.Powers{ItemID: it.ID, HeadSHA: pr.Head.SHA, CharterSHA: charterSHA,
+		if err := e.Store.SavePowers(ctx, memory.Powers{ItemID: it.ID, HeadSHA: pr.Head.SHA, CharterSHA: ch.sha,
 			Scanner: powers.Version, Verdict: string(rep.Verdict), ReportJSON: string(b), CheckedAt: e.now()}); err != nil {
 			e.Log.Error("powers: store report", "item", it.ID, "err", err.Error())
 			continue
 		}
 		e.Log.Info("powers: scanned", "repo", name, "number", it.Number, "head", pr.Head.SHA, "verdict", string(rep.Verdict), "findings", len(rep.Findings))
 	}
+}
+
+// charterAt is a repo's charter on its default branch.
+type charterAt struct {
+	content []byte
+	// sha is its blob, "" when there is no charter, and notAFile when
+	// there is one that is not a plain file, so each is judged apart.
+	sha string
+	// unread is why a charter that is there could not be read.
+	unread string
+}
+
+const notAFile = "not-a-file"
+
+func readCharter(ctx context.Context, rc *repoCtx) (*charterAt, error) {
+	blob, err := rc.api.ReadSmallFile(ctx, powers.CharterPath, rc.row.DefaultBranch)
+	switch {
+	case errors.Is(err, github.ErrNotFound):
+		return &charterAt{}, nil
+	case errors.Is(err, github.ErrTooLarge):
+		return &charterAt{sha: blob.SHA, unread: "the charter is over 1 MB"}, nil
+	case errors.Is(err, github.ErrNotAFile):
+		return &charterAt{sha: notAFile, unread: "the charter is a link or a folder, not a plain file"}, nil
+	case err != nil:
+		return nil, err
+	}
+	return &charterAt{content: blob.Content, sha: blob.SHA}, nil
 }
 
 // powersInput reads what the check judges of a PR: its files and their

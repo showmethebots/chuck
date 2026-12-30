@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/showmethebots/chuck/internal/github"
@@ -137,6 +138,29 @@ func TestPowersScanSkipsClosedAndTerminal(t *testing.T) {
 		if _, ok, _ := fx.store.LatestPowers(fx.ctx, fx.item(memory.KindPR, n).ID); ok {
 			t.Errorf("PR %d scanned", n)
 		}
+	}
+}
+
+// A charter that is there but not a plain file is a report, once, and not
+// the one a repo with no charter gets.
+func TestPowersSymlinkedCharterIsReported(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindPR, 6, 0, "awaiting-merge")
+	fx.gh.openPR(6, 0)
+	fx.tick()
+	if _, r := powersOf(t, fx, 6); r.Verdict != powers.VerdictNoCharter {
+		t.Fatalf("%+v", r)
+	}
+	fx.gh.readErr[powers.CharterPath+"@main"] = fmt.Errorf("charter resolves to x: %w", github.ErrNotAFile)
+	fx.tick()
+	if _, r := powersOf(t, fx, 6); r.Verdict != powers.VerdictBadCharter || !strings.Contains(r.CharterErr, "not a plain file") {
+		t.Fatalf("%+v", r)
+	}
+	files := fx.gh.count("PRFiles")
+	fx.tick()
+	if fx.gh.count("PRFiles") != files {
+		t.Error("scanned the same head again")
 	}
 }
 
