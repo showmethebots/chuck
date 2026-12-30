@@ -16,6 +16,7 @@
   {{if .Item.PendingStage}}<dt>Pending stage</dt><dd class="mono">{{.Item.PendingStage}}</dd>{{end}}
   <dt>On GitHub</dt><dd>{{if eq .Item.Kind "pr"}}<a href="{{ghPR .Repo.Owner .Repo.Name .Item.Number}}">pull request</a>{{else}}<a href="{{ghIssue .Repo.Owner .Repo.Name .Item.Number}}">issue</a>{{end}}</dd>
   {{if .Item.IssueNumber}}<dt>Serves</dt><dd><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.IssueNumber}}">#{{.Item.IssueNumber}}</a></dd>{{end}}
+  {{if .After}}<dt>Waits for</dt><dd>{{range $i, $n := .After}}{{if $i}}, {{end}}<a href="{{ghIssue $.Repo.Owner $.Repo.Name $n}}">#{{$n}}</a>{{end}} to be closed</dd>{{end}}
   {{if .Item.RatchetOf}}<dt>Ratchet of</dt><dd><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.RatchetOf}}">#{{.Item.RatchetOf}}</a></dd>{{end}}
 </dl>
 </section>

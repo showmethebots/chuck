@@ -94,7 +94,7 @@
 <section class="flow">
   <h2>{{.Name}} <span class="note">{{.Note}}</span></h2>
   <ul>
-  {{range .Rows}}<li><a class="num" href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">#{{.Item.Number}}</a> <span class="t">{{.Title}} <span class="where">{{.Repo.Name}}</span></span> <span class="age">{{if .Run}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run}}">{{.Note}}</a>{{else if .Doctor}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">held by doctor</a>{{else}}{{.Note}}{{end}} · {{ago .Since}}</span></li>
+  {{range .Rows}}<li><a class="num" href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">#{{.Item.Number}}</a> <span class="t">{{.Title}} <span class="where">{{.Repo.Name}}</span></span> <span class="age">{{if .Run}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run}}">{{.Note}}</a>{{else if .Doctor}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">held by doctor</a>{{else if .After}}{{template "after" .}}{{else}}{{.Note}}{{end}} · {{ago .Since}}</span></li>
   {{end}}</ul>
 </section>
 {{else}}
@@ -116,3 +116,4 @@
 {{end}}
 {{end}}
 
+{{define "after"}}after {{range $i, $n := .After}}{{if $i}}, {{end}}<a href="{{ghIssue $.Repo.Owner $.Repo.Name $n}}">#{{$n}}</a>{{end}}{{end}}

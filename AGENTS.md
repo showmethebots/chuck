@@ -103,6 +103,12 @@ delete it rather than rewrite it.
   (`engine.noPermission`), and for a bypass list, only when GitHub leaves it
   out of a ruleset it did return. A `self_start` builder's PR is
   not an assignment and does not wait on it.
+- **An issue that depends on another waits for it (#176).** `loop.startNext`
+  gives out a ready issue only when GitHub says every issue its approved
+  body names on a `Depends on` line is closed (`Facts.DependsClosed`). One
+  that is open or was not read holds that issue alone, and the next ready
+  one is looked at. The line is read from `items.criteria`, never the live
+  issue.
 - **State is committed before effects.** `internal/engine` writes every
   change and its transition row in one transaction before any GitHub
   call, with the effects on the row as pending, then runs them in order

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/github"
@@ -54,6 +55,13 @@ func (e *Engine) storeFacts(ctx context.Context, rc *repoCtx, item *memory.Item)
 	if e.mayAssign(rc, items, item, f.ActiveCount) {
 		if f.Doctor = e.doctorResult(ctx, rc, false); f.Doctor != nil && len(f.Doctor.Misses) == 0 {
 			f.BuilderPermissions = e.builderPermissions(ctx, rc)
+			var needs []int
+			for i := range items {
+				if it := &items[i]; mayTurnReady(it, item) {
+					needs = append(needs, loop.DependsOn(it.Criteria)...)
+				}
+			}
+			e.readDepends(ctx, rc, &f, needs)
 		}
 	}
 	if item == nil {
@@ -155,6 +163,51 @@ func (e *Engine) mayAssign(rc *repoCtx, items []memory.Item, item *memory.Item, 
 	return false
 }
 
+// mayTurnReady says whether an input for item could assign it: it is ready,
+// or this input could make it so. An issue being approved is read from the
+// body the approval is for, not here.
+func mayTurnReady(it, item *memory.Item) bool {
+	switch loop.State(it.State) {
+	case loop.StateReady, loop.StateUnstaffed:
+		return true
+	case loop.StateNeedsHuman:
+		return item != nil && it.ID == item.ID
+	}
+	return false
+}
+
+// dependsTimeout bounds one readDepends. The engine holds its lock
+// meanwhile; what is unread by then counts as open.
+const dependsTimeout = 30 * time.Second
+
+// readDepends adds to f which of the issues in needs GitHub says are closed
+// (#176); a merge that says "Closes #N" closes its issue. One that cannot
+// be read counts as open, so what depends on it waits for a later tick.
+func (e *Engine) readDepends(ctx context.Context, rc *repoCtx, f *loop.Facts, needs []int) {
+	ctx, cancel := context.WithTimeout(ctx, dependsTimeout)
+	defer cancel()
+	for _, n := range needs {
+		if slices.Contains(f.DependsClosed, n) {
+			continue
+		}
+		closed, seen := rc.closed[n]
+		if !seen {
+			is, err := rc.api.GetIssue(ctx, n)
+			if err != nil {
+				e.Log.Warn("read an issue another depends on", "repo", rc.loop.FullName, "issue", n, "err", err.Error())
+			}
+			closed = err == nil && is.State == "closed"
+			if rc.closed == nil {
+				rc.closed = map[int]bool{}
+			}
+			rc.closed[n] = closed
+		}
+		if closed {
+			f.DependsClosed = append(f.DependsClosed, n)
+		}
+	}
+}
+
 // linked is the issue a PR serves, or the newest PR an issue follows.
 func linked(items []memory.Item, item *memory.Item) *loop.Item {
 	var best *memory.Item
@@ -225,6 +278,9 @@ func (e *Engine) facts(ctx context.Context, rc *repoCtx, item *memory.Item, in l
 			if f.ApprovalBody != nil {
 				if f.SubIssues, err = rc.api.SubIssues(ctx, item.Number); err != nil {
 					return f, err
+				}
+				if f.BuilderPermissions != nil { // it may be assigned at once
+					e.readDepends(ctx, rc, &f, loop.DependsOn(*f.ApprovalBody))
 				}
 			}
 		}

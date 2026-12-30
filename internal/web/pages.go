@@ -624,7 +624,7 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	// Newest transition first: the latest is what a reader wants.
 	sort.SliceStable(trs, func(i, j int) bool { return trs[i].ID > trs[j].ID })
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
-		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
+		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked, "After": afterOf(it, all),
 		"Open": open, "Buttons": buttons, "Brief": lines, "PR": pr, "Why": why, "Holds": holds, "CanAct": p.Actions != nil, "Refused": p.refusedNotice(r),
 		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }

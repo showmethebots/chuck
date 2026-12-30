@@ -27,6 +27,17 @@ changed lines, split it: open one sub-issue per piece, each with its own
 `## Acceptance criteria`, and link them from this issue. Number criteria from
 AC-1 in each issue.
 
+When a piece cannot be built until another issue in this repo is merged, say so
+on a line of its own in its body, above its criteria:
+
+```
+Depends on: #12, #14
+```
+
+chuck gives it to a builder only once those issues are closed. Name only what
+it truly needs, never the issue you split it from, and never two issues that
+name each other: neither would ever start.
+
 If you cannot write criteria without guessing at intent, do not guess. Return
 `needs_clarification` with the specific questions.
 

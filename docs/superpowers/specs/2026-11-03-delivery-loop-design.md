@@ -295,6 +295,7 @@ them. Every row below applies to every repo.
 | tick | `unstaffed`, the repo's `loop.json` now names a builder | → `ready` |
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, `chuck repo doctor`'s checks run and none misses (#168, "Doctor before assignment"), at least one builder in `loop.json` whose App passes the permission check in "Builders" | → `building` with the least-busy of those builders, `items.builder` set, `builder:<name>` label; no launch |
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, a doctor check misses, or doctor did not finish | stays `ready`, with no builder and no label; the repo's page names each miss, and a later tick that finds none assigns it |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, no doctor check misses, an issue its approved body depends on is open or could not be read (#176, "Issues that wait for others") | stays `ready`, with no builder and no label; the next `ready` issue is looked at instead, and a later tick that finds them all closed assigns it |
 | tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, no doctor check misses, no builder in `loop.json` passes the permission check (each fails it, or chuck cannot read its permissions) | → `needs-human` with each builder's reason: the permissions it holds, or the failed read |
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
 | `pull_request.ready_for_review`, or `opened` not as a draft | a `self_start` builder; every other handoff check holds; the PR closes exactly one open issue that has no loop item; active count < `wip_limit` | issue item created → `in-pr`, PR item created → `review`, launch review (see "Self-started work") |
@@ -657,6 +658,18 @@ who did something, by numeric GitHub id, never what a PR or comment says.
   `loop.json` names a builder; any other input reuses a result up to 2
   minutes old. `/r/{owner}/{repo}` shows the last run. Starting a
   `self_start` builder's own PR is not an assignment and does not wait on it.
+- **Issues that wait for others (#176).** A line in an issue's body that
+  starts with `Depends on` names, as `#N`, the issues of the same repo that
+  must be closed before chuck gives it to a builder; intake writes one where
+  a part of a plan needs another first. chuck reads it from the body as
+  approved, so a later edit neither holds nor frees an issue: Withdraw
+  approval, fix the line and approve again. It asks GitHub on every input
+  that could assign, so a merge that closes the last one frees the issue by
+  the next tick. Closed for any reason counts. One that is open, missing or
+  unreadable holds the issue, and the issues behind it go first. Two that
+  name each other both wait; the dashboard's Moving tab and the issue's page
+  say what an issue waits for. chuck has no roll-ups: work stacked in one
+  is not given out by chuck, so it orders its own pieces.
 - **No App approval counts.** chuck and its workers never post an
   `APPROVE` review, and a builder's approval is not a human's (its
   `bot_id` may not be in `humans`). A ruleset cannot say whose approval

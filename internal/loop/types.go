@@ -99,6 +99,9 @@ type Item struct {
 	PendingStage  config.Stage
 	Builder       string    // the builder chuck assigned; "" if none
 	NudgedAt      time.Time // when chuck nudged the builder in this state; zero if not
+	// DependsOn are the issues its body, as approved, says must be closed
+	// before it is built (#176).
+	DependsOn []int
 }
 
 // Key names an item whether or not it has been stored yet.
@@ -307,6 +310,10 @@ type Facts struct {
 	// Doctor is what doctor said of the repo (#168); nil means it did not
 	// run for this input. chuck assigns nothing without one that has no miss.
 	Doctor *DoctorResult
+	// DependsClosed are the issues, of those the ready ones depend on, that
+	// GitHub says are closed (#176). One not here is open or was not read,
+	// and holds the issue that names it.
+	DependsClosed []int
 	// The linked item: the issue a PR serves, or the PR an in-pr issue
 	// follows.
 	Linked *Item

@@ -154,7 +154,8 @@ func (t *txn) changed(k Key) bool {
 }
 
 // startNext fills free WIP slots with the oldest ready items, including any
-// this result just made ready, which are newer than every queued one.
+// this result just made ready, which are newer than every queued one. One
+// that waits for another issue is passed over for the next (#176).
 func (t *txn) startNext() {
 	queue := []Item{}
 	for _, r := range t.f.Ready {
@@ -174,6 +175,7 @@ func (t *txn) startNext() {
 			queue = append(queue, c.Item)
 		}
 	}
+	held := "" // why the item this input is for stays ready
 	for _, r := range queue {
 		if len(t.cfg.Builders) == 0 {
 			// unstaffed is not active, so it needs no WIP slot.
@@ -182,19 +184,47 @@ func (t *txn) startNext() {
 			continue
 		}
 		if t.active >= t.cfg.WIPLimit {
-			return
+			break
 		}
 		if why := t.doctorHold(); why != "" {
 			// Everything ready waits as it is; the next tick asks again.
-			if len(t.res.Changes) == 0 && r.Key() == t.item.Key() {
-				t.res.Reason = why
+			if r.Key() == t.item.Key() {
+				held = why
 			}
-			return
+			break
+		}
+		if why := t.dependsHold(r); why != "" {
+			if r.Key() == t.item.Key() {
+				held = why
+			}
+			continue
 		}
 		// An item already moved this round moves once; replace its change.
 		t.dropChange(r.Key())
 		t.assign(r)
 	}
+	if held != "" && len(t.res.Changes) == 0 {
+		t.res.Reason = held
+	}
+}
+
+// dependsHold names the issues a ready item waits for, or "" when GitHub
+// says every one it depends on is closed (#176).
+func (t *txn) dependsHold(r Item) string {
+	needs := r.DependsOn
+	if t.approved != nil && *t.approved == r.Key() && t.f.ApprovalBody != nil {
+		needs = DependsOn(*t.f.ApprovalBody) // what this input approved
+	}
+	var open []string
+	for _, n := range needs {
+		if n != r.Number && !slices.Contains(t.f.DependsClosed, n) {
+			open = append(open, fmt.Sprintf("#%d", n))
+		}
+	}
+	if len(open) == 0 {
+		return ""
+	}
+	return "not assigned: waits for " + strings.Join(open, ", ")
 }
 
 // doctorHold says why the repo may not be given work now, or "" when

@@ -51,6 +51,7 @@ type fakeIssue struct {
 	subs     []int
 	isPR     bool // GetIssue answers as a pull request, which is not an issue
 	missing  bool // GetIssue answers 404
+	closed   bool
 	edited   time.Time
 }
 
@@ -195,6 +196,9 @@ func (f *fakeGitHub) GetIssue(_ context.Context, n int) (github.Issue, error) {
 		return github.Issue{}, &github.APIError{Status: 404}
 	}
 	out := github.Issue{Number: n, Title: is.title, Body: is.body, State: "open"}
+	if is.closed {
+		out.State = "closed"
+	}
 	if is.isPR {
 		out.PullRequest = &struct{}{}
 	}
