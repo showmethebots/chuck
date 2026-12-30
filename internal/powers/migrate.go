@@ -15,7 +15,8 @@ import (
 // one, copying every row into it, dropping the old and renaming the new.
 // Only a copy of every column (SELECT * into no column list) counts: a
 // rebuild that copies a column list is how SQLite drops a column, so it is
-// named as one to check.
+// named as one to check. Silence means chuck knows every statement and every
+// name in the file: anything else makes the file one it could not read.
 func (s *scan) migration(c Change) {
 	switch c.Status {
 	case "removed":
@@ -42,9 +43,9 @@ func (s *scan) migration(c Change) {
 			added = append(added, l.text)
 		}
 	}
-	losses, whole := destructiveSQL(strings.Join(added, "\n"))
-	if !whole {
-		s.add(Finding{Kind: KindUnread, What: c.Path, File: c.Path, Line: first, Note: "a quote in this migration never closes, so chuck cannot tell its statements apart"})
+	losses, unread := destructiveSQL(strings.Join(added, "\n"))
+	if unread != "" {
+		s.add(Finding{Kind: KindUnread, What: c.Path, File: c.Path, Line: first, Note: "chuck cannot tell what this migration does: " + unread})
 	}
 	for _, d := range losses {
 		s.add(Finding{Kind: KindDestructive, What: d.table, File: c.Path, Line: first, Note: d.what})
@@ -60,6 +61,17 @@ const ident = `(` + word + `(?: ?\. ?` + word + `)?)`
 const word = `(?:"[0-9]+"|[A-Za-z_\x{80}-\x{10FFFF}][0-9A-Za-z_$\x{80}-\x{10FFFF}]*)`
 
 var (
+	// plainName is a name SQLite and chuck compare alike.
+	plainName = regexp.MustCompile(`^[0-9A-Za-z_ -]+$`)
+	sqlVerb   = regexp.MustCompile(`^[A-Za-z]+(?: [A-Za-z]+)?`)
+	// What loses and writes nothing.
+	sqlHarmless  = regexp.MustCompile(`(?i)^(?:SELECT\b.*|CREATE (?:UNIQUE )?INDEX\b.*|ALTER TABLE ` + ident + ` ADD\b.*|(?:BEGIN|COMMIT|END)(?: TRANSACTION)?|PRAGMA (?:defer_)?foreign_keys ?= ?(?:ON|OFF|TRUE|FALSE|[01]))$`)
+	sqlDropOther = regexp.MustCompile(`(?i)^DROP (TRIGGER|INDEX|VIEW) (?:IF EXISTS )?` + ident + `$`)
+	sqlView      = regexp.MustCompile(`(?i)^CREATE (?:TEMP(?:ORARY)? )?VIEW (?:IF NOT EXISTS )?` + ident)
+	// A new column's default is what every old row then holds.
+	sqlAddColumn    = regexp.MustCompile(`(?i)^ALTER TABLE ` + ident + ` ADD\b`)
+	sqlDefault      = regexp.MustCompile(`(?i)\bDEFAULT ?("[0-9]+"|\(|[^ ,)]+)`)
+	sqlWrites       = regexp.MustCompile(`(?i)\b(?:INSERT|REPLACE|UPDATE|DELETE)\b`)
 	sqlSpace        = regexp.MustCompile(`\s+`)
 	sqlCreate       = regexp.MustCompile(`(?i)^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?` + ident)
 	sqlCreateAs     = regexp.MustCompile(`(?i)^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?` + ident + `\s+AS\b`)
@@ -88,9 +100,11 @@ var (
 // splitSQL splits a migration into statements the way SQLite reads it: a
 // semicolon or a comment mark inside quotes is text. Each quoted name or
 // text becomes a placeholder, "0", "1" and so on, whose content is in
-// quotes. ok is false when a quote never closes: another database's
-// escapes could then hide a statement in what looks like text.
-func splitSQL(sql string) (stmts, quotes []string, ok bool) {
+// quotes. unread says why the statements may not be all there is: a quote
+// that never closes, or a character with no business in a migration, such as
+// a variable's, which can hold a quote of its own.
+func splitSQL(sql string) (stmts, quotes []string, unread string) {
+	sql = strings.TrimPrefix(sql, "\ufeff")
 	var st strings.Builder
 	end := func() {
 		if t := strings.TrimSpace(sqlSpace.ReplaceAllString(st.String(), " ")); t != "" {
@@ -114,13 +128,9 @@ func splitSQL(sql string) (stmts, quotes []string, ok bool) {
 			n := strings.Index(sql[i+2:], "*/")
 			if n < 0 {
 				end()
-				return stmts, quotes, true
+				return stmts, quotes, unread
 			}
 			i += n + 4
-			st.WriteByte(' ')
-			continue
-		case strings.HasPrefix(sql[i:], "\ufeff"):
-			i += len("\ufeff")
 			st.WriteByte(' ')
 			continue
 		case c == ';':
@@ -130,6 +140,9 @@ func splitSQL(sql string) (stmts, quotes []string, ok bool) {
 		case c == '[':
 			closer = ']'
 		case c != '\'' && c != '"' && c != '`':
+			if c >= 0x7f || c < ' ' && !strings.ContainsRune("\t\n\f\r", rune(c)) || strings.IndexByte(`$:@#?\`, c) >= 0 {
+				unread = "it has a character outside quotes that SQL does not need"
+			}
 			st.WriteByte(c)
 			i++
 			continue
@@ -138,7 +151,7 @@ func splitSQL(sql string) (stmts, quotes []string, ok bool) {
 		for i++; ; i++ {
 			if i >= len(sql) {
 				end()
-				return stmts, quotes, false
+				return stmts, quotes, "a quote in it never closes"
 			}
 			if sql[i] == closer {
 				// Twice is one of it, except in brackets.
@@ -154,13 +167,18 @@ func splitSQL(sql string) (stmts, quotes []string, ok bool) {
 		quotes = append(quotes, q.String())
 	}
 	end()
-	return stmts, quotes, true
+	return stmts, quotes, unread
 }
 
 // destructiveSQL lists what a migration's SQL loses or writes, judging
-// each statement in order. ok is splitSQL's.
-func destructiveSQL(sql string) (out []sqlLoss, ok bool) {
-	stmts, quotes, ok := splitSQL(sql)
+// each statement in order. unread says why there may be more, "" when there
+// is not.
+func destructiveSQL(sql string) (out []sqlLoss, unread string) {
+	stmts, quotes, unread := splitSQL(sql)
+	if len(stmts) == 0 && unread == "" {
+		// A link's patch is only where it points.
+		unread = "it holds no statement"
+	}
 	// norm is a name as SQLite compares it: no quotes, in lower case, with
 	// its schema only when that is not main.
 	norm := func(name string) string {
@@ -170,10 +188,17 @@ func destructiveSQL(sql string) (out []sqlLoss, ok bool) {
 			if n, err := strconv.Atoi(strings.Trim(p, `"`)); err == nil && n < len(quotes) {
 				p = quotes[n]
 			}
+			if !plainName.MatchString(p) {
+				// Quoted again, so it is never taken for a schema and a name.
+				unread, p = "it names a table in characters chuck does not compare", strconv.Quote(p)
+			}
 			parts[i] = strings.ToLower(p)
 		}
 		if len(parts) == 2 && parts[0] == "main" {
 			return parts[1]
+		}
+		if len(parts) == 2 && parts[0] != "temp" {
+			unread = "it uses a database other than main and temp"
 		}
 		return strings.Join(parts, ".")
 	}
@@ -296,14 +321,48 @@ func destructiveSQL(sql string) (out []sqlLoss, ok bool) {
 			if t := name(sqlInsert.FindStringSubmatch(st)[1]); !own(t) {
 				out = append(out, sqlLoss{"writes rows", t})
 			}
+		case sqlDropOther.MatchString(st):
+			// A trigger can guard a table, and a unique index keeps rows out.
+			m := sqlDropOther.FindStringSubmatch(st)
+			out = append(out, sqlLoss{map[string]string{"t": "drops a trigger", "i": "drops an index", "v": "drops a view"}[strings.ToLower(m[1][:1])], norm(m[2])})
+		case sqlView.MatchString(st):
+			out = append(out, sqlLoss{"adds a view, which can stand in for a table", norm(sqlView.FindStringSubmatch(st)[1])})
+		case sqlAddColumn.MatchString(st) && fills(st, quotes):
+			out = append(out, sqlLoss{"adds a column that gives every row a value", name(sqlAddColumn.FindStringSubmatch(st)[1])})
 		case sqlWith.MatchString(st):
-			for _, m := range sqlWithWrite.FindAllStringSubmatch(st, -1) {
+			writes := sqlWithWrite.FindAllStringSubmatch(st, -1)
+			if len(writes) != len(sqlWrites.FindAllString(st, -1)) {
+				unread = "it writes in a way chuck does not know"
+			}
+			for _, m := range writes {
 				t := name(m[1] + m[2] + m[3])
 				if !own(t) {
 					out = append(out, sqlLoss{"writes rows", t})
 				}
 			}
+		case !sqlHarmless.MatchString(st):
+			unread = "it has a statement chuck does not know"
+			if v := sqlVerb.FindString(st); v != "" && len(v) <= 40 {
+				unread += " (" + strings.ToUpper(v) + ")"
+			}
 		}
 	}
-	return out, ok
+	return out, unread
+}
+
+// fills reports whether a new column's default says anything: nothing, zero
+// and an empty text do not.
+func fills(st string, quotes []string) bool {
+	for _, m := range sqlDefault.FindAllStringSubmatch(st, -1) {
+		v := m[1]
+		if n, err := strconv.Atoi(strings.Trim(v, `"`)); strings.HasPrefix(v, `"`) && err == nil && n < len(quotes) {
+			v = quotes[n]
+		}
+		switch strings.ToLower(v) {
+		case "", "0", "null", "false":
+		default:
+			return true
+		}
+	}
+	return false
 }

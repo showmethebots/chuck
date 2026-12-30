@@ -518,13 +518,43 @@ func TestLockfileInstallScripts(t *testing.T) {
 			before = "  /esbuild@0.20.0:\n    dev: true\n"
 		}
 		r = Scan(Input{Charter: docket(t), Changes: []Change{{Path: c.name, Status: "modified", Patch: added(strings.Split(before+c.lines, "\n")...)}}})
-		if f := find(t, r, KindInstallScript, c.name); f.Inside || len(r.Findings) != 1 {
+		if f := find(t, r, KindInstallScript, c.name); f.Inside || slices.ContainsFunc(r.Findings, func(f Finding) bool {
+			return f.What == "esbuild" && !strings.Contains(f.Note, "does not show")
+		}) {
 			t.Errorf("%s: %+v", c.lines, r.Findings)
 		}
 	}
 	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: added(`"node_modules/a": {"hasInstallScript": true}, "node_modules/b": {"hasInstallScript": false}`)}}})
 	if find(t, r, KindInstallScript, "a"); len(r.Findings) != 1 {
 		t.Errorf("%+v", r.Findings)
+	}
+	// A new package is found where only its name changed, and one is not
+	// where only its version did.
+	for _, c := range []struct{ name, patch, want string }{
+		{"package-lock.json", "@@ -9,4 +9,4 @@\n-    \"node_modules/esbuild\": {\n+    \"node_modules/evil\": {\n-      \"version\": \"1\",\n+      \"version\": \"2\",\n       \"engines\": {},\n       \"hasInstallScript\": true\n     },", "evil"},
+		{"package-lock.json", "@@ -9,4 +9,4 @@\n     \"node_modules/evil\": {\n       \"hasInstallScript\":\n-      false\n+      true\n     },", "evil"},
+		{"package-lock.json", "@@ -9,4 +9,4 @@\n+    \"node_modules/evil\": {\n       \"version\": \"1\",\n       \"cpu\": [\n         \"x64\"", "evil"},
+		{"package-lock.json", "@@ -9,3 +9,3 @@\n     \"node_modules/evil\": {\n-      \"version\": \"1\",\n+      \"version\": \"2\",\n       \"hasInstallScript\": true", ""},
+		// Taking one package's name line out gives its script to the one before.
+		{"package-lock.json", "@@ -9,9 +9,5 @@\n     \"node_modules/evil\": {\n       \"version\": \"1\",\n-      \"license\": \"MIT\"\n-    },\n-    \"node_modules/esbuild\": {\n-      \"version\": \"1\",\n       \"hasInstallScript\": true\n     },", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,6 +9,3 @@\n   /evil@1.0.0:\n-    dev: true\n-\n-  /esbuild@0.20.0:\n     requiresBuild: true\n", "evil"},
+		{"package-lock.json", "@@ -1,2 +1,2 @@\n {\n-  \"lockfileVersion\": 3,\n+  \"lockfileVersion\": 1,", "package-lock.json"},
+		{"package-lock.json", "@@ -1,2 +1,1 @@\n {\n-  \"lockfileVersion\": 3,", "package-lock.json"},
+		{"package-lock.json", "@@ -1,2 +1,2 @@\n {\n-  \"lockfileVersion\": 2,\n+  \"lockfileVersion\": 3,", ""},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n-  /esbuild@0.20.0:\n+  /evil@1.0.0:\n     requiresBuild: true", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n     requiresBuild:\n-      false\n+      true", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n+  /evil@1.0.0:\n     cpu: [x64]", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n+  /evil@1.0.0:\n+    esbuild@0.1:\n+    requiresBuild: true", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n+    \"requires\\x42uild\": true", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n+    ? requiresBuild\n+    : true", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n+    <<: *build", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n+    requiresBuild: false x", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,5 @@\n+  /ok@1.0.0:\n+    resolution: {integrity: sha512-a+b/c==}\n+    engines: {node: '>=12 || *'}\n+    peerDependencies:\n+      react: '*'\n+    deprecated: \"use \\\"x\\\" instead\"\n+    requiresBuild: false\n+", ""},
+	} {
+		r = Scan(Input{Changes: []Change{{Path: c.name, Status: "modified", Patch: c.patch}}})
+		if c.want == "" && len(r.Findings) != 0 || c.want != "" && (len(r.Findings) != 1 || r.Findings[0].What != c.want) {
+			t.Errorf("%s: %+v", c.patch, r.Findings)
+		}
 	}
 	// GitHub leaves out a large lockfile's diff: the one that holds the
 	// install scripts is then unread; yarn.lock (not read) stays quiet.
@@ -577,8 +607,7 @@ func TestMigrations(t *testing.T) {
 		"INSERT INTO cards_new SELECT * FROM cards;",
 		"DROP TABLE cards;",
 		"ALTER TABLE cards_new RENAME TO cards;",
-		"CREATE INDEX cards_by ON cards (posted_by);",
-		"DROP INDEX old_idx;")
+		"CREATE INDEX cards_by ON cards (posted_by);")
 	r := Scan(Input{Charter: docket(t), Changes: []Change{{Path: "migrations/0009_rebuild.sql", Status: "added", Patch: rebuild}}})
 	if r.Verdict != VerdictInside {
 		t.Errorf("a rebuild is not destructive: %+v", r.Findings)
@@ -650,15 +679,49 @@ func TestMigrations(t *testing.T) {
 			t.Errorf("%s: %+v, want %s", sql, got, want)
 		}
 	}
+	// What chuck does not know is never silent.
+	for sql, want := range map[string]string{
+		`CREATE TABLE "temp.cards" (x); DROP TABLE cards;`:      "drops a table",
+		`CREATE TABLE "temp.cards" (x); DELETE FROM cards;`:     "deletes rows",
+		"SELECT $a('); DROP TABLE cards; SELECT $b(');":         "",
+		"SELECT :a('); DROP TABLE cards; SELECT @b(');":         "",
+		"CREATE TABLE cards\ufeff(x); DROP TABLE cards;":        "",
+		"CREATE TABLE \"tic\u212aets\"(x); DROP TABLE tickets;": "drops a table",
+		"ATTACH ':memory:' AS m;":                               "",
+		"CREATE TABLE m.n (a);":                                 "",
+		"SAVEPOINT s; ROLLBACK TO s; RELEASE s;":                "",
+		"PRAGMA writable_schema = ON;":                          "",
+		"CREATE VIRTUAL TABLE f USING fts5(a);":                 "",
+		"docs/cards.sql":                                        "",
+		"-- nothing":                                            "",
+	} {
+		got, unread := destructiveSQL(sql)
+		if unread == "" || want != "" && !slices.ContainsFunc(got, func(l sqlLoss) bool { return l.what == want }) {
+			t.Errorf("%s: %+v, unread %q", sql, got, unread)
+		}
+	}
+	for sql, want := range map[string]string{
+		"DROP TRIGGER guard;":                                 "drops a trigger",
+		"DROP INDEX IF EXISTS one_each;":                      "drops an index",
+		"DROP VIEW v;":                                        "drops a view",
+		"CREATE TEMP VIEW cards AS SELECT 99, 'x';":           "adds a view, which can stand in for a table",
+		"ALTER TABLE cards ADD COLUMN ok TEXT DEFAULT 'yes';": "adds a column that gives every row a value",
+		"ALTER TABLE cards ADD ok DEFAULT(1);":                "adds a column that gives every row a value",
+	} {
+		if got, unread := destructiveSQL(sql); len(got) != 1 || got[0].what != want || unread != "" {
+			t.Errorf("%s: %+v, unread %q", sql, got, unread)
+		}
+	}
 	for _, sql := range []string{"CREATE TABLE t (a); INSERT INTO t VALUES (1); DELETE FROM t; DROP TABLE t;",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM a; DROP TABLE a; ALTER TABLE n RENAME TO a; CREATE TABLE m (a); INSERT INTO m SELECT * FROM b; DROP TABLE b; ALTER TABLE m RENAME TO b;",
-		"ALTER TABLE cards ADD COLUMN x TEXT;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */",
-		"SELECT 'DROP TABLE cards;'; SELECT '\n; DROP TABLE cards;\n';", "/*/ DROP TABLE x; */",
+		"ALTER TABLE cards ADD COLUMN x TEXT;", "ALTER TABLE cards ADD x TEXT NOT NULL DEFAULT ''; ALTER TABLE cards ADD COLUMN n INTEGER DEFAULT 0 CHECK (n >= 0);",
+		"PRAGMA foreign_keys=OFF; CREATE UNIQUE INDEX i ON cards (a) WHERE b IS NULL; WITH a AS (SELECT 1) SELECT * FROM a;", "\ufeffSELECT 1;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */ SELECT 1;",
+		"SELECT 'DROP TABLE cards;'; SELECT '\n; DROP TABLE cards;\n';", "/*/ DROP TABLE x; */ BEGIN TRANSACTION; COMMIT;",
 		"CREATE TABLE \"n\" (a TEXT DEFAULT ';'); INSERT INTO n SELECT * FROM main.cards; DROP TABLE \"cards\"; ALTER TABLE [N] RENAME TO 'cards';",
 		"CREATE TEMP TABLE n (a); INSERT INTO n SELECT 1; UPDATE n SET a = 2; DROP TABLE n;"} {
-		if got, ok := destructiveSQL(sql); len(got) != 0 || !ok {
-			t.Errorf("%s: %+v", sql, got)
+		if got, unread := destructiveSQL(sql); len(got) != 0 || unread != "" {
+			t.Errorf("%s: %+v %s", sql, got, unread)
 		}
 	}
 	r = Scan(Input{Changes: []Change{{Path: "migrations/0001.sql", Status: "modified", Patch: added("ALTER TABLE x ADD COLUMN y;")}}})
@@ -776,7 +839,7 @@ func TestAForkIsNotHidden(t *testing.T) {
 
 // npm installs these from the repo itself, whatever their names look like.
 func TestLocalPackages(t *testing.T) {
-	for spec, outside := range map[string]bool{"..": true, ".dir": true, " .": true, "x.tgz": true, "x.TAR.GZ": true, "x.tar": true,
+	for spec, outside := range map[string]bool{"..": true, ".dir": true, " .": true, "x.tgz": true, "x.TAR.GZ": true, "x.tar-gz": true, "x.tar": true,
 		"^1.2.3": false, "latest": false, "1.x || >=2.0.0 <3": false, "": false, "tar": false} {
 		head, _ := json.Marshal(map[string]any{"dependencies": map[string]string{"hono": spec}})
 		r := Scan(Input{Charter: docket(t), Manifests: []Manifest{{Path: "package.json", Base: []byte(`{}`), Head: head}}})

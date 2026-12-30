@@ -96,7 +96,7 @@ this list does not name, it is a decision for Clark.
   other route needs a signed-in person from `humans`. A new route that answers
   without one is a decision.
 - **Data.** One SQLite database. A migration may add a table, a column with a
-  default, or an index, and nothing else. Any `DROP`, `DELETE`, `UPDATE`,
+  default of zero, empty or nothing, or an index, and nothing else. Any `DROP`, `DELETE`, `UPDATE`,
   `INSERT`, `REPLACE` or `RENAME`, a trigger or a view, a table rebuild (a new
   loop state needs one, for the `CHECK` on `items`), and any edit to a
   migration that shipped, is a decision: a written row could be an approval

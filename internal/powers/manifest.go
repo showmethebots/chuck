@@ -57,8 +57,9 @@ var installHooks = []string{"preinstall", "install", "postinstall", "prepare"}
 // else (git, a URL, a file, a tarball) installs code from somewhere else.
 var registrySpec = regexp.MustCompile(`^(?:npm:[^\s]+|workspace:.*|[\^~><=| 0-9A-Za-z.*+-]*)$`)
 
-// localSpec is what npm takes as a path, whatever else it looks like.
-var localSpec = regexp.MustCompile(`(?i)^\s*\.|\.(?:tgz|tar|tar\.gz)\s*$`)
+// localSpec is what npm takes as a path, whatever else it looks like. The
+// dot in tar.gz is npm's own: it takes any character there.
+var localSpec = regexp.MustCompile(`(?i)^\s*\.|[.](?:tgz|tar.gz|tar)\s*$`)
 
 // npmAlias is the package an npm: spec installs.
 func npmAlias(spec string) (string, bool) {
