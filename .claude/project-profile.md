@@ -249,7 +249,10 @@ same plan. `chuck repo add --apply` (#149) makes the same writes through it,
 from a terminal, as whoever finished its device sign-in. `chuck repo new
 --apply` (#145) does too, through `repoadd.ApplyNew`: it creates a repo in an
 org whose `merge-gate` property is set up, and pushes its one seed commit to
-`main` over git's HTTP protocol, only while the repo has no ref.
+`main` over git's HTTP protocol, only while the repo has no ref. The Create
+form (#143) is the same from the dashboard, with Set up's sign-ins, held plan
+and POST. It plans no repo that is already there, except an empty one when the
+person asks to finish it.
 `cmd/chuck` mounts none of it unless the engine was built, so
 every `${VAR}` outside `setup_app`, the OAuth client pair included, resolved.
 

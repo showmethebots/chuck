@@ -37,14 +37,14 @@ func newApplyFixture(t *testing.T) *applyFixture {
 	}
 	proxy := httputil.NewSingleHostReverseProxy(github)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/user" || strings.HasPrefix(r.URL.Path, "/applications/") {
+		if r.URL.Path == "/user" || strings.HasPrefix(r.URL.Path, "/applications/") || strings.HasPrefix(r.URL.Path, "/login/") {
 			proxy.ServeHTTP(w, r)
 			return
 		}
 		f.repo.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	f.auth.Setup = &setupapp.App{ClientID: "setup-cid", ClientSecret: "setup-secret", GitHubURL: f.auth.GitHubURL, APIURL: srv.URL}
+	f.auth.Setup = &setupapp.App{ClientID: "setup-cid", ClientSecret: "setup-secret", GitHubURL: srv.URL, APIURL: srv.URL}
 	return f
 }
 

@@ -118,7 +118,7 @@ func (p *Plan) readEmpty(ctx context.Context, rd doctor.Reader, base string) (ma
 	var se *doctor.StatusError
 	switch {
 	case err == nil:
-		return nil, refuse("%s/%s already exists and has commits: set it up with `chuck repo add %s/%s`", p.Owner, p.Repo, p.Owner, p.Repo)
+		return nil, &Refusal{HasCommits: true, why: fmt.Sprintf("%s/%s already exists and has commits: set it up with `chuck repo add %s/%s`", p.Owner, p.Repo, p.Owner, p.Repo)}
 	// GitHub's answer for a repo with no commit.
 	case !errors.As(err, &se) || se.Status != http.StatusConflict:
 		return nil, err

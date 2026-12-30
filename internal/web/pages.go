@@ -106,7 +106,7 @@ type Pages struct {
 	tmpl map[string]*template.Template
 	// auth signs a person in again for an approval (stepup.go); Mount sets it.
 	auth *Auth
-	// plans holds each Set up plan in memory (#141).
+	// plans holds each Set up and Create plan in memory (#141, #143).
 	plansMu sync.Mutex
 	plans   map[planKey]shownPlan
 	// refusals holds why a press was refused, for the page it goes back
@@ -123,7 +123,7 @@ func (p *Pages) now() time.Time {
 	return time.Now()
 }
 
-var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend", "doctor", "setup", "setupplan", "setupresult"}
+var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend", "doctor", "setup", "setupplan", "setupresult", "create", "createplan", "createresult"}
 
 // refresh is how often, in seconds, chuck.js reloads a page that shows
 // work in progress.
@@ -149,7 +149,7 @@ func (p *Pages) parse() error {
 	}
 	p.tmpl = map[string]*template.Template{}
 	for _, name := range pageNames {
-		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/"+name+".html")
+		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/setupparts.html", "templates/"+name+".html")
 		if err != nil {
 			return err
 		}
@@ -171,8 +171,11 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 	page("GET /repos", p.repos)
 	page("GET /repos/{owner}/{repo}/doctor", p.doctorPage)
 	page("GET /repos/{owner}/{repo}/setup", p.setupPage)
-	page("GET /repos/{owner}/{repo}/setup/plan", p.planPage)
-	page("GET /repos/{owner}/{repo}/setup/result", p.resultPage)
+	page("GET /repos/{owner}/{repo}/setup/plan", p.planPage(setUp))
+	page("GET /repos/{owner}/{repo}/setup/result", p.resultPage(setUp))
+	page("GET /repos/new", p.createPage)
+	page("GET /repos/{owner}/{repo}/create/plan", p.planPage(create))
+	page("GET /repos/{owner}/{repo}/create/result", p.resultPage(create))
 	page("GET /r/{owner}/{repo}", p.repo)
 	page("GET /r/{owner}/{repo}/i/{n}", p.item)
 	page("GET /r/{owner}/{repo}/runs/{id}", p.run)
@@ -187,7 +190,9 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		a.stepUp = p.approved
 		action("POST /repos/refresh", p.refreshRepos)
 		action("POST /repos/{owner}/{repo}/setup", p.showPlan)
-		action("POST /repos/{owner}/{repo}/setup/apply", p.applyPlan)
+		action("POST /repos/{owner}/{repo}/setup/apply", p.applyPlan(setUp))
+		action("POST /repos/new", p.showCreatePlan)
+		action("POST /repos/{owner}/{repo}/create/apply", p.applyPlan(create))
 		action("POST /r/{owner}/{repo}/intake", p.intake)
 		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
 		action("POST /r/{owner}/{repo}/i/{n}/answer", p.answer)
@@ -361,7 +366,7 @@ func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, "repos", "repos", map[string]any{"Repos": rows, "Unstaffed": unstaffed, "Running": open,
 		"CanAct": p.Actions != nil, "Refused": p.refusedNotice(r),
-		"CanRefresh": p.canRefresh(), "RefreshFailed": r.URL.Query().Get("refresh") == "failed",
+		"CanRefresh": p.canRefresh(), "CanCreate": p.canSetup(), "RefreshFailed": r.URL.Query().Get("refresh") == "failed",
 		"NotRevoked": r.URL.Query().Get("revoke") == "failed"})
 }
 

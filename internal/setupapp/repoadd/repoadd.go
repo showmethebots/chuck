@@ -1,7 +1,8 @@
 // Package repoadd plans and applies the setup of an existing repo for chuck
 // (#115) and the creation of a new one (#144, #145): the one engine behind
-// the dashboard's Set up form (#141, #142), `chuck repo add` and `chuck repo
-// new`. The settings, their defaults and their validation live here only.
+// the dashboard's Set up form (#141, #142) and Create form (#143), `chuck repo
+// add` and `chuck repo new`. The settings, their defaults and their validation
+// live here only.
 //
 // A plan reads GitHub through a doctor.Reader, which can only GET, so
 // planning cannot change anything. Only Apply and ApplyNew take a Writer.
@@ -218,12 +219,17 @@ func get(ctx context.Context, rd doctor.Reader, path string, out any) error {
 // Refusal is why Build gives no plan when no read failed: asking again
 // gives the same answer until the settings, the repo, chuck's config or the
 // person's access changes. Every other error of Build is a failed read.
-type Refusal struct{ why string }
+type Refusal struct {
+	why string
+	// HasCommits says the repo to create is there already, with commits: it
+	// is Build's to plan, not BuildNew's.
+	HasCommits bool
+}
 
 func (r *Refusal) Error() string { return r.why }
 
 func refuse(format string, args ...any) error {
-	return &Refusal{fmt.Sprintf(format, args...)}
+	return &Refusal{why: fmt.Sprintf(format, args...)}
 }
 
 // ErrNoRepo is a repo GitHub does not show to the person asking.

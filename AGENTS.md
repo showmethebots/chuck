@@ -220,10 +220,12 @@ delete it rather than rewrite it.
   showed: the POST names that held plan and carries none of it, and
   `repoadd.Apply` plans again and writes nothing unless the two are equal
   (`TestSetupApplyOfAChangedRepo`). `chuck repo add --apply` (#149) makes the
-  plan it printed through that same call, in the one device sign-in. An apply
+  plan it printed through that same call, in the one device sign-in. The Create
+  form (#143) holds and names its plan the same way, for `repoadd.ApplyNew`
+  (`TestCreateOfARepoThatExists`). An apply
   commits only to `repoadd.HeadBranch`,
   never the default branch, and never forces a ref. The one exception is a
-  new repo's seed commit (`chuck repo new --apply`, #145): `PushFirst` can
+  new repo's seed commit (`chuck repo new --apply`, #145, and Create): `PushFirst` can
   only create a branch, in a repo that has no ref
   (`TestPushFirstOnlyIntoAnEmptyRepo`). It goes in under `merge-gate`
   `owner`, set before it and changed after it, so the repo always has a gate

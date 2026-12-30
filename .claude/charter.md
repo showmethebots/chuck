@@ -69,12 +69,11 @@ this list does not name, it is a decision for Clark.
     every repo's gate rests on), administer the org's properties, and read
     Actions, environments, metadata and the names of secrets, never their
     values (`internal/setupapp/manifest.json`).
-  - Also through `chuck-setup`, from a terminal (`chuck repo new --apply`,
-    #145): create a new repo as that person, private unless they ask for a
-    public one, turn on Allow auto-merge, set its labels and gate, and push its
-    one first commit. Never into a repo that already has commits, and never by
-    loosening an org ruleset. **Planned, and granted here:** the same from the
-    dashboard (#143).
+  - Also through `chuck-setup`, from the dashboard (Create, #143) or a terminal
+    (`chuck repo new --apply`, #145): create a new repo as that person, private
+    unless they ask for a public one, turn on Allow auto-merge, set its labels
+    and gate, and push its one first commit. Never into a repo that already has
+    commits, and never by loosening an org ruleset.
 - **Claude.** Messages and token counting at `api.anthropic.com`, with chuck's
   own key or subscription token, inside the spend caps. A worker reaches Claude
   only through chuck.

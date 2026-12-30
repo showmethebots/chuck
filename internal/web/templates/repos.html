@@ -3,6 +3,7 @@
 {{if .RefreshFailed}}<p class="notice">The refresh did not finish. A repo that could not be read shows no result; press Refresh to try again.</p>{{end}}
 {{if .NotRevoked}}<p class="notice">GitHub did not confirm that the sign-in token was revoked. Revoke chuck-setup yourself at <a href="https://github.com/settings/apps/authorizations">github.com/settings/apps/authorizations</a>.</p>{{end}}
 <h1>Repos</h1>
+{{if .CanCreate}}<p><a href="/repos/new">Create a repo</a></p>{{end}}
 {{if .CanRefresh}}<form class="act" method="post" action="/repos/refresh"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Refresh</button></form>
 <p class="brief">Signs you in to chuck-setup, reads every repo it can see for you, and revokes the sign-in.</p>
 {{else}}<p class="brief">Setup is not configured, so chuck cannot check repos from here.</p>{{end}}

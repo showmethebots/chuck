@@ -1,0 +1,99 @@
+{{/* What the Set up pages and the Create pages (#143) share. */}}
+{{define "setupfields"}}
+<label>Stack
+<select name="stack">
+<option value=""{{if not .F.Stack}} selected{{end}}>{{if .Create}}choose one{{else}}guess from the repo's files{{end}}</option>
+{{range .Stacks}}<option value="{{.}}"{{if eq (print .) $.F.Stack}} selected{{end}}>{{.}}</option>
+{{end}}</select></label>
+{{with index .Problems "stack"}}<p class="invalid">{{.}}</p>{{end}}
+<label>CI test command <input type="text" name="test" value="{{.F.Test}}" placeholder="the stack's" autocapitalize="off" spellcheck="false"></label>
+<p class="brief">Left as the stack's own command, it follows the stack you pick.</p>
+{{with index .Problems "test"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Builder
+<select name="builder">
+<option value=""{{if not .F.Builder}} selected{{end}}>none</option>
+{{range .Builders}}<option value="{{.}}"{{if eq . $.F.Builder}} selected{{end}}>{{.}}</option>
+{{end}}</select></label>
+{{with index .Problems "builder"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Who merges
+<select name="gate">
+<option value="chuck"{{if eq .F.Gate "chuck"}} selected{{end}}>chuck</option>
+<option value="owner"{{if eq .F.Gate "owner"}} selected{{end}}>owner</option>
+</select></label>
+{{with index .Problems "gate"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Extra risk paths, one per line <textarea name="risk" rows="3" autocapitalize="off" spellcheck="false">{{.F.Risk}}</textarea></label>
+{{with index .Problems "risk"}}<p class="invalid">{{.}}</p>{{end}}
+<label class="check"><input type="checkbox" name="deploy" value="on"{{if .F.Deploy}} checked{{end}}> Deploy and e2e</label>
+{{with index .Problems "deploy"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Intake model <input type="text" name="model_intake" value="{{.F.IntakeModel}}" autocapitalize="off" spellcheck="false"></label>
+{{with index .Problems "model_intake"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Default model <input type="text" name="model" value="{{.F.Model}}" autocapitalize="off" spellcheck="false"></label>
+{{with index .Problems "model"}}<p class="invalid">{{.}}</p>{{end}}
+<label>WIP limit <input type="text" name="wip" inputmode="numeric" value="{{.F.WIP}}"></label>
+{{with index .Problems "wip"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Stale hours <input type="text" name="stale" inputmode="numeric" value="{{.F.Stale}}"></label>
+{{with index .Problems "stale"}}<p class="invalid">{{.}}</p>{{end}}
+{{end}}
+
+{{define "planfiles"}}
+{{range .Files}}
+<h3><span class="mono">{{.Path}}</span> ({{if .Exists}}changed{{else}}new file{{end}})</h3>
+<pre class="diff">{{range .Lines}}<span class="{{if eq .Op "+"}}add{{else if eq .Op "-"}}del{{else}}same{{end}}">{{.Op}} {{.Text}}</span>
+{{end}}</pre>
+{{end}}
+{{if .Skills}}<h3>Vendored skills</h3>
+<p class="brief">agent-skills {{.Plan.SkillsVersion}}, byte for byte as chuck has them. <span class="mono">.claude/skills.json</span> holds each file's sha256.</p>
+<ul>{{range .Skills}}<li><span class="mono">{{.Path}}</span> ({{if .Exists}}changed{{else}}new file{{end}})</li>{{end}}</ul>
+{{end}}
+{{if .Plan.Pins}}<p class="brief">{{if .Create}}Create{{else}}Apply{{end}} also adds to <span class="mono">{{.LoopFile}}</span>, under <span class="mono">labels</span>, the ids GitHub gives these labels when they are made: {{range $i, $l := .Plan.Pins}}{{if $i}}, {{end}}<span class="mono">{{$l}}</span>{{end}}.</p>{{end}}
+<h2>Labels to make</h2>
+{{if .Plan.Labels}}<ul>{{range .Plan.Labels}}<li class="mono">{{.}}</li>{{end}}</ul>{{else}}<p>None.</p>{{end}}
+{{end}}
+
+{{define "applysteps"}}
+<h2>Steps</h2>
+<table>
+<thead><tr><th>Step</th><th>State</th><th>Why</th></tr></thead>
+<tbody>
+{{range .A.Result.Steps}}
+<tr{{if ne .State "done"}} class="attention"{{end}}><td>{{.Name}}</td><td class="mono">{{.State}}</td><td class="detail">{{.Why}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+
+{{define "doctorafter"}}
+<h2>doctor, read after the apply</h2>
+{{if .A.Rows}}
+<table>
+<thead><tr><th>Check</th><th>Status</th><th>Detail</th><th>Who can fix</th></tr></thead>
+<tbody>
+{{range .A.Rows}}
+<tr{{if ne .Status "pass"}} class="attention"{{end}}>
+  <td>{{.Check}}</td><td class="mono">{{.Status}}</td><td class="detail">{{.Detail}}</td>
+  <td>{{if ne .Status "pass"}}{{.Fixer}}{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}<p class="notice">The repo could not be read after the apply. Refresh on the Repos page reads it again.</p>{{end}}
+{{end}}
+
+{{define "setupagain"}}
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="stack" value="{{.F.Stack}}"><input type="hidden" name="prefilled_stack" value="{{.F.PrefilledStack}}">
+<input type="hidden" name="test" value="{{.F.Test}}"><input type="hidden" name="builder" value="{{.F.Builder}}">
+<input type="hidden" name="gate" value="{{.F.Gate}}"><input type="hidden" name="risk" value="{{.F.Risk}}">
+<input type="hidden" name="model_intake" value="{{.F.IntakeModel}}"><input type="hidden" name="model" value="{{.F.Model}}">
+<input type="hidden" name="wip" value="{{.F.WIP}}"><input type="hidden" name="stale" value="{{.F.Stale}}">
+{{end}}
+
+{{define "notrevoked"}}
+<p class="notice">GitHub did not confirm that the sign-in token was revoked. Revoke chuck-setup yourself: open <a href="https://github.com/settings/apps/authorizations">github.com/settings/apps/authorizations</a> and press Revoke beside chuck-setup.</p>
+{{end}}
+
+{{define "createagain"}}
+{{template "setupagain" .}}
+<input type="hidden" name="owner" value="{{.Owner}}"><input type="hidden" name="name" value="{{.Name}}">
+<input type="hidden" name="visibility" value="{{.F.Visibility}}">
+{{end}}

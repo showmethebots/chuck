@@ -108,10 +108,10 @@ documents are current and which are history.
 separate from chuck's own App, which keeps its narrow permissions. chuck
 uses it only as the person who asks, with their user access token, which is
 held in memory for one apply and revoked when the apply ends. chuck never
-holds a private key for it. The Set up page's **Apply**, `chuck repo add
---apply`, `chuck repo new --apply` and `chuck repo org-setup --apply` (below)
-are what write with it. The Repos page's Refresh, the Set up form's Show plan
-and those commands without `--apply` only read.
+holds a private key for it. The Set up page's **Apply**, the Create page's
+**Create**, `chuck repo add --apply`, `chuck repo new --apply` and `chuck repo
+org-setup --apply` (below) are what write with it. The Repos page's Refresh,
+the two forms' Show plan and those commands without `--apply` only read.
 
 **Refresh** on `/repos` signs you in to it (a step-up like an approval's),
 reads every repo it can see for you, and revokes the sign-in. Each repo shows
@@ -170,6 +170,19 @@ holds, keeping its history, except that it stops rather than undo a commit
 someone else added to the open pull request. The result page links the pull request and shows
 doctor's table, read after the apply. Setting `merge-gate` takes an
 organization permission to edit custom property values, which an owner has.
+
+**Create a repo**, a link on `/repos`, opens a form with a new repo's owner,
+name and visibility (private unless you choose public) and the same settings,
+except that a stack must be chosen. It is `chuck repo new` (below) with
+buttons, and needs the same one-time org setup. **Show plan** signs you in,
+checks the name, revokes the sign-in and shows the repo, every file of its
+first commit, its labels and its `merge-gate`; it creates nothing. **Create**
+takes one more sign-in and makes them as you, with no pull request. The result
+page links the repo and shows each step and doctor's table, and the repo is on
+`/repos` from then on. A name that is taken is said so and that repo is left
+alone. If a step fails after the repo is made, the page says which, with a
+button that plans the rest. An empty repo that a stopped creation left can also
+be finished from the form, which asks first.
 
 ### Set up an existing repo from the CLI
 
@@ -285,7 +298,7 @@ internal/powers/    the powers check, in shadow: what a PR can newly do, and whe
 internal/warden/    the warden, in shadow: whether a change to the kernel weakens a check; rules, the reviewer's prompt, the verdict (#200)
 internal/wardenproc/ runs the warden's rules in a process of their own, with no secrets and a memory and time limit
 internal/openai/    the one OpenAI call chuck makes: the warden's review
-internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114), and `repoadd`, which plans and applies a repo's setup (#115) and creates a new one (#144, #145)
+internal/setupapp/  the chuck-setup App: user-token client, device flow, manifest, `orgsetup` (#114), and `repoadd`, which plans and applies a repo's setup (#115) and creates a new one (#143, #144, #145)
 internal/web/       HTTP server: /healthz, the webhook mount, the worker run API, the dashboard login (GitHub OAuth, sessions, CSRF), pages and action buttons, heartbeat
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)

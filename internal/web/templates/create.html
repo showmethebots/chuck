@@ -1,0 +1,22 @@
+{{define "main"}}
+<p><a href="/repos">All repos</a></p>
+<h1>Create a repo</h1>
+<p class="brief">A new repo, ready for chuck from its first commit. Show plan signs you in to chuck-setup, checks the name, and revokes the sign-in. It creates nothing on GitHub.</p>
+{{if not .CanSetup}}<p class="notice">Setup is not configured, so chuck cannot plan from here.</p>{{end}}
+{{if .Problems}}<p class="notice">No plan yet. Fix the marked fields.</p>{{end}}
+<form class="setup" method="post" action="/repos/new">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="prefilled_stack" value="{{.F.PrefilledStack}}">
+<label>Owner <input type="text" name="owner" value="{{.Owner}}" autocapitalize="off" spellcheck="false"></label>
+{{with index .Problems "owner"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Name <input type="text" name="name" value="{{.Name}}" autocapitalize="off" spellcheck="false"></label>
+{{with index .Problems "name"}}<p class="invalid">{{.}}</p>{{end}}
+<label>Visibility
+<select name="visibility">
+<option value="private"{{if eq .F.Visibility "private"}} selected{{end}}>private</option>
+<option value="public"{{if eq .F.Visibility "public"}} selected{{end}}>public</option>
+</select></label>
+{{with index .Problems "visibility"}}<p class="invalid">{{.}}</p>{{end}}
+{{template "setupfields" .}}
+{{if .CanSetup}}<p><button type="submit">Show plan</button></p>{{end}}
+</form>
+{{end}}

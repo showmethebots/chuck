@@ -4,7 +4,8 @@ package web
 // from what chuck saved. Showing the plan reads GitHub, so it takes the same
 // step-up to chuck-setup as Refresh: the person's token is used for one
 // reading and revoked. Nothing in this file writes to GitHub; applying the
-// plan is setupapply.go.
+// plan is setupapply.go. Creating a new repo (#143, setupcreate.go) shares the
+// plan and result pages.
 
 import (
 	"context"
@@ -36,13 +37,38 @@ var (
 type planKey struct {
 	user int64
 	repo string
+	kind planKind
+}
+
+// planKind is what a plan does: set up a repo that is there, or create one.
+type planKind string
+
+const (
+	setUp  planKind = "setup"
+	create planKind = "create"
+)
+
+// at is where the pages of a plan of this kind for owner/repo are.
+func (k planKind) at(owner, repo string) string {
+	return "/repos/" + owner + "/" + repo + "/" + string(k)
+}
+
+// form is where such a plan is asked for.
+func (k planKind) form(owner, repo string) string {
+	if k == create {
+		return createPath
+	}
+	return k.at(owner, repo)
 }
 
 // shownPlan is how the last Show plan press went, or the apply that followed.
 type shownPlan struct {
 	// Plan is nil when there is none to show, and Why says why.
-	Plan       *repoadd.Plan
-	Why        string
+	Plan *repoadd.Plan
+	Why  string
+	// Taken says there is none because the repo to create is there already:
+	// takenEmpty or takenCommits.
+	Taken      string
 	NotRevoked bool
 	// ID names this reading of the plan: Apply posts it, so that only the
 	// plan on the pressed page runs.
@@ -54,8 +80,8 @@ type shownPlan struct {
 	at      time.Time
 }
 
-func keyFor(user int64, owner, repo string) planKey {
-	return planKey{user, strings.ToLower(owner + "/" + repo)}
+func keyFor(user int64, owner, repo string, kind planKind) planKey {
+	return planKey{user, strings.ToLower(owner + "/" + repo), kind}
 }
 
 // keepPlan holds p for k, or with nil drops what is held.
@@ -110,6 +136,8 @@ type setupFields struct {
 	Deploy                                                           bool
 	// PrefilledStack is the stack whose test command Test was filled with.
 	PrefilledStack string
+	// Visibility is the new repo's; only the Create form has it.
+	Visibility string
 }
 
 func fieldsFor(s repoadd.Settings) setupFields {
@@ -172,11 +200,16 @@ func builderNames(c *config.Chuck) []string {
 }
 
 func (p *Pages) renderSetup(w http.ResponseWriter, r *http.Request, owner, repo string, f setupFields, problems repoadd.Problems) {
-	p.render(w, r, "setup", "Set up "+owner+"/"+repo, map[string]any{
+	p.render(w, r, "setup", "Set up "+owner+"/"+repo, p.formData(owner, repo, f, problems))
+}
+
+// formData is what the Set up and the Create form both show.
+func (p *Pages) formData(owner, repo string, f setupFields, problems repoadd.Problems) map[string]any {
+	return map[string]any{
 		"Owner": owner, "Name": repo, "F": f, "Problems": problems,
 		"Builders": builderNames(p.Survey.Chuck), "CanSetup": p.canSetup(),
 		"Stacks": []preset.Stack{preset.Node, preset.Go, preset.Static},
-	})
+	}
 }
 
 // setupPage is the form, filled from the person's last refresh.
@@ -230,7 +263,7 @@ func (p *Pages) showPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess, _ := SessionFrom(r.Context())
-	k := keyFor(sess.UserID, owner, repo)
+	k := keyFor(sess.UserID, owner, repo, setUp)
 	// A sign-in left unfinished must not leave an older plan to be taken
 	// for this one.
 	p.keepPlan(k, nil)
@@ -247,7 +280,7 @@ func (p *Pages) showPlan(w http.ResponseWriter, r *http.Request) {
 			shown.Why = noPlan(buildErr)
 		}
 		p.keepPlan(k, shown)
-		http.Redirect(w, r, "/repos/"+owner+"/"+repo+"/setup/plan", http.StatusSeeOther)
+		http.Redirect(w, r, setUp.at(owner, repo)+"/plan", http.StatusSeeOther)
 	})
 }
 
@@ -282,36 +315,38 @@ type planSkill struct {
 }
 
 // planPage shows what the last Show plan press read.
-func (p *Pages) planPage(w http.ResponseWriter, r *http.Request) {
-	owner, repo, ok := setupTarget(w, r)
-	if !ok {
-		return
-	}
-	sess, _ := SessionFrom(r.Context())
-	shown, ok := p.keptPlan(keyFor(sess.UserID, owner, repo))
-	if !ok {
-		http.Redirect(w, r, "/repos/"+owner+"/"+repo+"/setup", http.StatusSeeOther)
-		return
-	}
-	if shown.Applied != nil {
-		http.Redirect(w, r, "/repos/"+owner+"/"+repo+"/setup/result", http.StatusSeeOther)
-		return
-	}
-	var files []planFile
-	var skills []planSkill
-	if shown.Plan != nil {
-		for _, f := range shown.Plan.Files {
-			if f.Vendored {
-				skills = append(skills, planSkill{f.Path, f.Exists})
-				continue
-			}
-			files = append(files, planFile{f.Path, f.Exists, lineDiff(f.Old, f.New)})
+func (p *Pages) planPage(kind planKind) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		owner, repo, ok := setupTarget(w, r)
+		if !ok {
+			return
 		}
+		sess, _ := SessionFrom(r.Context())
+		shown, ok := p.keptPlan(keyFor(sess.UserID, owner, repo, kind))
+		if !ok {
+			http.Redirect(w, r, kind.form(owner, repo), http.StatusSeeOther)
+			return
+		}
+		if shown.Applied != nil {
+			http.Redirect(w, r, kind.at(owner, repo)+"/result", http.StatusSeeOther)
+			return
+		}
+		var files []planFile
+		var skills []planSkill
+		if shown.Plan != nil {
+			for _, f := range shown.Plan.Files {
+				if f.Vendored {
+					skills = append(skills, planSkill{f.Path, f.Exists})
+					continue
+				}
+				files = append(files, planFile{f.Path, f.Exists, lineDiff(f.Old, f.New)})
+			}
+		}
+		p.render(w, r, string(kind)+"plan", "Plan for "+owner+"/"+repo, map[string]any{
+			"Owner": owner, "Name": repo, "Shown": shown, "Plan": shown.Plan, "Files": files,
+			"Skills": skills, "F": shown.Fields, "Create": kind == create,
+			"CanApply": p.canSetup(), "Superseded": r.URL.Query().Has("newer"),
+			"LoopFile": config.LoopFile,
+		})
 	}
-	p.render(w, r, "setupplan", "Plan for "+owner+"/"+repo, map[string]any{
-		"Owner": owner, "Name": repo, "Shown": shown, "Plan": shown.Plan, "Files": files,
-		"Skills":   skills,
-		"CanApply": p.canSetup(), "Superseded": r.URL.Query().Has("newer"),
-		"LoopFile": config.LoopFile,
-	})
 }
