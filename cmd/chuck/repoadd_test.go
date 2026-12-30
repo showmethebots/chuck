@@ -179,6 +179,7 @@ func TestRepoAddStack(t *testing.T) {
 		want string
 	}{
 		{[]string{"go.mod", "package.json"}, nil, "Stack: go (guessed from the repo's files)"},
+		{[]string{"package.json", "wrangler.jsonc"}, nil, "Stack: worker (guessed from the repo's files)"},
 		{[]string{"package.json"}, nil, "Stack: node (guessed from the repo's files)"},
 		{[]string{"README.md"}, nil, "Stack: static (guessed from the repo's files)"},
 		{[]string{"go.mod"}, []string{"--stack", "node"}, "Stack: node (as asked)"},

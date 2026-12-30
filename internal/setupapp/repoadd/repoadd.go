@@ -87,7 +87,7 @@ type Problems map[string]string
 func (s Settings) Check(c *config.Chuck) Problems {
 	p := Problems{}
 	if s.Stack != "" && preset.TestCommand(s.Stack) == "" {
-		p[FieldStack] = "Choose node, go or static, or leave it to be guessed."
+		p[FieldStack] = "Choose " + preset.Choices + ", or leave it to be guessed."
 	}
 	if s.Test != "" {
 		if err := preset.CheckTest(s.Test); err != nil {

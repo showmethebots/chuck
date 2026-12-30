@@ -211,6 +211,11 @@ it prints doctor's table of the repo as set up.
 It is the engine behind the Set up page, with the same settings as flags:
 `--stack`, `--test`, `--builder`, `--gate`, `--risk` (repeatable),
 `--model-intake`, `--model`, `--wip` and `--stale`. `--deploy` is refused.
+Without `--stack` it guesses from the files at the repo's root: `go.mod` is
+`go`, `package.json` beside a `wrangler` file is `worker` (a Cloudflare Worker:
+CI installs a browser when there is a Playwright config, and files named for
+sign-in, dot files and tool configs are risk paths), `package.json` alone is
+`node`, and anything else is `static`.
 
 The setup pull request holds `ci.yml`, `loop.json`, CODEOWNERS and the
 skills chuck vendors for itself (`.claude/skills/` and `.claude/skills.json`,
@@ -320,7 +325,7 @@ internal/web/       HTTP server: /healthz, the webhook mount, the worker run API
 internal/worker/    stage workers: launchers, run API, watcher, Claude proxy
 internal/egress/    the worker's allowlist proxy and network namespace (#62; report-only)
 internal/e2e/       the end-to-end loop test, behind the `e2e` build tag (`make e2e`)
-internal/preset/    stack presets (node, go, static): the CI workflow, loop.json, CODEOWNERS and agent files for a repo (#115)
+internal/preset/    stack presets (worker, node, go, static): the CI workflow, loop.json, CODEOWNERS and agent files for a repo (#115)
 config/             chuck.yaml (chuck-wide, changed by PR) and loop.schema.json (for consumers)
 deploy/             fly.toml, Litestream config, entrypoint, worker image, restore check
 docs/               human steps, specs and plans

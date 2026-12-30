@@ -102,10 +102,10 @@ func TestRepoNewFlags(t *testing.T) {
 
 func TestRepoNewBadFlags(t *testing.T) {
 	for want, args := range map[string][]string{
-		"--stack: Choose node, go or static":      nil,
-		"--stack: Choose node, go or static: a":   {"--stack", "rust"},
-		`no builder named "nobody"`:               {"--stack", "go", "--builder", "nobody"},
-		"--deploy: Creating a repo does not supp": {"--stack", "go", "--deploy"},
+		"--stack: Choose worker, node, go or static":    nil,
+		"--stack: Choose worker, node, go or static: a": {"--stack", "rust"},
+		`no builder named "nobody"`:                     {"--stack", "go", "--builder", "nobody"},
+		"--deploy: Creating a repo does not supp":       {"--stack", "go", "--deploy"},
 	} {
 		r := repoNew(t, missing(), args...)
 		if r.code == 0 || !strings.Contains(r.stderr, want) || len(r.calls) != 0 || r.stdout != "" {

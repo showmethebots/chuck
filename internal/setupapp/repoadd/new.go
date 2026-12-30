@@ -37,7 +37,7 @@ var nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 func (s Settings) CheckNew(c *config.Chuck, name string) Problems {
 	p := s.Check(c)
 	if preset.TestCommand(s.Stack) == "" {
-		p[FieldStack] = "Choose node, go or static: a new repo has no files to guess from."
+		p[FieldStack] = "Choose " + preset.Choices + ": a new repo has no files to guess from."
 	}
 	if s.Deploy {
 		p[FieldDeploy] = "Creating a repo does not support deploy and e2e yet. Leave it off."

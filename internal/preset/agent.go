@@ -84,7 +84,7 @@ func Skills() (version string, files []File, err error) {
 func AgentFiles(o Options) ([]File, error) {
 	s, ok := stacks[o.Stack]
 	if !ok {
-		return nil, fmt.Errorf("stack %q: want node, go or static", o.Stack)
+		return nil, fmt.Errorf("stack %q: want "+Choices, o.Stack)
 	}
 	if o.Test == "" {
 		o.Test = s.test

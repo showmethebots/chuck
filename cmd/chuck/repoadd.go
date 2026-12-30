@@ -77,7 +77,7 @@ func settingFlags(fs *flag.FlagSet, stackDefault string) func() repoadd.Settings
 	s := repoadd.Defaults()
 	var builder oneBuilder
 	var risk repeated
-	stack := fs.String("stack", "", "stack preset: node, go or static ("+stackDefault+")")
+	stack := fs.String("stack", "", "stack preset: "+preset.Choices+" ("+stackDefault+")")
 	fs.StringVar(&s.Test, "test", "", "CI test command (default: the stack's)")
 	fs.Var(&builder, "builder", "the builder that staffs the repo, from config/chuck.yaml (default: none)")
 	fs.StringVar(&s.Gate, "gate", s.Gate, "who merges: chuck or owner")
