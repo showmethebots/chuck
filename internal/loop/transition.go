@@ -1364,6 +1364,8 @@ func (t *txn) dashboard(item *Item, a DashboardInput) {
 		t.approve(item)
 	case ActionUnapprove:
 		t.unapprove(item, "approval withdrawn by "+a.Actor)
+	case ActionRelease:
+		t.release(item, a.Actor)
 	case ActionCloseApproach:
 		t.closeApproach(item, a.Actor)
 	case ActionReintake:
@@ -1438,6 +1440,33 @@ func (t *txn) runStage(item *Item, stage config.Stage) {
 	t.res.Reason = c.Reason
 }
 
+// release takes an issue back from its builder before the handoff (#184).
+// It waits for a person, holding no slot, so the next ready issue starts;
+// Re-queue puts it back in ready, still approved.
+func (t *txn) release(item *Item, actor string) {
+	if !t.is(item, KindIssue, StateBuilding) {
+		return
+	}
+	t.move(*item, StateNeedsHuman, "taken back from "+builderName(item.Builder)+" by "+actor, false)
+	t.escalatedFromReady()
+	t.unlabelBuilder(*item)
+}
+
+func builderName(b string) string {
+	if b == "" {
+		return "its builder"
+	}
+	return b
+}
+
+// unlabelBuilder takes builder:<name> off an issue that waits for a builder
+// again: the label is what tells a builder the work is its own.
+func (t *txn) unlabelBuilder(it Item) {
+	if it.Builder != "" {
+		t.effect(Effect{Kind: EffectBuilderUnlabel, Item: it.Key(), Text: it.Builder})
+	}
+}
+
 func (t *txn) requeue(item *Item) {
 	if !t.is(item, "", StateNeedsHuman) {
 		return
@@ -1451,8 +1480,9 @@ func (t *txn) requeue(item *Item) {
 		t.skip("nothing to re-queue to: %s is no longer a loop state", to)
 		return
 	}
-	if to == StateBuilding && item.Builder == "" {
-		// chuck no longer builds: the item waits for a builder instead.
+	if to == StateBuilding && (item.Builder == "" || t.active >= t.cfg.WIPLimit) {
+		// chuck no longer builds, and with no slot free the builder may not
+		// have it back now (#184): the item waits in ready instead.
 		to = StateReady
 	}
 	// A stale tick escalates without stopping the Machine, so a worker can
@@ -1498,6 +1528,9 @@ func (t *txn) requeue(item *Item) {
 	}
 	// building waits for the builder's handoff: nothing to launch.
 	t.move(*item, to, "re-queued", to != StateBuilding)
+	if to == StateReady && item.EscalatedFrom == StateBuilding {
+		t.unlabelBuilder(*item)
+	}
 }
 
 // --- tick ---

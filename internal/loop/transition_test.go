@@ -559,6 +559,13 @@ func TestRetiredStates(t *testing.T) {
 		{name: "re-queue from building with no builder, no builders", cfg: loopCfg(func(c *config.Loop) { c.Builders = nil }),
 			item: func() *Item { i := issue(12, StateNeedsHuman); i.EscalatedFrom = StateBuilding; return i }(),
 			in:   dash(ActionRequeue, nil), moves: []string{"issue#12:unstaffed"}},
+		{name: "re-queue from building with no slot free goes to ready (#184)",
+			item: func() *Item {
+				i := issue(12, StateNeedsHuman)
+				i.EscalatedFrom, i.Builder = StateBuilding, "tinker"
+				return i
+			}(),
+			in: withFacts(dash(ActionRequeue, nil), Facts{ActiveCount: 1}), moves: []string{"issue#12:ready"}, effects: []string{"builder_unlabel"}},
 		{name: "build verdict", item: issue(12, StateBuilding),
 			in:     Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: config.Stage("build"), Err: "x"}, Facts: Facts{OpenRun: &OpenRun{ID: 1}}},
 			reason: "build verdict, but the item is building"},

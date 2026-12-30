@@ -240,6 +240,9 @@ const (
 	ActionStartIntake DashboardAction = "start_intake"
 	ActionApprove     DashboardAction = "approve"
 	ActionUnapprove   DashboardAction = "unapprove"
+	// ActionRelease takes an issue back from its builder before it hands
+	// off a PR (#184).
+	ActionRelease DashboardAction = "release"
 	// ActionCloseApproach closes a parent that is only an approach (#113):
 	// it never approves anything for building.
 	ActionCloseApproach DashboardAction = "close_approach"
@@ -439,6 +442,7 @@ const (
 	EffectDestroyMachine   EffectKind = "destroy_machine"
 	EffectOpenRatchetIssue EffectKind = "open_ratchet_issue"
 	EffectBuilderLabel     EffectKind = "builder_label"    // add builder:<Text> to the issue
+	EffectBuilderUnlabel   EffectKind = "builder_unlabel"  // take builder:<Text> off the issue
 	EffectConvertToDraft   EffectKind = "convert_to_draft" // so the builder's next ready for review is a fresh signal
 	EffectNudge            EffectKind = "nudge"            // comment naming the builder:<Text> label
 	// EffectConflict tells builder:<Text> its PR conflicts with its base

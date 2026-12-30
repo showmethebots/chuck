@@ -214,6 +214,12 @@ func (e *Engine) run(ctx context.Context, rc *repoCtx, rec *effectRecord, transi
 			return failed(err)
 		}
 		return ok(label)
+	case loop.EffectBuilderUnlabel:
+		label := "builder:" + ef.Text
+		if err := rc.api.RemoveLabel(ctx, n, label); err != nil {
+			return failed(err)
+		}
+		return ok("removed " + label)
 	case loop.EffectConvertToDraft:
 		return e.toDraft(ctx, rc, ef)
 	}

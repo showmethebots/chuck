@@ -163,7 +163,7 @@ func TestDependsOnUnread(t *testing.T) {
 	// All of it is held, and nothing is given to a builder.
 	it := issue(14, StateReady)
 	it.ApprovedBody = "Depends on: the new table"
-	res := Transition(it, repo, loopCfg(func(*config.Loop) {}), Input{Kind: InputTick, Facts: Facts{Ready: []Item{*it}, Doctor: &DoctorResult{}, BuilderPermissions: checked}}, now)
+	res := Transition(it, repo, loopCfg(), Input{Kind: InputTick, Facts: Facts{Ready: []Item{*it}, Doctor: &DoctorResult{}, BuilderPermissions: checked}}, now)
 	if len(res.Changes) != 0 || !strings.Contains(res.Reason, "names no issue") {
 		t.Errorf("held: %v, reason %q", moves(res), res.Reason)
 	}
@@ -236,7 +236,7 @@ func TestApprovalReadsWhatItsOwnBodyDependsOn(t *testing.T) {
 	} {
 		it := issue(14, StateAwaitingApproval)
 		it.ApprovedBody = c.before
-		res := Transition(it, repo, loopCfg(func(*config.Loop) {}), withFacts(dash(ActionApprove, nil), Facts{ApprovalBody: &c.body, DependsClosed: c.closed,
+		res := Transition(it, repo, loopCfg(), withFacts(dash(ActionApprove, nil), Facts{ApprovalBody: &c.body, DependsClosed: c.closed,
 			Doctor: &DoctorResult{}, BuilderPermissions: checked}), now)
 		if got := moves(res); !slices.Equal(got, []string{c.to}) || res.Changes[0].Criteria != &c.body {
 			t.Errorf("%s: %v; want %s with the approved body kept", name, got, c.to)

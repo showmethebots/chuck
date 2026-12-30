@@ -665,6 +665,12 @@ func effectOf(bt button, it memory.Item) string {
 		if it.EscalatedFrom == string(loop.StateValidating) {
 			return "Runs chuck's after-merge checks again."
 		}
+		switch loop.State(it.EscalatedFrom) {
+		case loop.StateReady:
+			return "Puts it back in the queue, still approved."
+		case loop.StateBuilding:
+			return "Gives it back to its builder, or puts it back in the queue while no slot is free."
+		}
 		return "Sends it back into the loop where it stopped."
 	case loop.ActionCloseOut:
 		return "Takes it out of the loop. Nothing more is built or merged."

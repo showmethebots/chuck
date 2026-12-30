@@ -222,7 +222,7 @@ type Result struct {
     Changes []Change // item, new state, escalated_from, pending stage, reason; ID 0 creates the item
     Effects []Effect // state_label, mention, launch, set_status, enable_auto_merge,
                      // disable_auto_merge, convert_to_draft, dispatch_workflow,
-                     // destroy_machine, open_ratchet_issue, builder_label,
+                     // destroy_machine, open_ratchet_issue, builder_label, builder_unlabel,
                      // nudge, conflict_comment
     Reason  string   // why nothing changed, when nothing did
 }
@@ -338,7 +338,8 @@ them. Every row below applies to every repo.
 | tick | the same, a wait from a clean review, and one of those holds it now | → `awaiting-merge`, withdraw (fails the waited head), `chuck/loop` pending naming the holds |
 | tick | any other active state older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
-| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room when it goes back to a state that holds a slot (so Check it again on a merged PR, back to `validating`, never waits for one, #189; it waits for its turn on dev instead, #193) | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
+| dashboard Take it back (#184) | `building` issue | → `needs-human`, `escalated_from` `ready`, `builder:<name>` label removed; it holds no slot, so the next ready issue is assigned at once. It keeps its approval: Re-queue puts it back in `ready`, Close out ends it. A PR its builder opens meanwhile is not a handoff, since the issue is not `building` |
+| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room when it goes back to a state that holds a slot (so Check it again on a merged PR, back to `validating`, never waits for one, #189; it waits for its turn on dev instead, #193) | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From `building` with no slot free: → `ready` instead, `builder:<name>` label removed, and the next slot takes it (#184). From any other state: nothing launched |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
 | anything else | | no transition; reason on the webhook row |

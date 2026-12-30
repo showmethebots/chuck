@@ -464,10 +464,10 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 			// No reviewed sha, so no Approve merge here: the spec's repo
 			// page does not list it, and it belongs beside the review it
 			// approves, on the item page.
-			// Withdraw approval is on the item's page: queued work is a
-			// list here, not a row of asks.
+			// Withdraw approval and Take it back are on the item's page:
+			// work underway is a list here, not a row of asks.
 			for _, b := range brief.approachButtons(it, itemButtons(rp, it, openByItem[it.ID], "")) {
-				if b.Action != loop.ActionUnapprove {
+				if b.Action != loop.ActionUnapprove && b.Action != loop.ActionRelease {
 					row.Buttons = append(row.Buttons, b)
 				}
 			}

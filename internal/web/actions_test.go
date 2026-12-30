@@ -144,7 +144,8 @@ func TestButtonsFollowTheState(t *testing.T) {
 		{"no run for a removed stage", memory.Item{Kind: memory.KindPR, State: "review", PendingStage: "sweep"}, nil, "", ""},
 		{"withdraw a ready approval", memory.Item{Kind: memory.KindIssue, State: "ready"}, nil, "", "unapprove"},
 		{"withdraw an unstaffed approval", memory.Item{Kind: memory.KindIssue, State: "unstaffed"}, nil, "", "unapprove"},
-		{"nothing once building", memory.Item{Kind: memory.KindIssue, State: "building"}, nil, "", ""},
+		{"take it back once building", memory.Item{Kind: memory.KindIssue, State: "building", Builder: "tinker"}, nil, "", "release"},
+		{"nothing once it has a PR", memory.Item{Kind: memory.KindIssue, State: "in-pr", Builder: "tinker"}, nil, "", ""},
 	} {
 		if got := names(itemButtons(rp, tc.it, tc.open, tc.sha)); got != tc.want {
 			t.Errorf("%s: buttons %q, want %q", tc.name, got, tc.want)

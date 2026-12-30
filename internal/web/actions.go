@@ -57,6 +57,15 @@ func itemButtons(rp memory.Repo, it memory.Item, open *memory.Run, reviewedSHA s
 			bs = append(bs, button{Action: loop.ActionUnapprove, Label: "Withdraw approval",
 				Confirm: "Withdraw the approval? The issue goes back to waiting for approval."})
 		}
+	case loop.StateBuilding:
+		if it.Kind == memory.KindIssue {
+			who := it.Builder
+			if who == "" {
+				who = "its builder"
+			}
+			bs = append(bs, button{Action: loop.ActionRelease, Label: "Take it back from " + who,
+				Confirm: "Take this issue back from " + who + "? It waits for you, still approved, and the next one in the queue starts. A PR " + who + " opens for it does not enter the loop until you re-queue it and it is assigned again."})
+		}
 	case loop.StateAwaitingMerge:
 		if it.Kind == memory.KindPR && reviewedSHA != "" {
 			bs = append(bs, button{Action: loop.ActionApproveMerge, Label: "Approve merge of " + shortSHA(reviewedSHA),
@@ -141,7 +150,7 @@ func (p *Pages) act(w http.ResponseWriter, r *http.Request) {
 	}
 	in := loop.DashboardInput{Action: loop.DashboardAction(r.PostFormValue("action"))}
 	switch in.Action {
-	case loop.ActionApprove, actionApproveAll, loop.ActionCloseApproach, loop.ActionUnapprove, loop.ActionPromote, loop.ActionRequeue, loop.ActionCloseOut, loop.ActionCancelRun:
+	case loop.ActionApprove, actionApproveAll, loop.ActionCloseApproach, loop.ActionUnapprove, loop.ActionRelease, loop.ActionPromote, loop.ActionRequeue, loop.ActionCloseOut, loop.ActionCancelRun:
 	case loop.ActionRunStage:
 		in.Stage = config.Stage(r.PostFormValue("stage"))
 		if in.Stage == "" {
