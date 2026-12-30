@@ -103,9 +103,10 @@ func inAnyName(words ...string) []string {
 
 var stacks = map[Stack]stack{
 	// A Cloudflare Worker with npm, D1 migrations and Playwright. Its
-	// sign-in checks are its own code, so files named for them are risk
-	// paths, as is every dot file and every tool's config: any of those can
-	// change what npm run ci runs.
+	// sign-in checks are its own code, so files named with one of four words
+	// for them are risk paths. So are dot files and the configs of wrangler,
+	// TypeScript and tools that name theirs *.config.*: they can change what
+	// npm run ci runs. Anything else is for the repo to add.
 	Worker: {
 		test: "npm run ci",
 		setup: "      - uses: " + setupNode + "\n" +
@@ -124,6 +125,7 @@ var stacks = map[Stack]stack{
 				"**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json",
 				"**/node_modules", "**/node_modules/**", "**/binding.gyp",
 				"**/tsconfig*.json", "**/jsconfig*.json", "**/*.config.*", "**/wrangler.*",
+				"**/Dockerfile", // a Worker can run a container
 			},
 		),
 	},
