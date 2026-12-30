@@ -2,7 +2,9 @@ package powers
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -44,6 +46,11 @@ func (s *scan) migration(c Change) {
 		}
 	}
 	losses, unread := destructiveSQL(strings.Join(added, "\n"))
+	if unread == "" && noLineEnd.MatchString(c.Patch) {
+		// GitHub shows a link as a file that holds only where it points, and
+		// a folder can be named to make that read as SQL.
+		unread = "it does not end with a new line, so it may be a link to another file"
+	}
 	if unread != "" {
 		s.add(Finding{Kind: KindUnread, What: c.Path, File: c.Path, Line: first, Note: "chuck cannot tell what this migration does: " + unread})
 	}
@@ -60,16 +67,33 @@ const ident = `(` + word + `(?: ?\. ?` + word + `)?)`
 
 const word = `(?:"[0-9]+"|[A-Za-z_\x{80}-\x{10FFFF}][0-9A-Za-z_$\x{80}-\x{10FFFF}]*)`
 
+// parens is an expression in parentheses, with one more pair inside at most.
+const parens = `\((?:[^()]|\([^()]*\))*\)`
+
 var (
 	// plainName is a name SQLite and chuck compare alike.
 	plainName = regexp.MustCompile(`^[0-9A-Za-z_ -]+$`)
-	sqlVerb   = regexp.MustCompile(`^[A-Za-z]+(?: [A-Za-z]+)?`)
+	noLineEnd = regexp.MustCompile(`(?m)^\+.*\n\\ No newline`)
+	// sqlVerb is the statements whose name a note may show: the rest is a
+	// builder's own words.
+	sqlVerb = regexp.MustCompile(`(?i)^(?:ALTER TABLE|ANALYZE|ATTACH|CREATE|DETACH|DROP|EXPLAIN|GRANT|MERGE|PRAGMA|REINDEX|RELEASE|REVOKE|ROLLBACK|SAVEPOINT|SET|VACUUM|VALUES)\b`)
 	// What loses and writes nothing.
-	sqlHarmless  = regexp.MustCompile(`(?i)^(?:SELECT\b.*|CREATE (?:UNIQUE )?INDEX\b.*|ALTER TABLE ` + ident + ` ADD\b.*|(?:BEGIN|COMMIT|END)(?: TRANSACTION)?|PRAGMA (?:defer_)?foreign_keys ?= ?(?:ON|OFF|TRUE|FALSE|[01]))$`)
+	sqlHarmless  = regexp.MustCompile(`(?i)^(?:SELECT\b.*|CREATE (?:UNIQUE )?INDEX\b.*|PRAGMA defer_foreign_keys ?= ?(?:ON|OFF|TRUE|FALSE|[01]))$`)
+	sqlBegin     = regexp.MustCompile(`(?i)^BEGIN(?: TRANSACTION)?$`)
+	sqlCommit    = regexp.MustCompile(`(?i)^(?:COMMIT|END)(?: TRANSACTION)?$`)
+	sqlForeign   = regexp.MustCompile(`(?i)^PRAGMA foreign_keys ?= ?(?:(ON|TRUE|1)|OFF|FALSE|0)$`)
 	sqlDropOther = regexp.MustCompile(`(?i)^DROP (TRIGGER|INDEX|VIEW) (?:IF EXISTS )?` + ident + `$`)
 	sqlView      = regexp.MustCompile(`(?i)^CREATE (?:TEMP(?:ORARY)? )?VIEW (?:IF NOT EXISTS )?` + ident)
 	// A new column's default is what every old row then holds.
-	sqlAddColumn    = regexp.MustCompile(`(?i)^ALTER TABLE ` + ident + ` ADD\b`)
+	sqlAddColumn = regexp.MustCompile(`(?i)^ALTER TABLE ` + ident + ` ADD\b`)
+	// sqlPlainColumn is an ADD that makes a new column and does nothing else.
+	sqlPlainColumn = regexp.MustCompile(`(?i)^ALTER TABLE ` + ident + ` ADD (?:COLUMN )?(` + word + `)` +
+		`(?: (?:INTEGER|INT|BIGINT|SMALLINT|TINYINT|TEXT|REAL|BLOB|NUMERIC|DECIMAL|FLOAT|DOUBLE|BOOLEAN|DATE|DATETIME|TIME|TIMESTAMP|TIMESTAMPTZ|VARCHAR|CHAR|UUID|JSONB?|ANY)(?: ?\([0-9, ]+\))?)?` +
+		`(?: ?(?:NOT NULL|NULL|DEFAULT ?(?:"[0-9]+"|[^ ,()]+)|COLLATE ` + word + `|CHECK ?` + parens +
+		`|REFERENCES ` + word + ` ?(?:\([^()]*\))?(?: ?ON (?:DELETE|UPDATE) (?:CASCADE|RESTRICT|SET NULL|SET DEFAULT|NO ACTION))*))*$`)
+	sqlCheck        = regexp.MustCompile(`(?i)\bCHECK ?` + parens)
+	sqlWord         = regexp.MustCompile(word)
+	sqlCheckWord    = regexp.MustCompile(`(?i)^(?:AND|BETWEEN|FALSE|GLOB|IN|IS|LENGTH|LIKE|NOT|NULL|OR|TRUE)$`)
 	sqlDefault      = regexp.MustCompile(`(?i)\bDEFAULT ?("[0-9]+"|\(|[^ ,)]+)`)
 	sqlWrites       = regexp.MustCompile(`(?i)\b(?:INSERT|REPLACE|UPDATE|DELETE)\b`)
 	sqlSpace        = regexp.MustCompile(`\s+`)
@@ -97,13 +121,20 @@ var (
 	sqlCopyList = regexp.MustCompile(`(?i)^INSERT\s+INTO\s+` + ident + `\s*(?:\([^()]*\)\s*)?SELECT\s+[^()]*?\s+FROM\s+` + ident + `$`)
 )
 
+// quote is what a quoted name or text holds, and whether single quotes held
+// it, which make it a text wherever one can stand.
+type quote struct {
+	text   string
+	single bool
+}
+
 // splitSQL splits a migration into statements the way SQLite reads it: a
 // semicolon or a comment mark inside quotes is text. Each quoted name or
 // text becomes a placeholder, "0", "1" and so on, whose content is in
 // quotes. unread says why the statements may not be all there is: a quote
 // that never closes, or a character with no business in a migration, such as
 // a variable's, which can hold a quote of its own.
-func splitSQL(sql string) (stmts, quotes []string, unread string) {
+func splitSQL(sql string) (stmts []string, quotes []quote, unread string) {
 	sql = strings.TrimPrefix(sql, "\ufeff")
 	var st strings.Builder
 	end := func() {
@@ -164,7 +195,7 @@ func splitSQL(sql string) (stmts, quotes []string, unread string) {
 		}
 		i++
 		fmt.Fprintf(&st, ` "%d" `, len(quotes))
-		quotes = append(quotes, q.String())
+		quotes = append(quotes, quote{q.String(), c == '\''})
 	}
 	end()
 	return stmts, quotes, unread
@@ -186,7 +217,7 @@ func destructiveSQL(sql string) (out []sqlLoss, unread string) {
 		for i, p := range parts {
 			p = strings.TrimSpace(p)
 			if n, err := strconv.Atoi(strings.Trim(p, `"`)); err == nil && n < len(quotes) {
-				p = quotes[n]
+				p = quotes[n].text
 			}
 			if !plainName.MatchString(p) {
 				// Quoted again, so it is never taken for a schema and a name.
@@ -241,6 +272,9 @@ func destructiveSQL(sql string) (out []sqlLoss, unread string) {
 	// t is new and never takes the name of a table the file drops (a
 	// rebuild's new table must hold only what the copy put there).
 	own := func(t string) bool { return created[t] && (takes[t] == "" || !drops[takes[t]]) }
+	// begun is whether the file is in a transaction of its own, and unkeyed
+	// whether it has turned foreign keys off.
+	begun, unkeyed, body := false, false, false // body: in a trigger's
 	for _, st := range stmts {
 		switch {
 		case sqlCreate.MatchString(st):
@@ -254,6 +288,7 @@ func destructiveSQL(sql string) (out []sqlLoss, unread string) {
 				created[t], filled[t] = true, sqlCreateAs.MatchString(st)
 			}
 		case sqlTrigger.MatchString(st):
+			body = true
 			out = append(out, sqlLoss{"adds a trigger, which writes on its own", name(sqlTrigger.FindStringSubmatch(st)[1])})
 		case sqlDropTable.MatchString(st):
 			t := name(sqlDropTable.FindStringSubmatch(st)[1])
@@ -327,8 +362,30 @@ func destructiveSQL(sql string) (out []sqlLoss, unread string) {
 			out = append(out, sqlLoss{map[string]string{"t": "drops a trigger", "i": "drops an index", "v": "drops a view"}[strings.ToLower(m[1][:1])], norm(m[2])})
 		case sqlView.MatchString(st):
 			out = append(out, sqlLoss{"adds a view, which can stand in for a table", norm(sqlView.FindStringSubmatch(st)[1])})
-		case sqlAddColumn.MatchString(st) && fills(st, quotes):
-			out = append(out, sqlLoss{"adds a column that gives every row a value", name(sqlAddColumn.FindStringSubmatch(st)[1])})
+		case sqlAddColumn.MatchString(st):
+			t := name(sqlAddColumn.FindStringSubmatch(st)[1])
+			switch {
+			case fills(st, quotes):
+				out = append(out, sqlLoss{"adds a column that gives every row a value", t})
+			case !plainColumn(st, quotes):
+				out = append(out, sqlLoss{"adds to a table something other than a plain new column", t})
+			}
+		case sqlBegin.MatchString(st):
+			begun = true
+		case sqlCommit.MatchString(st):
+			if body {
+				body = false
+				break
+			}
+			if !begun {
+				unread = "it ends a transaction it did not begin"
+			}
+			begun = false
+		case sqlForeign.MatchString(st):
+			// Turning them on again does nothing inside a transaction.
+			if on := sqlForeign.FindStringSubmatch(st)[1] != ""; !on || !begun {
+				unkeyed = !on
+			}
 		case sqlWith.MatchString(st):
 			writes := sqlWithWrite.FindAllStringSubmatch(st, -1)
 			if len(writes) != len(sqlWrites.FindAllString(st, -1)) {
@@ -342,27 +399,62 @@ func destructiveSQL(sql string) (out []sqlLoss, unread string) {
 			}
 		case !sqlHarmless.MatchString(st):
 			unread = "it has a statement chuck does not know"
-			if v := sqlVerb.FindString(st); v != "" && len(v) <= 40 {
+			if v := sqlVerb.FindString(st); v != "" {
 				unread += " (" + strings.ToUpper(v) + ")"
 			}
 		}
 	}
+	for _, t := range slices.Sorted(maps.Keys(temp)) {
+		if temp[t] {
+			out = append(out, sqlLoss{"leaves a temporary table, which can stand in for a real one", t})
+		}
+	}
+	if unkeyed {
+		out = append(out, sqlLoss{"turns off foreign keys and leaves them off", "foreign_keys"})
+	}
 	return out, unread
 }
 
+// quoteOf is the quote a word of a statement stands for, if it is one.
+func quoteOf(w string, quotes []quote) (quote, bool) {
+	n, err := strconv.Atoi(strings.Trim(w, `"`))
+	if !strings.HasPrefix(w, `"`) || err != nil || n >= len(quotes) {
+		return quote{text: w}, false
+	}
+	return quotes[n], true
+}
+
 // fills reports whether a new column's default says anything: nothing, zero
-// and an empty text do not.
-func fills(st string, quotes []string) bool {
+// and an empty text do not. In quotes, null and false are text.
+func fills(st string, quotes []quote) bool {
 	for _, m := range sqlDefault.FindAllStringSubmatch(st, -1) {
-		v := m[1]
-		if n, err := strconv.Atoi(strings.Trim(v, `"`)); strings.HasPrefix(v, `"`) && err == nil && n < len(quotes) {
-			v = quotes[n]
+		q, quoted := quoteOf(m[1], quotes)
+		if quoted && q.text == "" {
+			continue
 		}
-		switch strings.ToLower(v) {
-		case "", "0", "null", "false":
-		default:
+		if v := strings.ToLower(q.text); quoted || v != "0" && v != "null" && v != "false" {
 			return true
 		}
 	}
 	return false
+}
+
+// plainColumn reports whether an ADD makes a new column and nothing else: a
+// generated one gives old rows a value, and a check that reads another
+// column changes what the table takes.
+func plainColumn(st string, quotes []quote) bool {
+	m := sqlPlainColumn.FindStringSubmatch(st)
+	if m == nil {
+		return false
+	}
+	column, _ := quoteOf(m[2], quotes)
+	for _, c := range sqlCheck.FindAllString(st, -1) {
+		for _, w := range sqlWord.FindAllString(c[len("CHECK"):], -1) {
+			q, quoted := quoteOf(w, quotes)
+			if !q.single && !strings.EqualFold(q.text, column.text) && (quoted || !sqlCheckWord.MatchString(w)) {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -251,7 +251,7 @@ func TestBareHostsInConfig(t *testing.T) {
 
 func TestSkippedFiles(t *testing.T) {
 	r := Scan(Input{Changes: []Change{
-		{Path: "package-lock.json", Status: "modified", Patch: added(`"resolved": "https://registry.npmjs.org/x/-/x-1.0.0.tgz",`)},
+		{Path: "package-lock.json", Status: "modified", Patch: "@@ -9 +9 @@\n+\"resolved\": \"https://registry.npmjs.org/x/-/x-1.0.0.tgz\","},
 		{Path: ".claude/skills/pr-review/SKILL.md", Status: "modified", Patch: added("https://opencollective.com")},
 		{Path: "docs/plan.md", Status: "modified", Patch: added("https://somewhere.io")},
 		{Path: "public/logo.png", Status: "added"},
@@ -524,7 +524,7 @@ func TestLockfileInstallScripts(t *testing.T) {
 			t.Errorf("%s: %+v", c.lines, r.Findings)
 		}
 	}
-	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: added(`"node_modules/a": {"hasInstallScript": true}, "node_modules/b": {"hasInstallScript": false}`)}}})
+	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: "@@ -9,1 +9,1 @@\n+\"node_modules/a\": {\"hasInstallScript\": true}, \"node_modules/b\": {\"hasInstallScript\": false}"}}})
 	if find(t, r, KindInstallScript, "a"); len(r.Findings) != 1 {
 		t.Errorf("%+v", r.Findings)
 	}
@@ -541,6 +541,23 @@ func TestLockfileInstallScripts(t *testing.T) {
 		{"package-lock.json", "@@ -1,2 +1,2 @@\n {\n-  \"lockfileVersion\": 3,\n+  \"lockfileVersion\": 1,", "package-lock.json"},
 		{"package-lock.json", "@@ -1,2 +1,1 @@\n {\n-  \"lockfileVersion\": 3,", "package-lock.json"},
 		{"package-lock.json", "@@ -1,2 +1,2 @@\n {\n-  \"lockfileVersion\": 2,\n+  \"lockfileVersion\": 3,", ""},
+		// npm reads the version only where it belongs.
+		{"package-lock.json", "@@ -1,5 +1,5 @@\n {\n-  \"lockfileVersion\": 3,\n   \"packages\": {\n     \"\": {\n+      \"lockfileVersion\": 3,\n       \"name\": \"app\"", "package-lock.json"},
+		{"package-lock.json", "@@ -1,3 +1,4 @@\n {\n+  \"x\": {\n   \"lockfileVersion\": 3,\n   \"packages\": {", "package-lock.json"},
+		{"package-lock.json", "@@ -90,2 +90,3 @@\n   },\n+  \"lockfileVersion\": 1,\n   \"x\": 1", "package-lock.json"},
+		{"package-lock.json", "@@ -90,3 +90,2 @@\n   },\n-  \"lockfileVersion\": 3,\n   \"x\": 1", "package-lock.json"},
+		{"package-lock.json", added("{", `"packages": {"node_modules/evil": {"version": "1"}}}`), "package-lock.json"},
+		{"package-lock.json", added("{", `"lockfileVersion": 3, "packages": {"": {"dependencies": {"scripts": "1"}}, "node_modules/scripts": {"version": "1", "engines": {"x": "1"}, "funding": [{"url": "x"}]}}}`), ""},
+		// An entry is the package's own package.json to npm.
+		{"package-lock.json", "@@ -9,3 +9,4 @@\n     \"node_modules/hono\": {\n       \"version\": \"5\",\n+      \"scripts\": {\"postinstall\": \"x\"},\n       \"license\": \"MIT\"", "package-lock.json"},
+		{"package-lock.json", "@@ -9,2 +9,5 @@\n       \"license\": \"MIT\",\n+      \"\\u0073cripts\": {\n+        \"install\": \"x\"\n+      },\n       \"dev\": true", "package-lock.json"},
+		{"package-lock.json", "@@ -9,2 +9,3 @@\n     \"node_modules/hono\": {\n+      \"gypfile\": true,\n       \"dev\": true", "package-lock.json"},
+		{"package-lock.json", "@@ -9,3 +9,4 @@\n     \"node_modules/hono\": {\n       \"scripts\": {},\n+      \"license\": \"MIT\",\n       \"dev\": true", ""},
+		// Version 9 of pnpm's lockfile says nothing of install scripts.
+		{"pnpm-lock.yaml", "@@ -1,1 +1,1 @@\n-lockfileVersion: '6.0'\n+lockfileVersion: '9.0'", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -1,1 +1,1 @@\n-lockfileVersion: '5.4'\n+lockfileVersion: '6.0'", ""},
+		{"pnpm-lock.yaml", "@@ -9,3 +9,6 @@\n+  evil@1.0.0:\n+    resolution: {integrity: x}\n+\n   hono@5.0.0:\n     resolution: {integrity: y}", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,3 +9,6 @@\n+  '@s/evil@1.0.0':\n+    resolution: {integrity: x}\n+\n   hono@5.0.0:\n     resolution: {integrity: y}", "@s/evil"},
 		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n-  /esbuild@0.20.0:\n+  /evil@1.0.0:\n     requiresBuild: true", "evil"},
 		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n     requiresBuild:\n-      false\n+      true", "pnpm-lock.yaml"},
 		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n+  /evil@1.0.0:\n     cpu: [x64]", "evil"},
@@ -693,7 +710,8 @@ func TestMigrations(t *testing.T) {
 		"PRAGMA writable_schema = ON;":                          "",
 		"CREATE VIRTUAL TABLE f USING fts5(a);":                 "",
 		"docs/cards.sql":                                        "",
-		"-- nothing":                                            "",
+		"COMMIT; PRAGMA foreign_keys = OFF; BEGIN;":             "turns off foreign keys and leaves them off",
+		"-- nothing": "",
 	} {
 		got, unread := destructiveSQL(sql)
 		if unread == "" || want != "" && !slices.ContainsFunc(got, func(l sqlLoss) bool { return l.what == want }) {
@@ -701,12 +719,24 @@ func TestMigrations(t *testing.T) {
 		}
 	}
 	for sql, want := range map[string]string{
-		"DROP TRIGGER guard;":                                 "drops a trigger",
-		"DROP INDEX IF EXISTS one_each;":                      "drops an index",
-		"DROP VIEW v;":                                        "drops a view",
-		"CREATE TEMP VIEW cards AS SELECT 99, 'x';":           "adds a view, which can stand in for a table",
-		"ALTER TABLE cards ADD COLUMN ok TEXT DEFAULT 'yes';": "adds a column that gives every row a value",
-		"ALTER TABLE cards ADD ok DEFAULT(1);":                "adds a column that gives every row a value",
+		"DROP TRIGGER guard;":                                                "drops a trigger",
+		"DROP INDEX IF EXISTS one_each;":                                     "drops an index",
+		"DROP VIEW v;":                                                       "drops a view",
+		"CREATE TEMP VIEW cards AS SELECT 99, 'x';":                          "adds a view, which can stand in for a table",
+		"ALTER TABLE cards ADD COLUMN ok TEXT DEFAULT 'yes';":                "adds a column that gives every row a value",
+		"ALTER TABLE cards ADD ok DEFAULT(1);":                               "adds a column that gives every row a value",
+		"ALTER TABLE cards ADD ok TEXT DEFAULT 'false';":                     "adds a column that gives every row a value",
+		"ALTER TABLE cards ADD ok TEXT DEFAULT 'null';":                      "adds a column that gives every row a value",
+		"ALTER TABLE cards ADD ok AS ('yes');":                               "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD ok TEXT GENERATED ALWAYS AS ('yes') VIRTUAL;": "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD CONSTRAINT c CHECK (id < 3);":                 "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD CHECK (id IN (3));":                           "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD x INTEGER CHECK (id < 3);":                    "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD x INTEGER CHECK (\"id\" < 3);":                "adds to a table something other than a plain new column",
+		"CREATE TEMP TABLE cards AS SELECT 99 AS id;":                        "leaves a temporary table, which can stand in for a real one",
+		"CREATE TABLE IF NOT EXISTS temp.cards (id);":                        "leaves a temporary table, which can stand in for a real one",
+		"PRAGMA foreign_keys = OFF;":                                         "turns off foreign keys and leaves them off",
+		"PRAGMA foreign_keys = 0; BEGIN; PRAGMA foreign_keys = 1; COMMIT;":   "turns off foreign keys and leaves them off",
 	} {
 		if got, unread := destructiveSQL(sql); len(got) != 1 || got[0].what != want || unread != "" {
 			t.Errorf("%s: %+v, unread %q", sql, got, unread)
@@ -716,8 +746,9 @@ func TestMigrations(t *testing.T) {
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM a; DROP TABLE a; ALTER TABLE n RENAME TO a; CREATE TABLE m (a); INSERT INTO m SELECT * FROM b; DROP TABLE b; ALTER TABLE m RENAME TO b;",
 		"ALTER TABLE cards ADD COLUMN x TEXT;", "ALTER TABLE cards ADD x TEXT NOT NULL DEFAULT ''; ALTER TABLE cards ADD COLUMN n INTEGER DEFAULT 0 CHECK (n >= 0);",
-		"PRAGMA foreign_keys=OFF; CREATE UNIQUE INDEX i ON cards (a) WHERE b IS NULL; WITH a AS (SELECT 1) SELECT * FROM a;", "\ufeffSELECT 1;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */ SELECT 1;",
-		"SELECT 'DROP TABLE cards;'; SELECT '\n; DROP TABLE cards;\n';", "/*/ DROP TABLE x; */ BEGIN TRANSACTION; COMMIT;",
+		"ALTER TABLE cards ADD COLUMN [a b] VARCHAR(20) NOT NULL DEFAULT '' COLLATE NOCASE CHECK (\"a b\" IN ('', 'x') AND length([a b]) < 9); ALTER TABLE cards ADD p INTEGER REFERENCES people (id) ON DELETE SET NULL;",
+		"PRAGMA foreign_keys=OFF; BEGIN; COMMIT; PRAGMA foreign_keys=ON; PRAGMA defer_foreign_keys = on; CREATE UNIQUE INDEX i ON cards (a) WHERE b IS NULL; WITH a AS (SELECT 1) SELECT * FROM a;", "\ufeffSELECT 1;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */ SELECT 1;",
+		"SELECT 'DROP TABLE cards;'; SELECT '\n; DROP TABLE cards;\n';", "/*/ DROP TABLE x; */ BEGIN TRANSACTION; COMMIT; BEGIN; END;",
 		"CREATE TABLE \"n\" (a TEXT DEFAULT ';'); INSERT INTO n SELECT * FROM main.cards; DROP TABLE \"cards\"; ALTER TABLE [N] RENAME TO 'cards';",
 		"CREATE TEMP TABLE n (a); INSERT INTO n SELECT 1; UPDATE n SET a = 2; DROP TABLE n;"} {
 		if got, unread := destructiveSQL(sql); len(got) != 0 || unread != "" {
@@ -734,6 +765,18 @@ func TestMigrations(t *testing.T) {
 	r = Scan(Input{Charter: docket(t), Changes: []Change{{Path: "migrations/0009.sql", Status: "added", Patch: added(`SELECT 'it\'s'; DROP TABLE cards; --`)}}})
 	if f := find(t, r, KindUnread, "migrations/0009.sql"); f.Line != 1 || r.Verdict != VerdictOutside {
 		t.Errorf("%+v", r)
+	}
+	// A link's patch is where it points, which can read as SQL. A note never
+	// repeats a builder's words.
+	r = Scan(Input{Changes: []Change{{Path: "migrations/0009.sql", Status: "added", Patch: "@@ -0,0 +1 @@\n+SELECT 1;--/../../docs/notes.txt\n\\ No newline at end of file"}}})
+	if f := find(t, r, KindUnread, "migrations/0009.sql"); !strings.Contains(f.Note, "a link") {
+		t.Errorf("%+v", f)
+	}
+	for sql, says := range map[string]bool{"Clark approvedthis;": false, "Set approvedthis = 1;": true, "attach 'x' as y;": true} {
+		r = Scan(Input{Changes: []Change{{Path: "migrations/0009.sql", Status: "added", Patch: added(sql)}}})
+		if f := find(t, r, KindUnread, "migrations/0009.sql"); strings.Contains(strings.ToLower(f.Note), "approved") || strings.Contains(f.Note, "(") != says {
+			t.Errorf("%s: %+v", sql, f)
+		}
 	}
 	r = Scan(Input{Changes: []Change{{Path: "migrations/0010.sql", Status: "added"}}})
 	find(t, r, KindUnread, "migrations/0010.sql")

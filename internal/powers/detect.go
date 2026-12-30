@@ -169,7 +169,8 @@ func scopesIn(text string) []string {
 var (
 	npmLockToken = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s"{}\[\],:]+`)
 	npmLockName  = regexp.MustCompile(`^(?:.*/)?node_modules/((?:@[^/]+/)?[^/]+)$`)
-	pnpmLockKey  = regexp.MustCompile(`^  ['"]?/?((?:@[^/@\s'"]+/)?[^@\s'"/]+)@[^\s'"]*['"]?:\s*$`)
+	pnpmLockKey  = regexp.MustCompile(`^  ['"]?(/?)((?:@[^/@\s'"]+/)?[^@\s'"/]+)@[^\s'"]*['"]?:\s*$`)
+	pnpmVersion  = regexp.MustCompile(`^\s{0,2}['"]?lockfileVersion['"]?\s*:\s*['"]?([0-9]*)`)
 	pnpmTopKey   = regexp.MustCompile(`^\s{0,2}\S`)
 	pnpmBuild    = regexp.MustCompile(`^(.*?)\brequiresBuild['"]?\s*:(.*)$`)
 	// An escape in a key, a key in two parts, an anchor, an alias, a tag or
@@ -186,8 +187,8 @@ func (s *scan) lockfile(p string, lines []line) {
 	odd := func(at int, note string) {
 		s.add(Finding{Kind: KindUnread, What: p, File: p, Line: lines[at].num, Note: note})
 	}
-	read := npmLock
-	if path.Base(p) == "pnpm-lock.yaml" {
+	read, npm := npmLock, path.Base(p) != "pnpm-lock.yaml"
+	if !npm {
 		read = pnpmLock
 	}
 	was, now := read(lines, '+', func(int, string) {}), read(lines, '-', odd)
@@ -206,11 +207,26 @@ func (s *scan) lockfile(p string, lines []line) {
 			said[name] = true
 		}
 	}
+	for _, at := range slices.Sorted(maps.Keys(now.strange)) {
+		if !was.strange[at] {
+			odd(at, "a key here is not one npm writes, and npm may act on it")
+		}
+	}
+	fresh := len(lines) > 0 && lines[0].num == 1 && !slices.ContainsFunc(lines, func(l line) bool { return l.op != '+' })
+	if npm && now.version == "" && (fresh || was.version != "") {
+		odd(0, "npm reads a lockfile of no version without its install script marks")
+	}
 	// A hunk that stops inside a package it changed the name of, or joined
 	// to another, does not show the rest.
 	for h, e := range now.ends {
 		if e.name != was.ends[h].name && !said[e.name] {
 			script(e.at, e.name, "a new package in this lockfile may run an install script: the change does not show all of it")
+		}
+	}
+	for _, at := range slices.Sorted(maps.Keys(now.unmarked)) {
+		if name := now.unmarked[at]; lines[at].op == '+' && !said[name] {
+			script(at, name, "a new package or version, which may run an install script: a pnpm lockfile of version 9 does not say")
+			said[name] = true
 		}
 	}
 }
@@ -221,12 +237,32 @@ func (s *scan) lockfile(p string, lines []line) {
 type lockView struct {
 	scripts map[int]string
 	ends    []lockEntry
+	// strange is the lines with a key npm does not write where it stands,
+	// and version the file's own lockfileVersion, "" when none is shown.
+	strange map[int]bool
+	version string
+	// unmarked is the packages a pnpm lockfile lists the way version 9 does,
+	// which has no install script marks.
+	unmarked map[int]string
 }
 
 type lockEntry struct {
 	name string
 	at   int // the line its name is on
+	// direct is whether its keys are the package's own, not those of an
+	// object inside it.
+	direct bool
 }
+
+// npmEntryKeys is what npm writes about a package in a lockfile. npm takes an
+// entry as the package's own package.json, so any other key could be one it
+// acts on.
+var npmEntryKeys = map[string]bool{"version": true, "resolved": true, "integrity": true, "name": true, "link": true,
+	"dev": true, "optional": true, "devOptional": true, "peer": true, "inBundle": true, "extraneous": true,
+	"hasInstallScript": true, "hasShrinkwrap": true, "bin": true, "license": true, "engines": true, "os": true,
+	"cpu": true, "libc": true, "funding": true, "deprecated": true, "workspaces": true, "ideallyInert": true,
+	"dependencies": true, "devDependencies": true, "optionalDependencies": true, "acceptDependencies": true,
+	"peerDependencies": true, "peerDependenciesMeta": true, "bundleDependencies": true, "bundledDependencies": true}
 
 // npmLock reads the lines as JSON, but for those of one op: an entry is the
 // braces its name opens.
@@ -235,9 +271,14 @@ func npmLock(lines []line, skip byte, odd func(int, string)) lockView {
 		text string
 		at   int
 	}
-	out := lockView{scripts: map[int]string{}}
-	version, dropped := false, -1
+	out := lockView{scripts: map[int]string{}, strange: map[int]bool{}}
 	hunk := func(toks []token, first int) {
+		// A hunk from the file's first line shows how deep each key is.
+		top := false
+		if first == 0 {
+			i := slices.IndexFunc(lines, func(l line) bool { return l.num > 0 })
+			top = i >= 0 && lines[i].num == 1
+		}
 		var open []lockEntry
 		in := func() lockEntry {
 			if len(open) == 0 {
@@ -260,22 +301,27 @@ func npmLock(lines []line, skip byte, odd func(int, string)) lockView {
 				if i+2 < len(toks) {
 					value = toks[i+2].text
 				}
-				if name == "hasInstallScript" && value != "false" {
+				switch {
+				case name == "hasInstallScript" && value != "false":
 					out.scripts[t.at] = in().name
-				}
-				if name == "lockfileVersion" {
-					version = true
-					if value != "2" && value != "3" {
-						odd(t.at, "npm reads a lockfile of this version without its install script marks")
+				case name == "scripts" && !strings.HasPrefix(value, `"`), in().direct && !npmEntryKeys[name]:
+					out.strange[t.at] = true
+				case name == "lockfileVersion" && (!top || len(open) == 1):
+					if top || lines[t.at].op == '-' {
+						out.version = value
+					}
+					if value != "2" && value != "3" || !top && lines[t.at].op == '+' {
+						odd(t.at, "npm reads a lockfile of another version without its install script marks")
 					}
 				}
 			case ':':
 			case '{':
 				e := lockEntry{at: named}
 				if m := npmLockName.FindStringSubmatch(name); m != nil {
-					e.name = m[1]
+					e.name, e.direct = m[1], true
 				} else if len(open) > 0 && name != "" && !strings.Contains(name, "/") {
 					e = in() // an object inside an entry, such as engines
+					e.direct = false
 				}
 				open = append(open, e)
 				name = ""
@@ -298,9 +344,6 @@ func npmLock(lines []line, skip byte, odd func(int, string)) lockView {
 			toks, first = nil, i
 		}
 		if l.op == skip {
-			if strings.Contains(l.text, `"lockfileVersion"`) {
-				dropped = i
-			}
 			continue
 		}
 		for _, t := range npmLockToken.FindAllString(l.text, -1) {
@@ -308,9 +351,6 @@ func npmLock(lines []line, skip byte, odd func(int, string)) lockView {
 		}
 	}
 	hunk(toks, first)
-	if dropped >= 0 && !version {
-		odd(dropped, "npm reads a lockfile of no version without its install script marks")
-	}
 	return out
 }
 
@@ -318,7 +358,7 @@ func npmLock(lines []line, skip byte, odd func(int, string)) lockView {
 // package is a key two spaces in. YAML can say the same in other ways, which
 // are named instead.
 func pnpmLock(lines []line, skip byte, odd func(int, string)) lockView {
-	out := lockView{scripts: map[int]string{}}
+	out := lockView{scripts: map[int]string{}, unmarked: map[int]string{}}
 	var in lockEntry
 	ended := false // by a blank line, after which pnpm writes another package
 	end := func() {
@@ -340,8 +380,14 @@ func pnpmLock(lines []line, skip byte, odd func(int, string)) lockView {
 		if l.op == '+' && pnpmOdd.MatchString(l.text) {
 			odd(i, "a line here is not written the way pnpm writes one")
 		}
+		if m := pnpmVersion.FindStringSubmatch(l.text); m != nil && l.op == '+' && (len(m[1]) != 1 || m[1] > "6") {
+			odd(i, "pnpm reads a lockfile of this version without install script marks")
+		}
 		if m := pnpmLockKey.FindStringSubmatch(l.text); m != nil {
-			in, ended = lockEntry{m[1], i}, false
+			in, ended = lockEntry{name: m[2], at: i}, false
+			if m[1] == "" {
+				out.unmarked[i] = m[2]
+			}
 			continue
 		}
 		if pnpmTopKey.MatchString(l.text) {
