@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -330,21 +331,33 @@ func workflow(s stack, o Options) ([]byte, error) {
 }
 
 // pinRe is an action at a pinned commit, as chuck writes one.
-var pinRe = regexp.MustCompile(`(uses: [^@\s]+@)[0-9a-f]{40} # v[0-9.]+`)
+var pinRe = regexp.MustCompile(`(uses: [^@\s]+@)[0-9a-f]{40} # v([0-9.]+)`)
 
 // KeepPins gives a workflow Files writes the pins old has for the same
-// actions, so a setup never undoes a bump made in the repo.
+// actions where old's version is the newer one, so a setup never undoes a
+// bump made in the repo.
 func KeepPins(old, data []byte) []byte {
-	pins := map[string][]byte{}
+	pins := map[string][][]byte{}
 	for _, m := range pinRe.FindAllSubmatch(old, -1) {
-		pins[string(m[1])] = m[0]
+		pins[string(m[1])] = m
 	}
 	return pinRe.ReplaceAllFunc(data, func(use []byte) []byte {
-		if pin, ok := pins[string(pinRe.FindSubmatch(use)[1])]; ok {
-			return pin
+		m := pinRe.FindSubmatch(use)
+		if pin := pins[string(m[1])]; pin != nil && slices.Compare(version(pin[2]), version(m[2])) > 0 {
+			return pin[0]
 		}
 		return use
 	})
+}
+
+// version is the numbers of a version such as 7.0.1.
+func version(v []byte) []int {
+	var out []int
+	for part := range strings.SplitSeq(string(v), ".") {
+		n, _ := strconv.Atoi(part)
+		out = append(out, n)
+	}
+	return out
 }
 
 // WroteCI reports whether data is a workflow Files writes, for whatever
@@ -359,8 +372,9 @@ func WroteCI(data []byte) bool {
 	if json.Unmarshal([]byte(test), &o.Test) != nil || json.Unmarshal([]byte(branch), &o.DefaultBranch) != nil {
 		return false
 	}
+	unpinned := func(b []byte) []byte { return pinRe.ReplaceAll(b, []byte("$1")) }
 	for _, st := range stacks {
-		if b, err := workflow(st, o); err == nil && bytes.Equal(KeepPins(data, b), data) {
+		if b, err := workflow(st, o); err == nil && bytes.Equal(unpinned(b), unpinned(data)) {
 			return true
 		}
 	}

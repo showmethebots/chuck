@@ -15,6 +15,8 @@ func TestKeepCodeowners(t *testing.T) {
 		old, want, data      string
 		others, bare         string
 		freed, held, dropped bool
+		left                 bool
+		odd                  string
 	}{
 		"rules for part of the repo": {
 			old: "# API\n/api/ @team  # theirs\n\n/docs/ @Clark @docs\n", want: chuck,
@@ -25,6 +27,10 @@ func TestKeepCodeowners(t *testing.T) {
 		},
 		"the owner's own rule, whatever its case": {
 			old: "* @Clark\n/api/ @Clark\n", want: chuck, data: chuck + "/api/ @Clark\n", freed: true,
+		},
+		"rules above the owner's own": {
+			old: "/.github/** @clark\n/.github/ @ops\n* @clark\n/a @team\n", want: chuck,
+			data: "/.github/** @clark\n/.github/ @ops @clark\n" + chuck + "/a @team @clark\n", others: "@ops @team", freed: true,
 		},
 		"another's rule for every file": {
 			old: "* @someone\n", want: chuck, data: chuck + "* @someone @clark\n", others: "@someone", held: true,
@@ -49,8 +55,22 @@ func TestKeepCodeowners(t *testing.T) {
 			old: "* clark\n", want: owner, data: owner + "* clark @clark\n", others: "clark",
 		},
 		"risk paths that are none now": {
-			old: chuck + "/src/** @clark\n/src/** @team\nsrc/** @clark\n", want: chuck,
-			data: chuck + "/src/** @team @clark\nsrc/** @clark\n", others: "@team", dropped: true,
+			old: chuck + "/src/** @clark\nsrc/** @clark\n/a @clark\n", want: chuck,
+			data: chuck + "src/** @clark\n/a @clark\n", dropped: true,
+		},
+		// Without its rule, src would be @team's too.
+		"a risk path that is none now, inside another's": {
+			old: "/src/ @team\n/src/** @clark\n", want: chuck,
+			data: chuck + "/src/ @team @clark\n/src/** @clark\n", others: "@team", left: true,
+		},
+		"a risk path that is none now, the owner gate": {
+			old: "/docs/ @bob\n/src/** @clark\n", want: owner,
+			data: owner + "/docs/ @bob @clark\n/src/** @clark\n", others: "@bob",
+		},
+		"a # or a space in a pattern": {
+			old: "/src/C#/ @team # C#\n/my\\ docs/ @clark\n/a\\ b # nobody\n#/c @team\n", want: chuck,
+			data:   chuck + "/src/C#/ @team @clark # C#\n/my\\ docs/ @clark\n/a\\ b @clark # nobody\n#/c @team\n",
+			others: "@team", odd: `/src/C#/ @team|/my\ docs/ @clark|/a\ b`,
 		},
 		"what an owner gate wrote": {old: owner, want: owner, data: owner},
 		"what a chuck gate wrote":  {old: chuck, want: chuck, data: chuck},
@@ -68,7 +88,7 @@ func TestKeepCodeowners(t *testing.T) {
 		dropped := []string{"src/**"}
 		got := KeepCodeowners([]byte(c.old), []byte(c.want), dropped)
 		if string(got.Data) != c.data || strings.Join(got.Others, " ") != c.others || strings.Join(got.Bare, " ") != c.bare ||
-			got.Freed != c.freed || got.Held != c.held || got.Dropped != c.dropped {
+			got.Freed != c.freed || got.Held != c.held || got.Dropped != c.dropped || got.Left != c.left || strings.Join(got.Odd, "|") != c.odd {
 			t.Errorf("%s: %+v\n%s", name, got, got.Data)
 		}
 		if again := KeepCodeowners(got.Data, []byte(c.want), dropped); string(again.Data) != string(got.Data) || again.Bare != nil || again.Freed || again.Dropped {
@@ -132,6 +152,13 @@ func TestWroteCI(t *testing.T) {
 		bumped := strings.Replace(ci, checkout, "actions/checkout@"+strings.Repeat("a", 40)+" # v8", 1)
 		if bumped == ci || !WroteCI([]byte(bumped)) || string(KeepPins([]byte(bumped), []byte(ci))) != bumped {
 			t.Errorf("%s: a bumped pin:\n%s", s, bumped)
+		}
+		// An older pin is brought up to chuck's, v7.0.1 against v7.0 too.
+		for _, v := range []string{"v2", "v7.0", "v7.0.0"} {
+			older := strings.Replace(bumped, " # v8", " # "+v, 1)
+			if !WroteCI([]byte(older)) || string(KeepPins([]byte(older), []byte(ci))) != ci {
+				t.Errorf("%s: a pin at %s stays", s, v)
+			}
 		}
 		for name, other := range map[string]string{
 			"a comment":   "# ours\n" + ci,

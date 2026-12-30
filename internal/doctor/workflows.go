@@ -163,7 +163,9 @@ func GateJobs(data []byte, branch, name string) []string {
 			why = "does not run on every pull request (on.pull_request has a filter), and the gate would wait for it forever"
 		}
 	} else {
-		_, reports := t["pull_request_target"]
+		// The other events GitHub counts a check of for a pull request.
+		reports := slices.ContainsFunc([]string{"pull_request_target", "pull_request_review", "deployment", "deployment_status"},
+			func(e string) bool { _, ok := t[e]; return ok })
 		if n, ok := t["push"]; ok && !reports {
 			reports, _ = r.pushOnLanes(n)
 		}
@@ -676,6 +678,10 @@ func (r *run) pullRuns(n *yaml.Node) (runs, always bool) {
 	}
 	if slices.ContainsFunc(cfg.BranchesIgnore, func(p string) bool { return actionsGlob(p).MatchString(def) }) {
 		runs = false
+	}
+	// A pattern actionsGlob does not read could match or not.
+	if slices.ContainsFunc(slices.Concat(cfg.Branches, cfg.BranchesIgnore), func(p string) bool { return strings.ContainsAny(p, `[]+\`) }) {
+		return runs, false
 	}
 	// A new head is an opened or a synchronize event.
 	newHeads := len(cfg.Types) == 0 || (slices.Contains(cfg.Types, "opened") && slices.Contains(cfg.Types, "synchronize"))

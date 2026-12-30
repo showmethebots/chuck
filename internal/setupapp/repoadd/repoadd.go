@@ -524,25 +524,25 @@ func readFile(ctx context.Context, rd doctor.Reader, base, path, branch string) 
 		Encoding string `json:"encoding"`
 		Content  string `json:"content"`
 	}
-	if err := get(ctx, rd, base+"/contents/"+path+"?ref="+url.QueryEscape(branch), &f); err != nil {
+	if err := get(ctx, rd, base+"/contents/"+(&url.URL{Path: path}).EscapedPath()+"?ref="+url.QueryEscape(branch), &f); err != nil {
 		if notFound(err) {
 			return "", false, nil
 		}
 		// A directory answers with its list.
 		var te *json.UnmarshalTypeError
 		if errors.As(err, &te) && te.Value == "array" {
-			return "", false, refuse("%s is not a file chuck can read", path)
+			return "", false, refuse("%s is not a file chuck can read", oneLine(path))
 		}
 		return "", false, err
 	}
 	// GitHub sends no content for a symlink out of the repo, a submodule or
 	// a file over 1 MB.
 	if f.Type != "file" || f.Encoding != "base64" {
-		return "", false, refuse("%s is not a file chuck can read", path)
+		return "", false, refuse("%s is not a file chuck can read", oneLine(path))
 	}
 	b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
 	if err != nil {
-		return "", false, fmt.Errorf("%s: %w", path, err)
+		return "", false, fmt.Errorf("%s: %w", oneLine(path), err)
 	}
 	return string(b), true, nil
 }

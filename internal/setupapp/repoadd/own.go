@@ -62,11 +62,7 @@ func (p *Plan) addCI(ctx context.Context, rd doctor.Reader, base string, f prese
 	if err != nil {
 		return err
 	}
-	if exists && preset.WroteCI([]byte(old)) {
-		f.Data = preset.KeepPins([]byte(old), f.Data)
-		return p.add(ctx, rd, base, f, false)
-	}
-
+	wrote := exists && preset.WroteCI([]byte(old))
 	chuckGate := p.GateAfter == GateChuck
 	var dir []struct {
 		Path string `json:"path"`
@@ -77,17 +73,20 @@ func (p *Plan) addCI(ctx context.Context, rd doctor.Reader, base string, f prese
 	}
 	var gate, other []string // workflows with the gate's job, and with another
 	for _, e := range dir {
-		if ext := path.Ext(e.Path); e.Type != "file" || ext != ".yml" && ext != ".yaml" {
+		if ext := path.Ext(e.Path); e.Type != "file" || ext != ".yml" && ext != ".yaml" || wrote && e.Path == f.Path {
 			continue
 		}
-		content, _, err := readFile(ctx, rd, base, e.Path, p.Branch)
+		content, found, err := readFile(ctx, rd, base, e.Path, p.Branch)
 		if err != nil {
 			return err
+		}
+		if !found {
+			return fmt.Errorf("%s: GitHub lists it and has no such file", oneLine(e.Path))
 		}
 		jobs := doctor.GateJobs([]byte(content), p.Branch, preset.CIJob)
 		for _, why := range jobs {
 			if chuckGate && why != "" {
-				return refuse("chuck's gate waits for a check named %s, but that job in the repo's own %s, which a setup never changes, %s: change it, then plan again", preset.CIJob, oneLine(e.Path), why)
+				return refuse("chuck's gate waits for a check named %s, but that job in the repo's own %s, which a setup never changes, %s: change or rename it, then plan again", preset.CIJob, e.Path, why)
 			}
 			gate = append(gate, e.Path)
 		}
@@ -95,8 +94,15 @@ func (p *Plan) addCI(ctx context.Context, rd doctor.Reader, base string, f prese
 			other = append(other, e.Path)
 		}
 	}
+	if wrote {
+		gate = append(gate, f.Path)
+	}
 	if chuckGate && len(gate) > 1 {
-		return refuse("chuck's gate waits for a check named %s, and the repo has more than one job by that name (%s): rename all but one, then plan again", preset.CIJob, oneLine(strings.Join(gate, ", ")))
+		return refuse("chuck's gate waits for a check named %s, and the repo has more than one job by that name (%s): rename all but one, then plan again", preset.CIJob, strings.Join(gate, ", "))
+	}
+	if wrote {
+		f.Data = preset.KeepPins([]byte(old), f.Data)
+		return p.add(ctx, rd, base, f, false)
 	}
 	gate = slices.Compact(gate)
 
@@ -140,6 +146,9 @@ func (p *Plan) addCodeowners(ctx context.Context, rd doctor.Reader, base string,
 			p.options.OtherOwners = true
 			p.note("The repo's own code owner rules stay, each with %s added. GitHub asks for one owner's review, so %s alone is enough for any of them, and so is %s for what a rule names them on.", owner, owner, strings.Join(k.Others, " or "))
 		}
+		if len(k.Odd) > 0 {
+			p.note("GitHub does not say how it reads a # or a backslash in a code owner rule. These stay, with %s added where missing: %s. Check them by hand.", owner, quoted(k.Odd))
+		}
 		if len(k.Bare) > 0 {
 			p.note("Code owner rules that name nobody go: %s. Files they covered now follow the rules above them.", quoted(k.Bare))
 		}
@@ -148,6 +157,9 @@ func (p *Plan) addCodeowners(ctx context.Context, rd doctor.Reader, base string,
 		}
 		if k.Dropped {
 			p.note("The code owner rules that gave %s the paths no longer at risk go too.", owner)
+		}
+		if k.Left {
+			p.note("The code owner rules that give %s the paths no longer at risk stay, since somebody else's rule may cover them too. Take them out by hand to let chuck merge there.", owner)
 		}
 		if k.Held {
 			p.note("A code owner rule for every file stays, so every pull request still waits for a person. Take it out to let chuck merge.")

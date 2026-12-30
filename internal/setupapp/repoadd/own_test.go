@@ -3,6 +3,7 @@ package repoadd
 import (
 	"context"
 	"errors"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func with(files map[string]string) fakeRepo {
 	f := newRepo()
 	var dir []map[string]any
 	for p, content := range files {
-		f[base+"/contents/"+p+"?ref=main"] = file(content)
+		f[base+"/contents/"+(&url.URL{Path: p}).EscapedPath()+"?ref=main"] = file(content)
 		if strings.HasPrefix(p, ".github/workflows/") {
 			dir = append(dir, map[string]any{"path": p, "type": "file"})
 		}
@@ -120,9 +121,28 @@ func TestNoGateOnCIThatNeverReports(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "more than one job") {
 		t.Errorf("two ci jobs: %v", err)
 	}
-	// The owner's gate waits for no check.
+	// Nor beside the ci.yml chuck wrote, on whatever event it reports.
 	s := Defaults()
 	s.Gate = GateOwner
+	wrote := planned(build(t, with(nil), s), preset.CIFile).New
+	for ci, want := range map[string]string{
+		ownCI: "more than one job",
+		job("pull_request", "    if: github.actor == 'x'\n"):      "has an if",
+		job("pull_request_review", ""):                            "does not run on pull_request",
+		job("{deployment_status: }", ""):                          "does not run on pull_request",
+		job("{pull_request: {branches-ignore: ['ma[i]n']}}", ""):  "has a filter",
+		job("{pull_request: {branches: ['mai+n', '!main']}}", ""): "into main",
+	} {
+		// The # is part of the name.
+		_, err := Build(context.Background(), with(map[string]string{preset.CIFile: wrote, ".github/workflows/a#b.yml": ci}), conf(), "acme", "app", Defaults())
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q beside chuck's own: %v", ci, err)
+		}
+	}
+	if p := build(t, with(map[string]string{preset.CIFile: wrote, other: lintCI}), Defaults()); len(p.Kept) != 0 || len(p.Notes) != 0 {
+		t.Errorf("lint beside chuck's own: kept %q, notes %q", p.Kept, p.Notes)
+	}
+	// The owner's gate waits for no check.
 	build(t, with(map[string]string{preset.CIFile: job("{pull_request: {paths: x}}", ""), other: ownCI}), s)
 }
 
@@ -176,16 +196,25 @@ func TestWhatANewLoopLeavesOutIsSaid(t *testing.T) {
 	f[path] = file(strings.Replace(loop, `"limits": {`, `"limits": {"wall_clock": {},`, 1))
 	f[base+"/contents/"+preset.CodeownersFile+"?ref=main"] = file("/secrets/** @clark\n/api/ @team\n")
 	s.Builder = ""
+	if p := build(t, f, s); !noted(p, "no longer at risk stay") || !noted(p, "@clark alone is enough for any of them, and so is @team") ||
+		!strings.Contains(planned(p, preset.CodeownersFile).New, "/secrets/** @clark\n") {
+		t.Errorf("another owner: notes %q", p.Notes)
+	}
+	f[base+"/contents/"+preset.CodeownersFile+"?ref=main"] = file("/secrets/** @clark\n/api\\ x/ @clark\n")
+	if p := build(t, f, s); !noted(p, `with @clark added where missing: "/api\\ x/ @clark"`) || noted(p, "alone is enough") {
+		t.Errorf("an escaped space: notes %q", p.Notes)
+	}
+	f[base+"/contents/"+preset.CodeownersFile+"?ref=main"] = file("/secrets/** @clark\n/api/ @clark\n")
 	p := build(t, f, s)
 	for _, want := range []string{
 		`sets "deploy", "limits.wall_clock", which`, `the builder "tinker"`, `would not be: "secrets/**".`,
-		"no longer at risk go too", "@clark alone is enough for any of them, and so is @team",
+		"no longer at risk go too",
 	} {
 		if !noted(p, want) {
 			t.Errorf("no %q in notes %q", want, p.Notes)
 		}
 	}
-	if len(p.Notes) != 5 || strings.Contains(planned(p, preset.CodeownersFile).New, "secrets") {
+	if len(p.Notes) != 4 || strings.Contains(planned(p, preset.CodeownersFile).New, "secrets") {
 		t.Errorf("notes %q", p.Notes)
 	}
 }
@@ -200,5 +229,11 @@ func TestThePlanPrintsNoControlCharacters(t *testing.T) {
 	build(t, f, Defaults()).Print(&b)
 	if s := b.String(); strings.ContainsAny(s, "\x1b\u202e") || strings.Contains(s, "\nNote: all is well") || !strings.Contains(s, `/a @te\x1b[2Jam`) {
 		t.Errorf("printed %q", s)
+	}
+	const name = ".github/workflows/\x1b[2J.yml"
+	f = with(map[string]string{name: ""})
+	f[base+"/contents/.github/workflows/%1B%5B2J.yml?ref=main"] = map[string]any{"type": "file", "encoding": "none"}
+	if _, err := Build(context.Background(), f, conf(), "acme", "app", Defaults()); err == nil || !strings.Contains(err.Error(), `\x1b[2J.yml is not a file`) {
+		t.Errorf("err %q", err)
 	}
 }
