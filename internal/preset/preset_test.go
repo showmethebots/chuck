@@ -168,7 +168,7 @@ func TestEveryFileOfASetupIsARiskPath(t *testing.T) {
 				t.Errorf("%s: %s is not a risk path", s, f.Path)
 			}
 		}
-		for _, p := range []string{"sub/AGENTS.md", "sub/CLAUDE.md", "CLAUDE.local.md", "sub/.claude/settings.json", ".mcp.json"} {
+		for _, p := range []string{"sub/AGENTS.md", "sub/CLAUDE.md", "CLAUDE.local.md", "sub/.claude/settings.json", "sub/.claude", ".mcp.json"} {
 			if !l.IsRiskPath(p) {
 				t.Errorf("%s: %s is not a risk path", s, p)
 			}
@@ -234,6 +234,7 @@ func TestCodeowners(t *testing.T) {
 /**/AGENTS.md @clark
 /**/CLAUDE.md @clark
 /**/CLAUDE.local.md @clark
+/**/.claude @clark
 /**/.claude/** @clark
 /**/.mcp.json @clark
 /GNUmakefile @clark
