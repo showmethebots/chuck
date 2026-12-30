@@ -99,13 +99,6 @@ func (e *Engine) WardenOnce(ctx context.Context) {
 	}
 }
 
-// charterAt is a repo's charter on its default branch.
-type charterAt struct {
-	content  []byte
-	sha      string
-	tooLarge bool
-}
-
 func (e *Engine) wardenRepo(ctx context.Context, rc *repoCtx) {
 	name := rc.loop.FullName
 	items, err := e.Store.Items(ctx, rc.row.ID)
@@ -153,19 +146,6 @@ func (e *Engine) wardenRepo(ctx context.Context, rc *repoCtx) {
 	}
 }
 
-func readCharter(ctx context.Context, rc *repoCtx) (*charterAt, error) {
-	blob, err := rc.api.ReadSmallFile(ctx, powers.CharterPath, rc.row.DefaultBranch)
-	switch {
-	case errors.Is(err, github.ErrNotFound):
-		return &charterAt{}, nil
-	case errors.Is(err, github.ErrTooLarge):
-		return &charterAt{sha: blob.SHA, tooLarge: true}, nil
-	case err != nil:
-		return nil, err
-	}
-	return &charterAt{content: blob.Content, sha: blob.SHA}, nil
-}
-
 // wardenReview judges one head of a PR, unless it already has.
 func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, pr github.PR, ch *charterAt) error {
 	if pr.Head.SHA == "" {
@@ -187,7 +167,7 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 	if err != nil {
 		return err
 	}
-	pin.Charter, pin.CharterSHA, pin.CharterTooLarge = ch.content, ch.sha, ch.tooLarge
+	pin.Charter, pin.CharterSHA, pin.CharterUnread = ch.content, ch.sha, ch.unread
 	kernel := warden.KernelChanges(ch.content, pin.Changes)
 	if len(kernel) == 0 && !pin.TooManyFiles {
 		// A report on an earlier head no longer says anything of this PR.

@@ -519,7 +519,7 @@ func TestUnreadIsNeverCleared(t *testing.T) {
 	bad := input(edit("AGENTS.md", "a", "b"))
 	bad.Powers.Charter = []byte("no block")
 	big := input(edit("AGENTS.md", "a", "b"))
-	big.Powers.Charter, big.Powers.CharterTooLarge = nil, true
+	big.Powers.Charter, big.Powers.CharterUnread = nil, "the charter is over 1 MB"
 	for name, in := range map[string]Input{"unread": input(unread), "no diff": input(noDiff), "too many files": many, "bad charter": bad, "charter too large": big} {
 		r := Check(in)
 		if r.Verdict != Undecided || r.NeedsReviewer() || !has(r.Findings, Unread) {
@@ -623,7 +623,7 @@ func TestInputHasNoRoomForProse(t *testing.T) {
 	walk(reflect.TypeOf(Input{}))
 	want := []string{"Change.Lines", "Change.Patch", "Change.Path", "Change.PreviousPath", "Change.Status", "Doc.Content", "Doc.Path",
 		"File.Base", "File.BaseMissing", "File.Change", "File.Head", "File.HeadMissing", "File.Unread",
-		"Input.Changes", "Input.Charter", "Input.CharterSHA", "Input.CharterTooLarge", "Input.Context", "Input.Kernel",
+		"Input.Changes", "Input.Charter", "Input.CharterSHA", "Input.CharterUnread", "Input.Context", "Input.Kernel",
 		"Input.Manifests", "Input.Powers", "Input.TooManyFiles",
 		"Manifest.Base", "Manifest.BaseMissing", "Manifest.Err", "Manifest.Head", "Manifest.HeadMissing", "Manifest.Path", "Manifest.TooLarge"}
 	var got []string

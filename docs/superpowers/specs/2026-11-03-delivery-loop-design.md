@@ -1192,11 +1192,24 @@ A migration's statements are judged in order. It loses or writes data
 when it drops, renames, empties or deletes from a table, rewrites or
 writes rows (`UPDATE`, `INSERT`, `REPLACE`, or a `WITH` that does one) of a
 table it did not create fresh earlier in the file (`IF NOT EXISTS` is not
-fresh), or adds a trigger. A SQLite table rebuild loses nothing only when
-it creates the new table, copies exactly `INSERT INTO new SELECT * FROM
-old` with nothing after, drops the old and renames the new to the old
-name, with no other write to the new table; one that copies a column list
-is how SQLite drops a column, so it is named to check.
+fresh), adds a trigger or a view, drops a trigger, a view or an index,
+leaves a temporary table or foreign keys turned off behind, or adds to a
+table anything but a plain new column whose default is zero, empty or null. A
+statement, a name or a character chuck does not know makes the file one it
+could not read, so silence never means "not recognized"; so does ending a
+transaction it did not begin, or a last line with no line end, which is how
+GitHub shows a link. A SQLite table rebuild loses nothing only when it
+creates the new table, copies exactly `INSERT INTO new SELECT * FROM old`
+with nothing after, drops the old and renames the new to the old name, with
+no other write to the new table; one that copies a column list is how SQLite
+drops a column, so it is named to check.
+
+A lockfile's change is read as it was and as it is now: a package that
+runs an install script is named when it did not before, whichever lines
+changed. So is a key npm does not write in a package's entry (npm takes the
+entry as the package's own `package.json`), a lockfile version npm or pnpm
+reads without install script marks, and each new package of a pnpm lockfile
+that has none.
 
 Each finding is inside the charter or not. Never inside: a migration that
 loses or writes data, a script or pin change, code from outside the

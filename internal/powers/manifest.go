@@ -1,13 +1,12 @@
 package powers
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"path"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -58,6 +57,10 @@ var installHooks = []string{"preinstall", "install", "postinstall", "prepare"}
 // else (git, a URL, a file, a tarball) installs code from somewhere else.
 var registrySpec = regexp.MustCompile(`^(?:npm:[^\s]+|workspace:.*|[\^~><=| 0-9A-Za-z.*+-]*)$`)
 
+// localSpec is what npm takes as a path, whatever else it looks like. The
+// dot in tar.gz is npm's own: it takes any character there.
+var localSpec = regexp.MustCompile(`(?i)^\s*\.|[.](?:tgz|tar.gz|tar)\s*$`)
+
 // npmAlias is the package an npm: spec installs.
 func npmAlias(spec string) (string, bool) {
 	rest, ok := strings.CutPrefix(spec, "npm:")
@@ -74,15 +77,19 @@ func npmAlias(spec string) (string, bool) {
 type packageFile struct {
 	Name    string            `json:"name"`
 	Scripts map[string]string `json:"scripts"`
-	deps    map[string]string
-	section map[string]string
+	// deps are each package's entries, one for each section that lists it.
+	deps map[string][]dep
 	// pins are overrides (npm, pnpm) and resolutions (yarn) entries, by
 	// where they sit and their key, as raw JSON.
 	pins map[string]string
 }
 
+// dep is one entry of a dependency section: npm installs an optional one
+// over a runtime one of the same name, so each is judged.
+type dep struct{ spec, note string }
+
 func parsePackage(b []byte, missing bool) (packageFile, bool) {
-	p := packageFile{deps: map[string]string{}, section: map[string]string{}, pins: map[string]string{}}
+	p := packageFile{deps: map[string][]dep{}, pins: map[string]string{}}
 	if missing {
 		return p, true
 	}
@@ -116,12 +123,34 @@ func parsePackage(b []byte, missing bool) (packageFile, bool) {
 			return p, false
 		}
 		for name, spec := range d {
-			if _, ok := p.deps[name]; !ok {
-				p.deps[name], p.section[name] = spec, sec.note
-			}
+			p.deps[name] = append(p.deps[name], dep{spec, sec.note})
 		}
 	}
 	return p, true
+}
+
+// packageDep judges one entry of the head's package.json against the
+// entries the base had under that name.
+func (s *scan) packageDep(file, name string, d dep, base []dep) {
+	if slices.ContainsFunc(base, func(b dep) bool { return b.spec == d.spec }) {
+		return
+	}
+	outside := !registrySpec.MatchString(d.spec) || localSpec.MatchString(d.spec)
+	switch {
+	case len(base) == 0:
+		note := d.note + " dependency"
+		if outside {
+			note += ", installed from outside the registry"
+		}
+		s.add(Finding{Kind: KindDependency, What: name, File: file, Note: note, never: outside})
+	case outside:
+		s.add(Finding{Kind: KindDependency, What: name, File: file, Note: "now installed from outside the registry", never: true})
+	}
+	// An npm: alias installs another package under this name: the
+	// package it names is the dependency the charter must allow.
+	if target, ok := npmAlias(d.spec); ok {
+		s.add(Finding{Kind: KindDependency, What: target, File: file, Note: "installed under the name " + shownAs(KindDependency, clip(name, 60))})
+	}
 }
 
 func (s *scan) packageJSON(m Manifest) bool {
@@ -131,23 +160,8 @@ func (s *scan) packageJSON(m Manifest) bool {
 		return false
 	}
 	for _, name := range sortedKeys(head.deps) {
-		spec := head.deps[name]
-		old, had := base.deps[name]
-		switch {
-		case !had:
-			note := head.section[name] + " dependency"
-			outside := !registrySpec.MatchString(spec)
-			if outside {
-				note += ", installed from outside the registry"
-			}
-			s.add(Finding{Kind: KindDependency, What: name, File: m.Path, Note: note, never: outside})
-		case spec != old && !registrySpec.MatchString(spec):
-			s.add(Finding{Kind: KindDependency, What: name, File: m.Path, Note: "now installed from outside the registry", never: true})
-		}
-		// An npm: alias installs another package under this name: the
-		// package it names is the dependency the charter must allow.
-		if target, ok := npmAlias(spec); ok && (!had || spec != old) {
-			s.add(Finding{Kind: KindDependency, What: target, File: m.Path, Note: "installed under the name " + shownAs(KindDependency, clip(name, 60))})
+		for _, d := range head.deps[name] {
+			s.packageDep(m.Path, name, d, base.deps[name])
 		}
 	}
 	own := head.Name
@@ -204,47 +218,79 @@ func (s *scan) packageJSON(m Manifest) bool {
 	return true
 }
 
-var (
-	goRequire = regexp.MustCompile(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+v[0-9][^\s]*`)
-	goReplace = regexp.MustCompile(`^\s*(?:replace\s+)?([A-Za-z0-9][^\s]*)((?:\s+v[^\s]+)?\s+=>.*)$`)
-)
+// goModLine splits a line of a go.mod into the tokens Go's own reader
+// sees: words, quoted strings (with their quotes) and brackets, up to a //
+// comment. ok is false for a string that does not close, which Go refuses.
+func goModLine(ln string) (toks []string, ok bool) {
+	for {
+		ln = strings.TrimLeft(ln, " \t\r")
+		if ln == "" || strings.HasPrefix(ln, "//") {
+			return toks, true
+		}
+		n := 1
+		switch ln[0] {
+		case '"', '`':
+			quoted, err := strconv.QuotedPrefix(ln)
+			if err != nil {
+				return nil, false
+			}
+			n = len(quoted)
+		case '(', ')', '[', ']', '{', '}', ',':
+		default:
+			for n < len(ln) && !strings.ContainsRune(" \t\r()[]{},", rune(ln[n])) && !strings.HasPrefix(ln[n:], "//") {
+				n++
+			}
+		}
+		toks, ln = append(toks, ln[:n]), ln[n:]
+	}
+}
 
-// goModules are a go.mod's required modules and replaced ones.
 // goModules are a go.mod's required modules, and its replaced ones with
 // what each replace says (its versions and target).
-func goModules(b []byte) (req map[string]bool, repl map[string]string) {
-	req, repl = map[string]bool{}, map[string]string{}
+func goModules(b []byte) (req map[string]bool, repl map[string][]string, ok bool) {
+	req, repl = map[string]bool{}, map[string][]string{}
 	block := ""
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 0, 64<<10), maxManifest)
-	for sc.Scan() {
-		ln := sc.Text()
-		if i := strings.Index(ln, "//"); i >= 0 {
-			ln = ln[:i]
+	for ln := range strings.SplitSeq(string(b), "\n") {
+		t, ok := goModLine(ln)
+		if !ok {
+			return nil, nil, false
 		}
-		t := strings.TrimSpace(ln)
+		if len(t) == 0 {
+			continue
+		}
+		verb := block
 		switch {
-		case t == ")":
+		case block != "" && t[0] == ")":
 			block = ""
 			continue
-		case strings.HasSuffix(t, "(") && (strings.HasPrefix(t, "require") || strings.HasPrefix(t, "replace")):
-			block = strings.Fields(t)[0]
+		case block == "" && len(t) == 2 && t[1] == "(":
+			block = t[0]
 			continue
+		case block == "":
+			verb, t = t[0], t[1:]
 		}
-		inReq := block == "require" || strings.HasPrefix(t, "require ")
-		inRepl := block == "replace" || strings.HasPrefix(t, "replace ")
-		if m := goReplace.FindStringSubmatch(t); m != nil && inRepl {
-			repl[m[1]] += strings.Join(strings.Fields(m[2]), " ") + "\n"
-		} else if m := goRequire.FindStringSubmatch(t); m != nil && inReq {
-			req[m[1]] = true
+		for i, tok := range t {
+			if u, err := strconv.Unquote(tok); err == nil {
+				t[i] = u
+			}
+		}
+		switch {
+		case len(t) < 2:
+		case verb == "require":
+			req[t[0]] = true
+		case verb == "replace":
+			repl[t[0]] = append(repl[t[0]], strings.Join(t[1:], " "))
 		}
 	}
-	return req, repl
+	return req, repl, true
 }
 
 func (s *scan) goMod(m Manifest) bool {
-	baseReq, baseRepl := goModules(m.Base)
-	headReq, headRepl := goModules(m.Head)
+	baseReq, baseRepl, ok1 := goModules(m.Base)
+	headReq, headRepl, ok2 := goModules(m.Head)
+	if !ok1 || !ok2 {
+		return false
+	}
 	for _, mod := range sortedKeys(headReq) {
 		if !baseReq[mod] {
 			s.add(Finding{Kind: KindDependency, What: mod, File: m.Path, Note: "Go module"})
@@ -253,7 +299,7 @@ func (s *scan) goMod(m Manifest) bool {
 	// A replace, new or pointed somewhere else, swaps a module's code: no
 	// charter entry grants that.
 	for _, mod := range sortedKeys(headRepl) {
-		if headRepl[mod] != baseRepl[mod] {
+		if !slices.Equal(headRepl[mod], baseRepl[mod]) {
 			s.add(Finding{Kind: KindDependency, What: mod, File: m.Path, Note: "replaced with code from elsewhere", never: true})
 		}
 	}
