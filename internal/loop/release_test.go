@@ -33,6 +33,23 @@ func TestReleaseFreesTheSlot(t *testing.T) {
 	if got := moves(res); !slices.Equal(got, []string{"issue#12:ready"}) {
 		t.Errorf("re-queue: %v (%s); want ready", got, res.Reason)
 	}
+	// The label goes again, in case taking it back could not; an assignment
+	// in the same press puts it on after that.
+	labels := func(res Result) (ks []EffectKind) {
+		for _, e := range res.Effects {
+			if e.Kind == EffectBuilderLabel || e.Kind == EffectBuilderUnlabel {
+				ks = append(ks, e.Kind)
+			}
+		}
+		return ks
+	}
+	if got := labels(res); !slices.Equal(got, []EffectKind{EffectBuilderUnlabel}) {
+		t.Errorf("re-queue: label effects %v", got)
+	}
+	res = Transition(held, repo, loopCfg(), withFacts(dash(ActionRequeue, nil), Facts{Doctor: &DoctorResult{}, BuilderPermissions: checked}), now)
+	if got := labels(res); !slices.Equal(got, []EffectKind{EffectBuilderUnlabel, EffectBuilderLabel}) {
+		t.Errorf("re-queue with a free slot: %v, label effects %v", moves(res), got)
+	}
 }
 
 func TestReleaseOnlyWhileBuilding(t *testing.T) {

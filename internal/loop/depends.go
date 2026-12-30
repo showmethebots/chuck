@@ -49,7 +49,7 @@ var (
 	// lowerRe is a line that may go on from the one before, and andRe one
 	// that does; endedRe is one that ended its sentence, and wholeRe one
 	// that may have.
-	andRe   = regexp.MustCompile(`^[\s>*_(\["']*(?:and|or|plus|then)\b`)
+	andRe   = regexp.MustCompile(`^[\s>*_(\["']*(?:and|or|plus|then|but|except|until|unless)\b`)
 	lowerRe = regexp.MustCompile(`^[\s>*_(\["']*[\p{Ll}]`)
 	endedRe = regexp.MustCompile(`[.!?][)\]*_"']*$`)
 	wholeRe = regexp.MustCompile(`[.!?;)\]*_"'0-9]$`)
@@ -63,11 +63,11 @@ var (
 // body may be long, and the engine holds its lock meanwhile.
 func DependsOn(repo string, self int, body string) Depends {
 	shown, hidden, inline := uncomment(body)
-	h, in := parseDepends(repo, self, hidden), parseDepends(repo, self, inline)
+	h := parseDepends(repo, self, hidden)
 	// A template's "Depends on: #N" says nothing. Any other nobody saw when
 	// they approved, or chuck misread what they saw: a "<!--" further along
 	// a line may only be text.
-	if len(h.Issues)+len(in.Issues) > 0 || h.Unread != "" && h.Unread != noIssue || in.Unread != "" {
+	if len(h.Issues) > 0 || h.Unread != "" && h.Unread != noIssue || slices.ContainsFunc(strings.Split(inline, "\n"), dependsRe.MatchString) {
 		return Depends{Unread: "it has a \"Depends on\" inside an HTML comment"}
 	}
 	return parseDepends(repo, self, shown)
@@ -203,7 +203,7 @@ func under(lines []string, level int, rest string) (more []string, torn bool) {
 			}
 		} else if !runsOn(last) && !opens(l) {
 			lower, whole := level == 0 && lowerRe.MatchString(l), wholeRe.MatchString(last)
-			if endedRe.MatchString(last) || noneRe.MatchString(last) || whole && !lower {
+			if endedRe.MatchString(last) || noneRe.MatchString(last) && !andRe.MatchString(l) || blocksNoneRe.MatchString(l) || whole && !lower {
 				break
 			}
 			// A new line though the last one stops short, or the same

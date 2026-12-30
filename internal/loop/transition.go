@@ -423,7 +423,7 @@ func (t *txn) closeApproach(item *Item, actor string) {
 
 // unapprove takes back an approval no builder has picked up yet (#104):
 // the item waits for approval again. Once assigned, the builder has the
-// work; close it out or close its PR instead.
+// work: release takes it back, or its PR is closed.
 func (t *txn) unapprove(item *Item, reason string) {
 	switch {
 	case item == nil:
@@ -1528,7 +1528,9 @@ func (t *txn) requeue(item *Item) {
 	}
 	// building waits for the builder's handoff: nothing to launch.
 	t.move(*item, to, "re-queued", to != StateBuilding)
-	if to == StateReady && item.EscalatedFrom == StateBuilding {
+	if to == StateReady {
+		// Also after Take it back: its own unlabel may have failed, and
+		// this newer row ends its retries.
 		t.unlabelBuilder(*item)
 	}
 }

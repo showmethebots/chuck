@@ -64,7 +64,7 @@ func itemButtons(rp memory.Repo, it memory.Item, open *memory.Run, reviewedSHA s
 				who = "its builder"
 			}
 			bs = append(bs, button{Action: loop.ActionRelease, Label: "Take it back from " + who,
-				Confirm: "Take this issue back from " + who + "? It waits for you, still approved, and the next one in the queue starts. A PR " + who + " opens for it does not enter the loop until you re-queue it and it is assigned again."})
+				Confirm: "Take this issue back from " + who + "? It waits for you, still approved, and the next one in the queue starts. A PR " + who + " opens for it meanwhile stays out of the loop. If you re-queue it and it is assigned again, that PR must be marked ready again."})
 		}
 	case loop.StateAwaitingMerge:
 		if it.Kind == memory.KindPR && reviewedSHA != "" {
