@@ -14,7 +14,8 @@
 <h2>Pull request</h2>
 {{if .Plan.Files}}<p>Title: <strong>{{.Plan.Title}}</strong>, into <span class="mono">{{.Plan.Branch}}</span></p>{{else}}<p>None: no file differs.</p>{{end}}
 {{if .Plan.Kept}}<p class="brief">Kept as the repo has them: {{range $i, $f := .Plan.Kept}}{{if $i}}, {{end}}<span class="mono">{{$f}}</span>{{end}}.</p>{{end}}
-{{template "planfiles" .}}
+{{range .Plan.Notes}}<p class="notice">{{.}}</p>
+{{end}}{{template "planfiles" .}}
 <h2>Settings</h2>
 <dl>
 <dt>merge-gate</dt><dd><span class="mono">{{or .Plan.GateBefore "not set"}}</span> → <span class="mono">{{.Plan.GateAfter}}</span></dd>

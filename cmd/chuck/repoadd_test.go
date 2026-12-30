@@ -125,7 +125,7 @@ func TestRepoAddDefaults(t *testing.T) {
 	for _, want := range []string{
 		"Stack: go (guessed from the repo's files)\n", "  priority:p0\n", "  loop:ready\n",
 		"Allow auto-merge: turn on\n", "merge-gate: not set -> chuck\n",
-		"----- .github/CODEOWNERS (replaces the repo's) -----\n", "----- .github/workflows/ci.yml (new file) -----\n",
+		"----- .github/CODEOWNERS (changes the repo's) -----\n", "----- .github/workflows/ci.yml (new file) -----\n",
 		"Nothing was changed. Run again with --apply",
 	} {
 		if !strings.Contains(plan, want) {
@@ -226,12 +226,13 @@ func TestRepoAddGate(t *testing.T) {
 			t.Errorf("CODEOWNERS lacks %s:\n%s", p, owners)
 		}
 	}
-	if strings.HasPrefix(owners, "* ") || strings.Contains(owners, "\n* ") {
-		t.Errorf("a chuck gate owns everything:\n%s", owners)
+	// The repo's own rule for every file is kept, and said to hold chuck.
+	if !strings.HasSuffix(owners, "\n* @old @cwinters8\n") || !strings.Contains(r.stdout, "Note: A code owner rule for every file stays") {
+		t.Errorf("CODEOWNERS:\n%s", owners)
 	}
 
 	r = repoAdd(t, []string{"go.mod"}, "--gate", "owner", "acme/app")
-	if owners := r.planned(t, preset.CodeownersFile); owners != "* @cwinters8\n" {
+	if owners := r.planned(t, preset.CodeownersFile); owners != "* @cwinters8\n* @old @cwinters8\n" {
 		t.Errorf("CODEOWNERS %q", owners)
 	}
 	if !strings.Contains(r.stdout, "merge-gate: not set -> owner\n") || r.loop(t).AutoMerge {

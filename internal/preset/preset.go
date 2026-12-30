@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -216,6 +217,12 @@ type Options struct {
 	// Repo ("owner/name") and Visibility, when known, go into the project
 	// profile (AgentFiles).
 	Repo, Visibility string
+	// OwnCI says the repo keeps CI of its own, so chuck's workflow, and the
+	// test command in it, is not what runs there.
+	OwnCI bool
+	// OtherOwners says the repo's CODEOWNERS names somebody besides
+	// CodeOwner, whose review is then enough for what the rule covers.
+	OtherOwners bool
 }
 
 // File is one file a preset writes.
@@ -321,6 +328,57 @@ func workflow(s stack, o Options) ([]byte, error) {
 		"          persist-credentials: false\n" +
 		s.setup +
 		"      - run: " + string(test)), nil
+}
+
+// pinRe is an action at a pinned commit, as chuck writes one.
+var pinRe = regexp.MustCompile(`(uses: [^@\s]+@)[0-9a-f]{40} # v([0-9.]+)`)
+
+// KeepPins gives a workflow Files writes the pins old has for the same
+// actions where old's version is the newer one, so a setup never undoes a
+// bump made in the repo.
+func KeepPins(old, data []byte) []byte {
+	pins := map[string][][]byte{}
+	for _, m := range pinRe.FindAllSubmatch(old, -1) {
+		pins[string(m[1])] = m
+	}
+	return pinRe.ReplaceAllFunc(data, func(use []byte) []byte {
+		m := pinRe.FindSubmatch(use)
+		if pin := pins[string(m[1])]; pin != nil && slices.Compare(version(pin[2]), version(m[2])) > 0 {
+			return pin[0]
+		}
+		return use
+	})
+}
+
+// version is the numbers of a version such as 7.0.1.
+func version(v []byte) []int {
+	var out []int
+	for part := range strings.SplitSeq(string(v), ".") {
+		n, _ := strconv.Atoi(part)
+		out = append(out, n)
+	}
+	return out
+}
+
+// WroteCI reports whether data is a workflow Files writes, for whatever
+// stack, test command, branch and version of the actions. Any other one is
+// the repo's own.
+func WroteCI(data []byte) bool {
+	s := string(data)
+	var o Options
+	_, test, _ := strings.Cut(s[max(strings.LastIndex(s, "\n      - run: "), 0):], "- run: ")
+	_, branch, _ := strings.Cut(s, "\n    branches: [")
+	branch, _, _ = strings.Cut(branch, "]\n")
+	if json.Unmarshal([]byte(test), &o.Test) != nil || json.Unmarshal([]byte(branch), &o.DefaultBranch) != nil {
+		return false
+	}
+	unpinned := func(b []byte) []byte { return pinRe.ReplaceAll(b, []byte("$1")) }
+	for _, st := range stacks {
+		if b, err := workflow(st, o); err == nil && bytes.Equal(unpinned(b), unpinned(data)) {
+			return true
+		}
+	}
+	return false
 }
 
 // loopJSON writes a merge-only loop.json (#89): neither deploy nor

@@ -28,11 +28,11 @@ var defaultWallClock = map[Stage]time.Duration{
 
 const defaultWallClockOther = 30 * time.Minute
 
-// alwaysRisk are risk paths in every repo whatever loop.json says: the loop
+// AlwaysRisk are risk paths in every repo whatever loop.json says: the loop
 // config itself and the workflows and rulesets around it. Listing them in
 // loop.json is allowed and changes nothing; leaving them out cannot turn
 // them off.
-var alwaysRisk = []string{".claude/**", ".github/**"}
+var AlwaysRisk = []string{".claude/**", ".github/**"}
 
 // Loop is a repo's .claude/loop.json.
 type Loop struct {
@@ -203,7 +203,7 @@ func (l *Loop) validate(hasDeploy, hasValidate bool) error {
 		}
 	}
 
-	for _, g := range append(append([]string(nil), alwaysRisk...), l.RiskPaths...) {
+	for _, g := range append(append([]string(nil), AlwaysRisk...), l.RiskPaths...) {
 		re, err := compileGlob(g)
 		if err != nil {
 			p.add("risk_paths: %v", err)
@@ -372,7 +372,7 @@ func (l *Loop) IsRiskPath(path string) bool {
 	path = strings.TrimPrefix(path, "/")
 	res := l.risk
 	if res == nil {
-		for _, g := range append(append([]string(nil), alwaysRisk...), l.RiskPaths...) {
+		for _, g := range append(append([]string(nil), AlwaysRisk...), l.RiskPaths...) {
 			re, err := compileGlob(g)
 			if err != nil {
 				return true

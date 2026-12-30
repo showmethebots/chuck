@@ -229,6 +229,20 @@ and prints every other file in full. It also adds `AGENTS.md`, `CLAUDE.md`
 and `.claude/project-profile.md`, written from the settings alone; one the
 repo already has is listed as kept and left alone.
 
+A repo keeps its own CI and code owner rules (#191). Its own `ci.yml`, or any
+workflow with a `ci` job on pull requests, stays as it is, and chuck's is not
+added. chuck's gate waits for that `ci` job and no other. So there is no plan
+for `--gate chuck` while the repo has a `ci.yml` of its own and no workflow
+with that job, while two workflows have one, chuck's own `ci.yml` included, or
+while the gate cannot wait for it: a filter keeps it from some pull requests,
+or GitHub can skip it and take it as passed. Its CODEOWNERS rules stay below
+chuck's, each with `code_owner` added, as doctor asks. Three kinds go: rules
+that name nobody, `code_owner`'s own `*` under `--gate chuck`, and, under that
+gate and only when no rule names anybody else, `code_owner`'s own rules for
+risk paths the new `loop.json` leaves out. The plan notes each of these, who
+else can approve by a rule that stays, and any setting, builder or risk path of
+the repo's `loop.json` that the new one leaves out.
+
 ### Create a new repo from the CLI
 
 ```sh

@@ -12,7 +12,7 @@ import (
 // Print writes every change the plan would make. Each file is printed in full
 // except the vendored skills, which are named.
 func (p *Plan) Print(w io.Writer) {
-	say := func(format string, a ...any) { _, _ = fmt.Fprintf(w, format+"\n", a...) }
+	say := func(format string, a ...any) { _, _ = fmt.Fprintln(w, visible(fmt.Sprintf(format, a...))) }
 	from := "guessed from the repo's files"
 	if p.settings.Stack != "" {
 		from = "as asked"
@@ -54,7 +54,10 @@ func (p *Plan) Print(w io.Writer) {
 		say("  (%s until the seed commit is in: chuck's gate needs checks, which no first commit has)", GateOwner)
 	}
 	if len(p.Kept) > 0 {
-		say("Kept as the repo has them: %s", strings.Join(p.Kept, ", "))
+		say("Kept as the repo has them: %s", oneLine(strings.Join(p.Kept, ", ")))
+	}
+	for _, n := range p.Notes {
+		say("Note: %s", n)
 	}
 	if len(p.Files) == 0 && len(p.Pins) == 0 {
 		say("Setup pull request: none, no file differs")
@@ -67,7 +70,7 @@ func (p *Plan) Print(w io.Writer) {
 	}
 	state := func(f File) string {
 		if f.Exists {
-			return "replaces the repo's"
+			return "changes the repo's"
 		}
 		return "new file"
 	}

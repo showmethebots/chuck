@@ -153,8 +153,11 @@ type Plan struct {
 	Visibility string
 	Stack      preset.Stack
 	Files      []File
-	// Kept is the repo's own agent files, which a setup leaves alone.
+	// Kept is the repo's own CI and agent files, which a setup leaves alone.
 	Kept []string
+	// Notes says what of the repo's own the plan keeps or drops that the
+	// person should know before applying it.
+	Notes []string
 	// SkillsVersion is the agent-skills version of the vendored files.
 	SkillsVersion string
 	// Labels are the labels to be made.
@@ -172,6 +175,9 @@ type Plan struct {
 	// and renders with again.
 	settings Settings
 	options  preset.Options
+	// riskGone is the risk paths the repo's loop.json has and the new one
+	// has not.
+	riskGone []string
 }
 
 // Changes reports whether an apply would change anything.
@@ -232,8 +238,10 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return r.why }
 
+// refuse escapes the whole reason: it can hold a name from the repo, and the
+// CLI prints it as it is.
 func refuse(format string, args ...any) error {
-	return &Refusal{why: fmt.Sprintf(format, args...)}
+	return &Refusal{why: oneLine(fmt.Sprintf(format, args...))}
 }
 
 // ErrNoRepo is a repo GitHub does not show to the person asking.
@@ -407,7 +415,14 @@ func (p *Plan) render(ctx context.Context, rd doctor.Reader, base, codeOwner, vi
 		return refuse("%v", err)
 	}
 	for _, f := range files {
-		if err := p.add(ctx, rd, base, f, false); err != nil {
+		add := p.addLoop
+		switch f.Path {
+		case preset.CIFile:
+			add = p.addCI
+		case preset.CodeownersFile:
+			add = p.addCodeowners
+		}
+		if err := add(ctx, rd, base, f); err != nil {
 			return err
 		}
 	}
@@ -511,7 +526,7 @@ func readFile(ctx context.Context, rd doctor.Reader, base, path, branch string) 
 		Encoding string `json:"encoding"`
 		Content  string `json:"content"`
 	}
-	if err := get(ctx, rd, base+"/contents/"+path+"?ref="+url.QueryEscape(branch), &f); err != nil {
+	if err := get(ctx, rd, base+"/contents/"+(&url.URL{Path: path}).EscapedPath()+"?ref="+url.QueryEscape(branch), &f); err != nil {
 		if notFound(err) {
 			return "", false, nil
 		}
@@ -529,7 +544,7 @@ func readFile(ctx context.Context, rd doctor.Reader, base, path, branch string) 
 	}
 	b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
 	if err != nil {
-		return "", false, fmt.Errorf("%s: %w", path, err)
+		return "", false, fmt.Errorf("%s: %w", oneLine(path), err)
 	}
 	return string(b), true, nil
 }

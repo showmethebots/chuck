@@ -17,7 +17,9 @@ type coRule struct {
 	re      *regexp.Regexp
 }
 
-var coLocations = []string{".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"}
+// CodeownersPaths is where GitHub looks for a CODEOWNERS, in order: it reads
+// the first one there is.
+var CodeownersPaths = []string{".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"}
 
 // parseCodeowners reads the rules of a CODEOWNERS file.
 func parseCodeowners(data []byte) []coRule {
@@ -115,7 +117,7 @@ func (r *run) checkCodeowners() {
 	owner := strings.ToLower(strings.TrimPrefix(r.opt.CodeOwner, "@"))
 	var f fileRead
 	where := ""
-	for _, loc := range coLocations {
+	for _, loc := range CodeownersPaths {
 		if f = r.file(loc); f.err != nil || f.found {
 			where = loc
 			break
