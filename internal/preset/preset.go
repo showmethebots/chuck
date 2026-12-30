@@ -216,6 +216,9 @@ type Options struct {
 	// Repo ("owner/name") and Visibility, when known, go into the project
 	// profile (AgentFiles).
 	Repo, Visibility string
+	// OwnCI says the repo keeps CI of its own, so chuck's workflow, and the
+	// test command in it, is not what runs there.
+	OwnCI bool
 }
 
 // File is one file a preset writes.
@@ -321,6 +324,25 @@ func workflow(s stack, o Options) ([]byte, error) {
 		"          persist-credentials: false\n" +
 		s.setup +
 		"      - run: " + string(test)), nil
+}
+
+// WroteCI reports whether data is a workflow Files writes, for whatever
+// stack, test command and branch. Any other one is the repo's own.
+func WroteCI(data []byte) bool {
+	s := string(data)
+	var o Options
+	_, test, _ := strings.Cut(s[max(strings.LastIndex(s, "\n      - run: "), 0):], "- run: ")
+	_, branch, _ := strings.Cut(s, "\n    branches: [")
+	branch, _, _ = strings.Cut(branch, "]\n")
+	if json.Unmarshal([]byte(test), &o.Test) != nil || json.Unmarshal([]byte(branch), &o.DefaultBranch) != nil {
+		return false
+	}
+	for _, st := range stacks {
+		if b, err := workflow(st, o); err == nil && bytes.Equal(b, data) {
+			return true
+		}
+	}
+	return false
 }
 
 // loopJSON writes a merge-only loop.json (#89): neither deploy nor

@@ -229,6 +229,15 @@ and prints every other file in full. It also adds `AGENTS.md`, `CLAUDE.md`
 and `.claude/project-profile.md`, written from the settings alone; one the
 repo already has is listed as kept and left alone.
 
+A repo keeps its own CI and code owner rules (#191). Its own `ci.yml`, or any
+workflow with a `ci` job on pull requests, stays as it is, and chuck's is not
+added. chuck's gate waits for that `ci` job and no other, so a repo whose
+`ci.yml` has none gets no plan for `--gate chuck` until it does. Its CODEOWNERS
+rules stay below chuck's, each with `code_owner` added, as doctor asks; the
+only one dropped is `code_owner`'s own `*` rule, under `--gate chuck`. The
+plan notes each of these, and any setting or risk path of the repo's
+`loop.json` that the new one leaves out.
+
 ### Create a new repo from the CLI
 
 ```sh

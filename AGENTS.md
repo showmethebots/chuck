@@ -28,7 +28,7 @@ delete it rather than rewrite it.
   references, and validation
   errors never quote a resolved value.
 - **`loop.json` is a risk path.** `.claude/**` and `.github/**` are risk
-  paths in every repo whatever its `risk_paths` lists (`alwaysRisk` in
+  paths in every repo whatever its `risk_paths` lists (`AlwaysRisk` in
   `internal/config`), so no repo can configure its way to auto-merging a
   change to its own loop config or workflows.
 - **Shipped migrations are immutable.** To change the schema, add a new file
@@ -230,6 +230,9 @@ delete it rather than rewrite it.
   (`TestPushFirstOnlyIntoAnEmptyRepo`). It goes in under `merge-gate`
   `owner`, set before it and changed after it, so the repo always has a gate
   and no org ruleset is touched (`TestRepoNewApply`).
+  A setup never replaces a repo's own CI or drops its code owner rules but
+  `code_owner`'s own `*` under chuck's gate, which the plan says (#191,
+  `TestARepoKeepsItsOwnCI`, `TestKeepCodeowners`).
   What an apply reads is saved for, and shown to, only the person whose
   sign-in read it, and a repo it could not read keeps no earlier result
   (`repo_checks`, #140).

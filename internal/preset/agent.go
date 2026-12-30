@@ -96,6 +96,11 @@ func AgentFiles(o Options) ([]File, error) {
 	// Indented, the command is code whatever characters it holds.
 	test := "    " + o.Test + "\n"
 
+	inCI := ", and CI runs it in the `" + CIJob + "` job"
+	if o.OwnCI {
+		inCI = ""
+	}
+
 	merge := fmt.Sprintf("A pull request that changes `.claude/**`, `.github/**` or a path in\n`risk_paths` of `%s` waits for %s.", config.LoopFile, owner)
 	control := fmt.Sprintf("chuck merges nothing that touches a risk path without %s", owner)
 	if o.Gate == doctor.GateOwner {
@@ -108,7 +113,7 @@ func AgentFiles(o Options) ([]File, error) {
 		"ones from the settings it was given. Add a rule when a change makes it\n" +
 		"true.\n\n" +
 		"## Checks\n\n" +
-		"This must pass before a push, and CI runs it in the `" + CIJob + "` job:\n\n" +
+		"This must pass before a push" + inCI + ":\n\n" +
 		test + "\n" +
 		"## Merging\n\n" +
 		merge + "\n\n" +

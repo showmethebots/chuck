@@ -153,8 +153,11 @@ type Plan struct {
 	Visibility string
 	Stack      preset.Stack
 	Files      []File
-	// Kept is the repo's own agent files, which a setup leaves alone.
+	// Kept is the repo's own CI and agent files, which a setup leaves alone.
 	Kept []string
+	// Notes says what of the repo's own the plan keeps or drops that the
+	// person should know before applying it.
+	Notes []string
 	// SkillsVersion is the agent-skills version of the vendored files.
 	SkillsVersion string
 	// Labels are the labels to be made.
@@ -407,7 +410,14 @@ func (p *Plan) render(ctx context.Context, rd doctor.Reader, base, codeOwner, vi
 		return refuse("%v", err)
 	}
 	for _, f := range files {
-		if err := p.add(ctx, rd, base, f, false); err != nil {
+		add := p.addLoop
+		switch f.Path {
+		case preset.CIFile:
+			add = p.addCI
+		case preset.CodeownersFile:
+			add = p.addCodeowners
+		}
+		if err := add(ctx, rd, base, f); err != nil {
 			return err
 		}
 	}

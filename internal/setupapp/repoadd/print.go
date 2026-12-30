@@ -56,6 +56,9 @@ func (p *Plan) Print(w io.Writer) {
 	if len(p.Kept) > 0 {
 		say("Kept as the repo has them: %s", strings.Join(p.Kept, ", "))
 	}
+	for _, n := range p.Notes {
+		say("Note: %s", n)
+	}
 	if len(p.Files) == 0 && len(p.Pins) == 0 {
 		say("Setup pull request: none, no file differs")
 		return
@@ -67,7 +70,7 @@ func (p *Plan) Print(w io.Writer) {
 	}
 	state := func(f File) string {
 		if f.Exists {
-			return "replaces the repo's"
+			return "changes the repo's"
 		}
 		return "new file"
 	}

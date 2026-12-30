@@ -94,6 +94,32 @@ func jobName(id string, j job) string {
 	return id
 }
 
+// oneCheck says the job reports one check, by the name the file gives it: not
+// a reusable or matrix job, nor one named by an expression.
+func (j job) oneCheck() bool {
+	return j.Uses == "" && j.Strategy.Kind == 0 && !strings.Contains(j.Name, "${{")
+}
+
+// PullRequestChecks is the checks a workflow reports on a pull request, as
+// far as the file alone says. One that does not parse reports none.
+func PullRequestChecks(data []byte) []string {
+	var w workflow
+	if yaml.Unmarshal(data, &w) != nil {
+		return nil
+	}
+	if _, ok := w.triggers()["pull_request"]; !ok {
+		return nil
+	}
+	var names []string
+	for id, j := range w.Jobs {
+		if j.oneCheck() {
+			names = append(names, jobName(id, j))
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // actionsGlob compiles a workflow branch filter: ** crosses "/", * does not.
 func actionsGlob(p string) *regexp.Regexp {
 	q := regexp.QuoteMeta(p)
@@ -192,7 +218,7 @@ func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
 		}
 		for id, j := range w.Jobs {
 			name := jobName(id, j)
-			if j.Uses != "" || j.Strategy.Kind != 0 || strings.Contains(name, "${{") {
+			if !j.oneCheck() {
 				unknown = append(unknown, path+": job "+id+" has a name a static read cannot decide (reusable, matrix or expression)")
 				continue
 			}
