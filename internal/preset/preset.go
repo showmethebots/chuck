@@ -84,10 +84,10 @@ type stack struct {
 	risk []string
 }
 
-// agentRisk is the rules agents read, at any depth, which are risk paths
-// whatever the stack: without them a builder's change to its own rules
-// could merge on a clean review alone.
-var agentRisk = []string{"**/" + AgentsFile, "**/" + ClaudeFile, "**/CLAUDE.local.md"}
+// agentRisk is the rules and tools agents read, at any depth, which are
+// risk paths whatever the stack: without them a builder's change to its own
+// rules could merge on a clean review alone.
+var agentRisk = []string{"**/" + AgentsFile, "**/" + ClaudeFile, "**/CLAUDE.local.md", "**/.claude/**", "**/.mcp.json"}
 
 // inAnyName matches every file and directory with one of the words in its
 // name, in the cases code spells it. Globs are case sensitive.

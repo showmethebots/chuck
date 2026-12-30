@@ -105,7 +105,7 @@
 {{else}}
 {{if .Done}}
 <ul class="done">
-{{range .Done}}<li><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}" class="t">{{.Title}}</a> <span class="age">#{{.Item.Number}} {{.Repo.Name}}, {{.Note}}, {{ago .Since}} ago</span></li>
+{{range .Done}}<li><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}" class="t">{{.Title}}</a> <span class="age">#{{.Item.Number}} {{.Repo.Name}}, {{.Note}}, {{template "when" (ago .Since)}}</span></li>
 {{end}}</ul>
 {{if gt .DoneCount (len .Done)}}<p class="empty">The newest {{len .Done}} of {{.DoneCount}}.</p>{{end}}
 {{else}}
