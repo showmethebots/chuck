@@ -21,6 +21,7 @@ import (
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/powers"
 	"github.com/showmethebots/chuck/internal/warden"
 )
 
@@ -89,6 +90,9 @@ type Engine struct {
 	// their own (wardenproc) since they read a builder's files. Without it
 	// the warden is off.
 	Examine func(context.Context, warden.Input) (warden.Examined, error)
+	// Scan runs the powers check on a change (#196), in a process of its
+	// own the same way. Without it the check runs in chuck's.
+	Scan func(context.Context, powers.Input) (powers.Report, error)
 	// Reviewer and Warden are the warden's model and its settings (#200).
 	// With either nil, RunWarden runs its rules in code alone.
 	Reviewer Reviewer
@@ -142,6 +146,9 @@ func (e *Engine) init() {
 		e.configSHA = map[int64]string{}
 		e.wardenOutside = map[int64]string{}
 		e.doctorChecks = map[int64]doctorCheck{}
+		if e.Scan == nil {
+			e.Scan = func(_ context.Context, in powers.Input) (powers.Report, error) { return powers.Scan(in), nil }
+		}
 		if e.Log == nil {
 			e.Log = slog.New(slog.DiscardHandler)
 		}

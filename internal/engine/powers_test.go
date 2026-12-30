@@ -1,8 +1,12 @@
 package engine
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -207,6 +211,75 @@ func TestPowersSymlinkedManifestIsNamedNotRetried(t *testing.T) {
 	fx.tick()
 	_, r := powersOf(t, fx, 6)
 	if len(r.Findings) != 1 || r.Findings[0].Kind != powers.KindUnread {
+		t.Errorf("%+v", r.Findings)
+	}
+}
+
+// The check runs elsewhere (wardenproc). Trouble there is tried again; one
+// that died of a PR is that PR's report, and ends the tick's scans, which
+// wait for it.
+func TestPowersCheckThatDies(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	for _, n := range []int{6, 7} {
+		fx.seed(memory.KindPR, n, 0, "awaiting-merge")
+		fx.gh.openPR(n, 0)
+		fx.gh.files[n] = []github.File{{Name: fmt.Sprintf("src/%d.ts", n), Status: "added", Patch: "@@ -0,0 +1 @@\n+x"}}
+	}
+	var log bytes.Buffer
+	fx.e.Log = slog.New(slog.NewTextHandler(&log, nil))
+	trouble, calls := true, 0
+	fx.e.Scan = func(_ context.Context, in powers.Input) (powers.Report, error) {
+		calls++
+		if trouble {
+			return powers.Report{}, errors.New("cannot start")
+		}
+		if in.Changes[0].Path == "src/6.ts" {
+			return powers.Unfinished(in, "crashed", "exit status 2: panic: boom"), nil
+		}
+		return powers.Scan(in), nil
+	}
+	has := func(n int) bool {
+		_, ok, _ := fx.store.LatestPowers(fx.ctx, fx.item(memory.KindPR, n).ID)
+		return ok
+	}
+	if fx.tick(); has(6) || has(7) {
+		t.Error("saved a report of a check that never ran")
+	}
+	trouble = false
+	if fx.tick(); !has(6) || has(7) {
+		t.Errorf("6 has a report: %t, 7: %t; want only 6, whose check died", has(6), has(7))
+	}
+	if _, r := powersOf(t, fx, 6); r.Verdict != powers.VerdictNoCharter || len(r.Findings) != 1 || r.Findings[0].Note != "the check crashed on it" {
+		t.Errorf("%+v", r)
+	}
+	calls = 0
+	fx.tick()
+	if fx.tick(); !has(7) || calls != 1 {
+		t.Errorf("7 has a report: %t after %d more calls, want one", has(7), calls)
+	}
+	if n := strings.Count(log.String(), "panic: boom"); n != 1 {
+		t.Errorf("the log says how it died %d times", n)
+	}
+}
+
+// What the manifests hold together is bounded, past which the rest are said
+// not to be read.
+func TestPowersReadsOnlySoMuch(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	fx.seed(memory.KindPR, 6, 0, "awaiting-merge")
+	fx.gh.openPR(6, 0).Base.SHA = "base1"
+	fx.gh.mergeBase, fx.gh.files[6] = "mb1", nil
+	big := []byte("module m\n" + strings.Repeat("// filler\n", 100_000))
+	for i := range 8 {
+		name := fmt.Sprintf("%d/go.mod", i)
+		fx.gh.files[6] = append(fx.gh.files[6], github.File{Name: name, Status: "added", Patch: "@@ -0,0 +1 @@\n+module m"})
+		fx.gh.blobs[name+"@"+head] = github.Blob{SHA: name, Content: big}
+	}
+	fx.tick()
+	_, r := powersOf(t, fx, 6)
+	if len(r.Findings) != 3 || r.Findings[0].Kind != powers.KindUnread { // five are over 4 MB
 		t.Errorf("%+v", r.Findings)
 	}
 }

@@ -97,11 +97,11 @@ import (
 var version = "dev"
 
 func main() {
-	// chuck starts this one itself, with nothing in its environment, so it
-	// comes before .env is read.
-	if len(os.Args) == 2 && os.Args[1] == wardenproc.Command {
-		if err := wardenproc.Main(os.Stdin, os.Stdout); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "%s: %v\n", wardenproc.Command, err)
+	// chuck starts these itself, with nothing in their environment, so they
+	// come before .env is read.
+	if len(os.Args) == 2 && wardenproc.Is(os.Args[1]) {
+		if err := wardenproc.Main(os.Args[1], os.Stdin, os.Stdout); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "%s: %v\n", os.Args[1], err)
 			os.Exit(1)
 		}
 		return
@@ -307,7 +307,7 @@ func newEngine(c *config.Chuck, getenv func(string) string, store *memory.Store,
 	eng := &engine.Engine{
 		Store: store, GitHub: src, Humans: humans, Builders: r.Builders, Log: log,
 		CodeOwner: r.CodeOwner, ChuckAppIDs: chuckAppIDs(r.Apps),
-		Tick: r.Tick.Std(), Retention: r.WebhookRetention.Std(), Examine: wardenproc.Runner{}.Examine,
+		Tick: r.Tick.Std(), Retention: r.WebhookRetention.Std(), Examine: wardenproc.Runner{}.Examine, Scan: wardenproc.Runner{}.Scan,
 	}
 	// The warden (#200) runs either way: with no key its reviewer is off,
 	// and it says so rather than pass anything.

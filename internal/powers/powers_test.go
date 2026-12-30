@@ -882,6 +882,65 @@ func TestScanHoldsOnlySoMany(t *testing.T) {
 	}
 }
 
+// Whatever comes first in the change, the report keeps what the card shows
+// first, and nothing it leaves out is counted twice.
+func TestWhatIsLeftOutIsTheLeast(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("@@ -0,0 +1,2 @@\n")
+	for range 2 {
+		for i := range 5000 {
+			fmt.Fprintf(&b, "+scopes: \"s%d\"\n", i)
+		}
+	}
+	r := Scan(Input{Charter: docket(t), Changes: []Change{
+		{Path: "src/a.ts", Status: "added", Patch: b.String()},
+		{Path: ".github/x", Status: "added", Patch: "+x"},
+		{Path: "migrations/9.sql", Status: "added", Patch: added("DROP TABLE cards;")}}})
+	if f := r.Findings[0]; f.Kind != KindDestructive || len(r.Findings) != MaxFindings {
+		t.Errorf("first of %d is %+v", len(r.Findings), f)
+	}
+	if r.More != 5002-MaxFindings || r.MoreOutside != 5001-MaxFindings {
+		t.Errorf("%d more, %d outside", r.More, r.MoreOutside)
+	}
+
+	// What the charter allows goes last, and one left out that turns up
+	// again as not allowed takes its place.
+	c, err := ParseCharter([]byte("```charter\nversion: 1\nscopes: [ok-0, ok-1]\nhosts: [\"*.good.io\"]\n```\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &scan{charter: c}
+	host := func(i int, never bool) Finding {
+		return Finding{Kind: KindHost, What: fmt.Sprintf("h%d.good.io", i), never: never}
+	}
+	for i := range MaxFindings + 10 {
+		s.add(host(i, false))
+	}
+	if s.more != 10 || s.moreOutside != 0 {
+		t.Fatalf("%d more, %d outside", s.more, s.moreOutside)
+	}
+	for range 2 {
+		s.add(host(MaxFindings+5, true))
+		s.add(host(MaxFindings+5, false))
+		s.add(host(3, true))
+	}
+	s.add(Finding{Kind: KindTrigger, What: "/x"})
+	// The same for one no charter could allow over one this one does not.
+	d := &scan{}
+	for i := range MaxFindings + 10 {
+		d.add(Finding{Kind: KindDependency, What: fmt.Sprintf("d%d", i)})
+	}
+	d.add(Finding{Kind: KindDependency, What: fmt.Sprintf("d%d", MaxFindings+5), never: true})
+	d.add(Finding{Kind: KindDependency, What: "d3", never: true})
+	if f := d.findings(); d.more != 9 || d.moreOutside != 9 || !f[0].never || !f[1].never || f[2].never || len(f) != MaxFindings+1 {
+		t.Errorf("%d more, %d outside, %d kept: %+v", d.more, d.moreOutside, len(f), f[:3])
+	}
+	fs := s.findings()
+	if s.more != 9 || s.moreOutside != 0 || len(fs) != MaxFindings+2 || fs[2].Kind != KindTrigger || !fs[3].Inside || fs[0].Inside || fs[1].Inside {
+		t.Errorf("%d more, %d outside, %d kept: %+v", s.more, s.moreOutside, len(fs), fs[:4])
+	}
+}
+
 // Of what the charter does not allow, the report keeps what nothing could:
 // a person needs to see that a new package is really a fork.
 func TestAForkIsNotHidden(t *testing.T) {

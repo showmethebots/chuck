@@ -197,6 +197,9 @@ func (e *Engine) wardenReview(ctx context.Context, rc *repoCtx, it memory.Item, 
 	if err != nil {
 		return err
 	}
+	if ex.Ended != "" {
+		e.Log.Warn("warden: the rules died", "repo", rc.loop.FullName, "number", it.Number, "head", pr.Head.SHA, "how", ex.Ended)
+	}
 	rep := ex.Report
 	if rep.NeedsReviewer() {
 		if rep, err = e.wardenAsk(ctx, ex, &rec); err != nil {

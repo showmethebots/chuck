@@ -1262,8 +1262,11 @@ saved, and one whose new head leaves the kernel alone shows no report.
    GitHub shows no diff for a kernel file, a test or a runner's settings, or
    there are more than 40 questions or 60 kernel files.
    The rules run in a process of their own (`internal/wardenproc`), which
-   gets the change on its standard input, no environment, 256 MB and two
-   minutes. A change that uses those up is unread, and chuck goes on.
+   gets the change on its standard input, no environment, a user of its own,
+   the lowest priority, 256 MB and two minutes. A change it dies of is
+   unread, the report says in fixed words what happened, chuck's log says
+   the rest, and chuck goes on. The powers check runs the same way, with
+   160 MB and twenty seconds.
    *Ask*: everything code can see but not judge (any workflow or job key
    that changed, a new workflow, action, job, step or trigger, an outsider's
    text or a computed value handed on to where it may run, a loop setting, an
