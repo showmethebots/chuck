@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func docket(t *testing.T) []byte {
@@ -477,6 +478,21 @@ func TestGoModAndRequirements(t *testing.T) {
 	find(t, r, KindDependency, unshown)
 	if len(r.Findings) != 4 {
 		t.Errorf("%+v", r.Findings)
+	}
+}
+
+// The engine's lock is held while a scan runs, so no file a builder writes may
+// make one slow.
+func TestALongFileIsReadOnce(t *testing.T) {
+	const n = 200_000
+	start := time.Now()
+	for _, l := range []string{strings.Repeat(`"\`, n), `"` + strings.Repeat(`\"`, n)} {
+		Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "added", Patch: "@@ -0,0 +1 @@\n+" + l}}})
+	}
+	mod := "replace (\n" + strings.Repeat("a => b\n", n) + ")\n"
+	Scan(Input{Manifests: []Manifest{{Path: "go.mod", Base: []byte("module x\n"), Head: []byte(mod)}}})
+	if d := time.Since(start); d > 20*time.Second {
+		t.Errorf("took %s", d)
 	}
 }
 

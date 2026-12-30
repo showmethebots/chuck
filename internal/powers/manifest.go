@@ -247,8 +247,8 @@ func goModLine(ln string) (toks []string, ok bool) {
 
 // goModules are a go.mod's required modules, and its replaced ones with
 // what each replace says (its versions and target).
-func goModules(b []byte) (req map[string]bool, repl map[string]string, ok bool) {
-	req, repl = map[string]bool{}, map[string]string{}
+func goModules(b []byte) (req map[string]bool, repl map[string][]string, ok bool) {
+	req, repl = map[string]bool{}, map[string][]string{}
 	block := ""
 	for ln := range strings.SplitSeq(string(b), "\n") {
 		t, ok := goModLine(ln)
@@ -279,7 +279,7 @@ func goModules(b []byte) (req map[string]bool, repl map[string]string, ok bool) 
 		case verb == "require":
 			req[t[0]] = true
 		case verb == "replace":
-			repl[t[0]] += strings.Join(t[1:], " ") + "\n"
+			repl[t[0]] = append(repl[t[0]], strings.Join(t[1:], " "))
 		}
 	}
 	return req, repl, true
@@ -299,7 +299,7 @@ func (s *scan) goMod(m Manifest) bool {
 	// A replace, new or pointed somewhere else, swaps a module's code: no
 	// charter entry grants that.
 	for _, mod := range sortedKeys(headRepl) {
-		if headRepl[mod] != baseRepl[mod] {
+		if !slices.Equal(headRepl[mod], baseRepl[mod]) {
 			s.add(Finding{Kind: KindDependency, What: mod, File: m.Path, Note: "replaced with code from elsewhere", never: true})
 		}
 	}

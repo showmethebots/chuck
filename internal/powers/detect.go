@@ -167,7 +167,9 @@ func scopesIn(text string) []string {
 }
 
 var (
-	npmLockToken = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s"{}\[\],:]+`)
+	// A quote that never closes takes the rest of its line: looking for its
+	// end again from each quote after it takes hours on a long line.
+	npmLockToken = regexp.MustCompile(`"(?:[^"\\]|\\.)*"?|[{}\[\],:]|[^\s"{}\[\],:]+`)
 	npmLockName  = regexp.MustCompile(`^(?:.*/)?node_modules/((?:@[^/]+/)?[^/]+)$`)
 	pnpmLockKey  = regexp.MustCompile(`^  ['"]?(/?)((?:@[^/@\s'"]+/)?[^@\s'"/]+)@[^\s'"]*['"]?:\s*$`)
 	pnpmVersion  = regexp.MustCompile(`^\s{0,2}['"]?lockfileVersion['"]?\s*:\s*['"]?([0-9]*)`)
