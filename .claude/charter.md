@@ -205,6 +205,7 @@ kernel:
   - "**/go.work"
   - "**/go.work.sum"
   - "**/vendor/**"
+  - "*.go"
   - "config/**"
   - "deploy/**"
   - "cmd/**"
@@ -236,10 +237,11 @@ list is the code that decides a merge, knows who a person is, holds a secret,
 confines a worker or gates another repo; the page templates, since they hold
 the approve forms and the words a person reads before pressing; and the docs
 that say how chuck is designed or give a person commands to run on production.
-What is left outside is the pages' CSS and images, the other docs, the
-end-to-end tests, migrations that only add, and `go.mod` and `go.sum`, where
-only raising a listed module's version is free (Powers). The way to free more
-is to move display code out of the packages above, not to shorten the list.
+What is left outside is the pages' CSS, images and web manifest, the other
+docs, the end-to-end tests, test data in `internal/testdata`, migrations that
+only add, and `go.mod` and `go.sum`, where only raising a listed module's
+version is free (Powers). The way to free more is to move display code out of
+the packages above, not to shorten the list.
 
 ## Rules
 
