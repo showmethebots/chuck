@@ -112,9 +112,9 @@ this list does not name, it is a decision for Clark.
 - **Sending.** Nothing but GitHub comments and issues. No email, chat, push,
   webhook or payment.
 - **Starting programs.** The daemon starts only itself, as `chuck
-  warden-check`, to read a kernel change with none of chuck's environment and a
-  limit on memory and time, and a local worker in development
-  (`CHUCK_WORKER_LOCAL_BIN`). `chuck repo doctor`, run by a person
+  warden-check` and `chuck powers-check`, to read a change with none of chuck's
+  environment, a user of its own and a limit on memory and time, and a local
+  worker in development (`CHUCK_WORKER_LOCAL_BIN`). `chuck repo doctor`, run by a person
   on their own computer, reads through their `gh`; the daemon makes the same
   checks through its own GitHub client. A worker starts git, the
   repo's `validate.setup` and Claude Code, all confined.

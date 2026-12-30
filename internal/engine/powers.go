@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
@@ -21,6 +22,12 @@ import (
 const (
 	powersScans     = 10
 	powersManifests = 20
+	// powersBytes bounds what those files hold together.
+	powersBytes = 4 << 20
+	// powersTime ends a tick's scans once they have taken this long
+	// together, whatever they answered: the engine waits for them with its
+	// lock held. The next tick goes on.
+	powersTime = 20 * time.Second
 )
 
 // syncPowers scans the open PRs of a repo whose current head has no report
@@ -43,7 +50,7 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 	}
 	scans := 0
 	for _, it := range prs {
-		if scans >= powersScans || ctx.Err() != nil {
+		if scans >= powersScans || e.powersSpent >= powersTime || ctx.Err() != nil {
 			return
 		}
 		pr, err := rc.api.PullRequest(ctx, it.Number)
@@ -70,7 +77,16 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 			continue
 		}
 		in.Charter, in.CharterSHA, in.CharterUnread = ch.content, ch.sha, ch.unread
-		rep := powers.Scan(in)
+		began := e.now()
+		rep, err := e.Scan(ctx, in)
+		e.powersSpent += e.now().Sub(began)
+		if err != nil {
+			e.Log.Warn("powers: scan", "repo", name, "number", it.Number, "err", err.Error())
+			continue
+		}
+		if rep.Ended != "" {
+			e.Log.Warn("powers: the check died", "repo", name, "number", it.Number, "head", pr.Head.SHA, "how", rep.Ended)
+		}
 		b, err := json.Marshal(rep)
 		if err != nil {
 			e.Log.Error("powers: encode report", "item", it.ID, "err", err.Error())
@@ -82,6 +98,9 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 			continue
 		}
 		e.Log.Info("powers: scanned", "repo", name, "number", it.Number, "head", pr.Head.SHA, "verdict", string(rep.Verdict), "findings", len(rep.Findings))
+		if rep.Ended != "" {
+			return // it may have used up its time; the tick has more to do
+		}
 	}
 }
 
@@ -139,14 +158,14 @@ func (e *Engine) powersInput(ctx context.Context, rc *repoCtx, pr github.PR) (po
 	case err != nil:
 		return in, err
 	}
-	read, mergeBase := 0, ""
+	read, size, mergeBase := 0, 0, ""
 	for _, f := range files {
 		in.Changes = append(in.Changes, powers.Change{Path: f.Name, PreviousPath: f.PreviousName, Status: f.Status, Patch: f.Patch, Lines: f.Changes})
 		if !powers.IsManifest(f.Name) {
 			continue
 		}
 		m := powers.Manifest{Path: f.Name}
-		if read++; read > powersManifests || pr.Base.SHA == "" {
+		if read++; read > powersManifests || size > powersBytes || pr.Base.SHA == "" {
 			m.Err = "not read"
 			in.Manifests = append(in.Manifests, m)
 			continue
@@ -173,6 +192,7 @@ func (e *Engine) powersInput(ctx context.Context, rc *repoCtx, pr github.PR) (po
 		case baseNote != "" || headNote != "":
 			m.Err = "not a plain file"
 		}
+		size += len(m.Base) + len(m.Head)
 		in.Manifests = append(in.Manifests, m)
 	}
 	return in, nil

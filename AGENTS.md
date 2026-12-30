@@ -309,7 +309,8 @@ delete it rather than rewrite it.
   (`TestLoopNeverImportsPowers`), and it sets no status, label or comment
   (`TestPowersScanIsShadow`). The package does no I/O
   (`TestPackageImportsNoIO`). A finding's name comes from the PR's files
-  and is shown as text, never as a link. Letting it decide anything is a
+  and is shown as text, never as a link. It runs in a process of its own,
+  as the warden's rules do below. Letting it decide anything is a
   change to the gate, and needs its own issue.
 - **The warden decides nothing and sees no prose (#200).**
   `internal/warden` judges, in shadow, an open loop PR that changes the kernel:
@@ -326,8 +327,10 @@ delete it rather than rewrite it.
   into the kernel is judged as new (`TestArrivals`). It runs in its own
   loop and never takes the engine's lock (`TestWardenHoldsNoLock`). Its
   rules read files a builder wrote, so they run only in a process of their
-  own, with none of chuck's environment and a limit on memory and time
-  (`internal/wardenproc`, `TestAProcessThatDies`). Its key,
+  own, with none of chuck's environment, a user of its own when chuck is
+  root, and a limit on memory and time that the kernel keeps
+  (`internal/wardenproc`, `TestAProcessThatDies`, `TestProcessHoldsLittle`).
+  Its key,
   `OPENAI_API_KEY`, is chuck's own, goes only to `openai.Base` and never
   reaches a worker, and every call is recorded at the most it can cost
   before it is sent, under `warden.monthly_usd`. Letting its verdict decide

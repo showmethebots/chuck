@@ -16,6 +16,9 @@ fi
 export CHUCK_DB_PATH LITESTREAM_REPLICA_URL
 
 mkdir -p "$(dirname "$CHUCK_DB_PATH")"
+# The checks chuck runs as another user (internal/wardenproc) have no business
+# with the database.
+chmod 700 "$(dirname "$CHUCK_DB_PATH")"
 
 # Fresh volume + existing replica: restore. Existing DB or no replica yet:
 # no-op, so first boot and normal restarts both work.

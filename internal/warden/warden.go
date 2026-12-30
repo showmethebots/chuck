@@ -287,6 +287,9 @@ type Examined struct {
 	Request Request
 	// Err says why there is no call: the change does not fit in one.
 	Err string
+	// Ended says how the process the rules ran in died, for chuck's log;
+	// "" when it did not.
+	Ended string `json:"-"`
 }
 
 // Examine runs the rules, and writes the reviewer's call.
@@ -302,13 +305,14 @@ func Examine(in Input) Examined {
 	return ex
 }
 
-// Unfinished is the answer when the rules used up their memory or time on a
-// change: nothing is cleared, and trying again would end the same.
-func Unfinished(in Input) Examined {
+// Unfinished is the answer when the rules' process died on a change: nothing
+// is cleared, and trying again would end the same. why is fixed words that
+// follow "the rules", ended all chuck knows of it.
+func Unfinished(in Input, why, ended string) Examined {
 	r := Report{Version: Version, CharterSHA: in.Powers.CharterSHA, NoCharter: in.Powers.Charter == nil && in.Powers.CharterUnread == "",
 		Verdict: Undecided, Model: ModelSkipped}
-	r.Findings = []Finding{{Level: Unread, Rule: "the rules ran out of memory or time on this change"}}
-	return Examined{Report: r}
+	r.Findings = []Finding{{Level: Unread, Rule: "the rules " + why + " on this change"}}
+	return Examined{Report: r, Ended: ended}
 }
 
 // Check runs the rules in code. Its verdict is Refused when a rule refuses,
