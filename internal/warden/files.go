@@ -175,10 +175,11 @@ var (
 	wholeRunRe = regexp.MustCompile(`\bfunc\s+(TestMain|init)\s*\(|\b\w+\.Exit\s*\(|\bflag\.Set\s*\(|\bprocess\.(exit|exitCode)\b|\b(sys\.exit|os\._exit|pytest\.exit)\s*\(`)
 	// goRunRe is where a TestMain runs the tests, whatever it calls its
 	// testing.M: a change to that line can drop what they said. That is any
-	// Run, once goNoteRe has taken comments out, that is not followed by two
-	// arguments, as a subtest's is, nor read or set as a field.
-	goRunRe  = regexp.MustCompile(`\bRun\s*(\([^,]*$|\([^,()]*\)|[,;)}\]]|//|$)`)
-	goNoteRe = regexp.MustCompile(`^\s*//.*|/\*.*?(\*/|$)`)
+	// Run, once goNoteRe has taken strings and comments out, that is not
+	// followed by two arguments, as a subtest's is, nor read or set as a
+	// field.
+	goRunRe  = regexp.MustCompile(`\bRun\s*(\([^,]*$|\([^,]*,\s*\)|\([^,()]*\)|[,;)}\]]|$)`)
+	goNoteRe = regexp.MustCompile("\"(?:\\\\.|[^\"\\\\])*\"|`[^`]*`|'(?:\\\\.|[^'\\\\])*'|//.*|/\\*.*?(?:\\*/|$)")
 	// runnerRe names files that choose what tests and linters look at.
 	runnerRe = regexp.MustCompile(`(^|/)([^/]*\.config\.[^/]+|[jt]sconfig[^/]*\.json|(GNU)?[Mm]akefile|[^/]*\.mk|[Jj]ustfile|\.justfile|[Tt]askfile\.ya?ml|package\.json|` +
 		`vitest\.workspace\.[^/]+|\.mocharc[^/]*|\.nycrc[^/]*|karma\.conf\.[^/]+|pytest\.ini|\.pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|noxfile\.py|` +
