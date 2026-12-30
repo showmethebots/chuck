@@ -205,6 +205,7 @@ kernel:
   - "**/go.work"
   - "**/go.work.sum"
   - "**/vendor/**"
+  - "*.go"
   - "config/**"
   - "deploy/**"
   - "cmd/**"
@@ -236,10 +237,11 @@ list is the code that decides a merge, knows who a person is, holds a secret,
 confines a worker or gates another repo; the page templates, since they hold
 the approve forms and the words a person reads before pressing; and the docs
 that say how chuck is designed or give a person commands to run on production.
-What is left outside is the pages' CSS and images, the other docs, the
-end-to-end tests, migrations that only add, and `go.mod` and `go.sum`, where
-only raising a listed module's version is free (Powers). The way to free more
-is to move display code out of the packages above, not to shorten the list.
+What is left outside is the pages' CSS, images and web manifest, the other
+docs, the end-to-end tests, test data in `internal/testdata`, migrations that
+only add, and `go.mod` and `go.sum`, where only raising a listed module's
+version is free (Powers). The way to free more is to move display code out of
+the packages above, not to shorten the list.
 
 ## Rules
 
@@ -410,11 +412,10 @@ answer, and then for Clark's change to this file.
 | Where does the warden run once it decides, and who holds its keys? | A key that can clear a gate, in chuck's process or in an app of its own | no issue yet |
 | Does it ever clear the rest of the kernel, the code that decides merges? | A model could then pass a change to the gate itself | no issue yet |
 
-Open work that needs no new power, so only its issue has to be approved: #52
-(GitHub's webhook ranges), #130 (a clean shutdown), #156 (counted findings),
-#176 (an issue waits until those it needs are merged, or are in the same
-roll-up), #184 (release a stuck issue) and #191 (setting up a repo never
-overwrites its own CI or code owner rules).
+Open work that needs no new power, so only its issue has to be approved: #176
+(an issue waits until those it needs are merged, or are in the same roll-up),
+#184 (release a stuck issue) and #191 (setting up a repo never overwrites its
+own CI or code owner rules).
 
 ## Known gaps
 

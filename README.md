@@ -191,7 +191,7 @@ chuck repo add --apply --builder tinker owner/repo
 ```
 
 Then merge the pull request it links: that is the one step left. The org needs
-its one-time setup first (below).
+its one-time setup and its two locks first (below).
 
 With `CHUCK_SETUP_CLIENT_ID` and `CHUCK_SETUP_CLIENT_SECRET` set, it signs a
 repo admin in to `chuck-setup` by device code, prints `chuck repo doctor`'s
@@ -281,6 +281,22 @@ blocks deletion and force push. Rules and required checks you add to it
 stay on a later run. So give the same `--ci-job` each time: a run with
 another name requires both until you remove the old one. Repository admins, and nobody else, may
 merge a pull request past it; `doctor` accepts that one bypass.
+
+`org-setup` does not make two rulesets that chuck also needs: `doctor`
+misses without them, and chuck gives out no work in a repo with a miss
+(#168). Make them once for the org, as an owner:
+
+- **A branch lock** that restricts creations and updates on every branch
+  but the default one and the lanes of the builders your repos name
+  (`refs/heads/builders/<name>/**` and `refs/heads/builders/<name>/**/*`).
+  Two rulesets do too: a lock that leaves out all of `builders/**`, and a
+  second on `builders/**` that leaves out only those lanes. `doctor` then
+  marks one row `review`, which holds nothing.
+  Let org owners bypass it: setting up a repo makes a `chuck-setup` branch as
+  the person who pressed Apply. Never let a builder's App bypass it.
+- **A tag lock** that restricts creations, updates and deletions of every tag.
+
+`chuck repo doctor` names what is still open.
 
 ## Layout
 
