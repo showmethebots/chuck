@@ -49,7 +49,7 @@ var (
 	// lowerRe is a line that may go on from the one before, and andRe one
 	// that does; endedRe is one that ended its sentence, and wholeRe one
 	// that may have.
-	andRe   = regexp.MustCompile(`^[\s>*_(\["']*(?:and|or|plus|then|but|except|until|unless)\b`)
+	andRe   = regexp.MustCompile(`(?i)^[\s>*_(\["']*(?:and|or|plus|then|but|except|until|unless)\b`)
 	lowerRe = regexp.MustCompile(`^[\s>*_(\["']*[\p{Ll}]`)
 	endedRe = regexp.MustCompile(`[.!?][)\]*_"']*$`)
 	wholeRe = regexp.MustCompile(`[.!?;)\]*_"'0-9]$`)
@@ -203,12 +203,12 @@ func under(lines []string, level int, rest string) (more []string, torn bool) {
 			}
 		} else if !runsOn(last) && !opens(l) {
 			lower, whole := level == 0 && lowerRe.MatchString(l), wholeRe.MatchString(last)
-			if endedRe.MatchString(last) || noneRe.MatchString(last) && !andRe.MatchString(l) || blocksNoneRe.MatchString(l) || whole && !lower {
+			if endedRe.MatchString(last) || noneRe.MatchString(last) && !andRe.MatchString(l) || whole && !lower {
 				break
 			}
 			// A new line though the last one stops short, or the same
 			// sentence though that one may have ended.
-			torn = torn || lower == whole && !andRe.MatchString(l) && refRe.MatchString(l)
+			torn = torn || lower == whole && !blocksNoneRe.MatchString(l) && !andRe.MatchString(l) && refRe.MatchString(l)
 		}
 		took, last = i+1, l
 	}
