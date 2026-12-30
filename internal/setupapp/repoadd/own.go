@@ -148,6 +148,9 @@ func (p *Plan) addCodeowners(ctx context.Context, rd doctor.Reader, base string,
 		}
 		if len(k.Odd) > 0 {
 			p.note("GitHub does not say how it reads a # or a backslash in a code owner rule. These stay, with %s added where missing: %s. Check them by hand.", owner, quoted(k.Odd))
+			if slices.ContainsFunc(k.Odd, func(r string) bool { return strings.Contains(r, "#") }) {
+				p.note("chuck's doctor reads a # as the start of a comment, so chuck gives out no work here until no rule has one in its pattern.")
+			}
 		}
 		if len(k.Bare) > 0 {
 			p.note("Code owner rules that name nobody go: %s. Files they covered now follow the rules above them.", quoted(k.Bare))
@@ -204,7 +207,9 @@ func (p *Plan) addLoop(ctx context.Context, rd doctor.Reader, base string, f pre
 		p.note("The repo's %s names the builder %s, which the new one leaves out.", config.LoopFile, quoted(had.Builders))
 	}
 	p.riskGone = slices.DeleteFunc(had.Risk, func(g string) bool {
-		return slices.Contains(has.Risk, g) || slices.Contains(config.AlwaysRisk, g)
+		return slices.Contains(has.Risk, g) || slices.ContainsFunc(config.AlwaysRisk, func(always string) bool {
+			return strings.HasPrefix(g, strings.TrimSuffix(always, "**"))
+		})
 	})
 	if len(p.riskGone) > 0 {
 		p.note("These are risk paths now and would not be: %s. Add them to the extra risk paths to keep them.", quoted(p.riskGone))
