@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
@@ -23,6 +24,10 @@ const (
 	powersManifests = 20
 	// powersBytes bounds what those files hold together.
 	powersBytes = 4 << 20
+	// powersTime ends a tick's scans once they have taken this long
+	// together, whatever they answered: the engine waits for them with its
+	// lock held. The next tick goes on.
+	powersTime = 20 * time.Second
 )
 
 // syncPowers scans the open PRs of a repo whose current head has no report
@@ -45,7 +50,7 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 	}
 	scans := 0
 	for _, it := range prs {
-		if scans >= powersScans || ctx.Err() != nil {
+		if scans >= powersScans || e.powersSpent >= powersTime || ctx.Err() != nil {
 			return
 		}
 		pr, err := rc.api.PullRequest(ctx, it.Number)
@@ -72,7 +77,9 @@ func (e *Engine) syncPowers(ctx context.Context, rc *repoCtx, items []memory.Ite
 			continue
 		}
 		in.Charter, in.CharterSHA, in.CharterUnread = ch.content, ch.sha, ch.unread
+		began := e.now()
 		rep, err := e.Scan(ctx, in)
+		e.powersSpent += e.now().Sub(began)
 		if err != nil {
 			e.Log.Warn("powers: scan", "repo", name, "number", it.Number, "err", err.Error())
 			continue

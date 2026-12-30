@@ -41,14 +41,18 @@ type limits struct {
 	soft   int64
 	// time bounds its life, and its use of the CPU.
 	time time.Duration
+	// nice is its priority: 0 is chuck's own, and at 19, the lowest, chuck's
+	// own work goes first.
+	nice int
 }
 
 // limitsOf holds each command's limits. chuck's Machine has 512 MB for
 // everything, and the two may run at once. The warden's time is a wide
 // bound: the slowest change of the past took under a second. The powers
-// check's is short, since the engine waits for it.
+// check's is short, since the engine waits for it with its lock held, and it
+// keeps chuck's own priority: behind other work, that wait would grow.
 var limitsOf = map[string]limits{
-	WardenCommand: {memory: 256 << 20, soft: 160 << 20, time: 2 * time.Minute},
+	WardenCommand: {memory: 256 << 20, soft: 160 << 20, time: 2 * time.Minute, nice: 19},
 	PowersCommand: {memory: 160 << 20, soft: 80 << 20, time: 20 * time.Second},
 }
 
@@ -58,8 +62,6 @@ const (
 	// ownID is the user and group the process gets when chuck is root.
 	// Nothing else runs as it and it owns no file.
 	ownID = 64205
-	// niceness is the lowest priority: chuck's own work goes first.
-	niceness = 19
 )
 
 // Runner starts the process. Its zero value is chuck's own binary.
@@ -238,8 +240,11 @@ func setLimits(l limits) error {
 	if err := syscall.Setrlimit(syscall.RLIMIT_CPU, &syscall.Rlimit{Cur: sec, Max: sec + 5}); err != nil {
 		return fmt.Errorf("limit time: %w", err)
 	}
+	if l.nice == 0 {
+		return nil // as it is
+	}
 	// Linux keeps a priority for each thread: the group is all of them.
-	if err := syscall.Setpriority(syscall.PRIO_PGRP, 0, niceness); err != nil {
+	if err := syscall.Setpriority(syscall.PRIO_PGRP, 0, l.nice); err != nil {
 		return fmt.Errorf("lower the priority: %w", err)
 	}
 	return nil

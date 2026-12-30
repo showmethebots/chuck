@@ -17,6 +17,7 @@
 //	                                 plan or make an org's one-time gate setup (#114), then exit
 //	chuck warden-check               the warden's rules (#200), which chuck runs in a process of
 //	                                 their own; not for a person
+//	chuck powers-check               the powers check (#196), run the same way
 //
 // Environment, read from the process and then from ./.env if it exists. A
 // variable already set in the process wins over the same one in .env.

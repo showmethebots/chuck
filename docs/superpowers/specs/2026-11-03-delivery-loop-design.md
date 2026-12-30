@@ -1266,7 +1266,9 @@ saved, and one whose new head leaves the kernel alone shows no report.
    the lowest priority, 256 MB and two minutes. A change it dies of is
    unread, the report says in fixed words what happened, chuck's log says
    the rest, and chuck goes on. The powers check runs the same way, with
-   160 MB and twenty seconds.
+   160 MB and twenty seconds, but at chuck's own priority, since the engine
+   waits for it. Once a tick's scans have taken twenty seconds together, the
+   rest wait for the next tick.
    *Ask*: everything code can see but not judge (any workflow or job key
    that changed, a new workflow, action, job, step or trigger, an outsider's
    text or a computed value handed on to where it may run, a loop setting, an

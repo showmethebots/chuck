@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -57,6 +58,9 @@ func TestMain(m *testing.M) {
 			select {}
 		case "child-limits":
 			limit(limitsOf[WardenCommand])
+			answer(fmt.Sprintf("%v", held()))
+		case "child-powers-limits":
+			limit(limitsOf[PowersCommand])
 			answer(fmt.Sprintf("%v", held()))
 		case "child-sleep":
 			time.Sleep(time.Minute)
@@ -261,25 +265,36 @@ func TestAProcessThatDies(t *testing.T) {
 	}
 }
 
-// The process has a user of its own when chuck is root, the lowest priority
-// in every thread, and an end the kernel keeps.
+// The process has a user of its own when chuck is root and an end the kernel
+// keeps. The warden's has the lowest priority in every thread; the powers
+// check, which the engine waits for, keeps chuck's.
 func TestProcessHoldsLittle(t *testing.T) {
-	ex, err := child(t, "child-limits").Examine(t.Context(), warden.Input{})
+	raw, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var h holds
-	if err := json.Unmarshal([]byte(ex.Err), &h); err != nil {
-		t.Fatalf("%v: %+v", err, ex)
-	}
-	if h.CPU != 120 {
-		t.Errorf("CPU limit %d", h.CPU)
-	}
-	if runtime.GOOS == "linux" && (len(h.Nice) < 2 || slices.ContainsFunc(h.Nice, func(n string) bool { return n != "19" })) {
-		t.Errorf("priorities %v", h.Nice)
-	}
-	if os.Geteuid() == 0 && (h.UID != ownID || h.GID != ownID || h.Groups != 0) {
-		t.Errorf("runs as %+v", h)
+	mine := strconv.Itoa(20 - raw) // Linux's call answers 20 less nice
+	for mode, want := range map[string]struct {
+		cpu  uint64
+		nice string
+	}{"child-limits": {120, "19"}, "child-powers-limits": {20, mine}} {
+		ex, err := child(t, mode).Examine(t.Context(), warden.Input{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h holds
+		if err := json.Unmarshal([]byte(ex.Err), &h); err != nil {
+			t.Fatalf("%s: %v: %+v", mode, err, ex)
+		}
+		if h.CPU != want.cpu {
+			t.Errorf("%s: CPU limit %d", mode, h.CPU)
+		}
+		if runtime.GOOS == "linux" && (len(h.Nice) < 2 || slices.ContainsFunc(h.Nice, func(n string) bool { return n != want.nice })) {
+			t.Errorf("%s: priorities %v, want %s", mode, h.Nice, want.nice)
+		}
+		if os.Geteuid() == 0 && (h.UID != ownID || h.GID != ownID || h.Groups != 0) {
+			t.Errorf("%s: runs as %+v", mode, h)
+		}
 	}
 }
 

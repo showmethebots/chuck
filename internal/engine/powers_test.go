@@ -215,6 +215,28 @@ func TestPowersSymlinkedManifestIsNamedNotRetried(t *testing.T) {
 	}
 }
 
+// Scans that answer slowly end the tick's scans too: the engine waits for
+// them. The next tick goes on with the rest.
+func TestSlowPowersScansWaitForTheNextTick(t *testing.T) {
+	fx := newFixture(t)
+	fx.discover()
+	for n := 6; n < 10; n++ {
+		fx.seed(memory.KindPR, n, 0, "awaiting-merge")
+		fx.gh.openPR(n, 0)
+	}
+	calls := 0
+	fx.e.Scan = func(_ context.Context, in powers.Input) (powers.Report, error) {
+		calls++
+		fx.now = fx.now.Add(powersTime * 2 / 3)
+		return powers.Scan(in), nil
+	}
+	for _, want := range []int{2, 4, 4} {
+		if fx.tick(); calls != want {
+			t.Fatalf("%d scans so far; want %d", calls, want)
+		}
+	}
+}
+
 // The check runs elsewhere (wardenproc). Trouble there is tried again; one
 // that died of a PR is that PR's report, and ends the tick's scans, which
 // wait for it.

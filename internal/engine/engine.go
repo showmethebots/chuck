@@ -117,6 +117,8 @@ type Engine struct {
 	doctorChecks map[int64]doctorCheck
 	// sleepFn replaces the wait between builder read retries in tests.
 	sleepFn func(ctx context.Context, d time.Duration) error
+	// powersSpent is how long this tick's powers scans have taken.
+	powersSpent time.Duration
 	// wardenOutside is, by item id, what the warden last read of a PR that
 	// does not touch the kernel. Only WardenOnce uses it, without mu.
 	wardenOutside map[int64]string

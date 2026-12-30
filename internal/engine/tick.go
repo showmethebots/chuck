@@ -20,6 +20,7 @@ func (e *Engine) TickOnce(ctx context.Context) {
 	e.init()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.powersSpent = 0
 	e.discover(ctx)
 	e.processWebhooks(ctx)
 	repos, err := e.Store.Repos(ctx)
