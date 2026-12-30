@@ -223,6 +223,59 @@ func TestRunStopsBackgroundJobs(t *testing.T) {
 	}
 }
 
+// A request still open when the grace ends is cut off, and Run still returns
+// nil: any other exit makes Litestream skip its last sync (#130).
+func TestRunCutsOffARequestAtShutdown(t *testing.T) {
+	out := &syncBuffer{}
+	d := newServer(out)
+	d.grace = 20 * time.Millisecond
+	open, cut := make(chan struct{}), make(chan struct{})
+	d.Webhook = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(open)
+		<-r.Context().Done()
+		close(cut)
+	})
+	jobDone := false
+	d.Background = []func(context.Context){func(ctx context.Context) {
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		jobDone = true
+	}}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx, ln) }()
+	go func() {
+		if res, err := http.Post("http://"+ln.Addr().String()+"/webhooks/github", "application/json", nil); err == nil {
+			_ = res.Body.Close()
+		}
+	}()
+	<-open
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	if !jobDone {
+		t.Error("Run returned before the background job")
+	}
+	select {
+	case <-cut:
+	case <-time.After(2 * time.Second):
+		t.Error("the open request was not cut off")
+	}
+	if !strings.Contains(out.String(), "cut off") {
+		t.Errorf("log: %s", out)
+	}
+}
+
 // A slow client must not hold a request (and its webhook body buffer) open
 // indefinitely: the whole request, body included, has a deadline.
 func TestServerBoundsRequestReadTime(t *testing.T) {

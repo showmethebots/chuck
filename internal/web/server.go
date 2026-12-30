@@ -42,11 +42,19 @@ type Server struct {
 	Background []func(context.Context)
 
 	started time.Time
+	// grace is how long a shutdown waits for open requests; 0 takes
+	// shutdownGrace.
+	grace time.Duration
 }
+
+// shutdownGrace leaves most of fly.toml's kill_timeout to Litestream.
+const shutdownGrace = 5 * time.Second
 
 // Run serves HTTP on ln, runs Background jobs, and logs a heartbeat every
 // Interval until ctx is cancelled. It returns nil on a clean shutdown, after
-// every background job has returned.
+// every background job has returned. Cutting off a request that outlasts the
+// grace is clean too: Litestream skips its last sync when chuck exits non-zero
+// after a signal, and a request cut short loses nothing worth that (#130).
 func (d *Server) Run(ctx context.Context, ln net.Listener) error {
 	d.started = time.Now()
 	srv := d.server()
@@ -79,9 +87,17 @@ func (d *Server) Run(ctx context.Context, ln net.Listener) error {
 	for {
 		select {
 		case <-ctx.Done():
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			grace := d.grace
+			if grace == 0 {
+				grace = shutdownGrace
+			}
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
 			defer cancel()
 			err := srv.Shutdown(shutdownCtx)
+			if errors.Is(err, context.DeadlineExceeded) {
+				d.Log.Warn("requests still open at shutdown were cut off", "after", grace.String())
+				err = srv.Close()
+			}
 			d.Log.Info("daemon stopped")
 			return err
 		case err := <-serveErr:
