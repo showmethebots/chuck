@@ -219,6 +219,9 @@ type Options struct {
 	// OwnCI says the repo keeps CI of its own, so chuck's workflow, and the
 	// test command in it, is not what runs there.
 	OwnCI bool
+	// OtherOwners says the repo's CODEOWNERS names somebody besides
+	// CodeOwner, whose review is then enough for what the rule covers.
+	OtherOwners bool
 }
 
 // File is one file a preset writes.
@@ -326,8 +329,27 @@ func workflow(s stack, o Options) ([]byte, error) {
 		"      - run: " + string(test)), nil
 }
 
+// pinRe is an action at a pinned commit, as chuck writes one.
+var pinRe = regexp.MustCompile(`(uses: [^@\s]+@)[0-9a-f]{40} # v[0-9.]+`)
+
+// KeepPins gives a workflow Files writes the pins old has for the same
+// actions, so a setup never undoes a bump made in the repo.
+func KeepPins(old, data []byte) []byte {
+	pins := map[string][]byte{}
+	for _, m := range pinRe.FindAllSubmatch(old, -1) {
+		pins[string(m[1])] = m[0]
+	}
+	return pinRe.ReplaceAllFunc(data, func(use []byte) []byte {
+		if pin, ok := pins[string(pinRe.FindSubmatch(use)[1])]; ok {
+			return pin
+		}
+		return use
+	})
+}
+
 // WroteCI reports whether data is a workflow Files writes, for whatever
-// stack, test command and branch. Any other one is the repo's own.
+// stack, test command, branch and version of the actions. Any other one is
+// the repo's own.
 func WroteCI(data []byte) bool {
 	s := string(data)
 	var o Options
@@ -338,7 +360,7 @@ func WroteCI(data []byte) bool {
 		return false
 	}
 	for _, st := range stacks {
-		if b, err := workflow(st, o); err == nil && bytes.Equal(b, data) {
+		if b, err := workflow(st, o); err == nil && bytes.Equal(KeepPins(data, b), data) {
 			return true
 		}
 	}

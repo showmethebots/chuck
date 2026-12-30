@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/doctor"
@@ -18,23 +19,55 @@ import (
 
 // What a setup never overwrites (#191): a repo's own CI and code owner rules.
 
+// note adds one line. It can hold names from the repo's own files.
 func (p *Plan) note(format string, args ...any) {
-	p.Notes = append(p.Notes, fmt.Sprintf(format, args...))
+	p.Notes = append(p.Notes, oneLine(fmt.Sprintf(format, args...)))
+}
+
+// visible is s with whatever a terminal would act on, or not show, written
+// out: a repo's own files can hold what would redraw the plan. Line ends and
+// tabs stay.
+func visible(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\n' || r == '\t' || unicode.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteString(strings.Trim(strconv.QuoteRuneToASCII(r), "'"))
+		}
+	}
+	return b.String()
+}
+
+// oneLine is visible for what must stay on one line.
+func oneLine(s string) string {
+	return strings.ReplaceAll(visible(s), "\n", `\n`)
+}
+
+// quoted is names from a repo's own file, each in quotes.
+func quoted(names []string) string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = strconv.Quote(n)
+	}
+	return strings.Join(out, ", ")
 }
 
 // addCI plans chuck's workflow unless the repo has CI of its own under that
 // name, or a job of its own that reports the check chuck's gate waits for.
-// It refuses the gate when the first is there without the second: nothing
-// could ever merge.
+// It refuses the gate when the first is there without the second, so nothing
+// could ever merge, and when the second is one the gate cannot wait for.
 func (p *Plan) addCI(ctx context.Context, rd doctor.Reader, base string, f preset.File) error {
 	old, exists, err := readFile(ctx, rd, base, f.Path, p.Branch)
 	if err != nil {
 		return err
 	}
 	if exists && preset.WroteCI([]byte(old)) {
+		f.Data = preset.KeepPins([]byte(old), f.Data)
 		return p.add(ctx, rd, base, f, false)
 	}
 
+	chuckGate := p.GateAfter == GateChuck
 	var dir []struct {
 		Path string `json:"path"`
 		Type string `json:"type"`
@@ -51,15 +84,22 @@ func (p *Plan) addCI(ctx context.Context, rd doctor.Reader, base string, f prese
 		if err != nil {
 			return err
 		}
-		switch checks := doctor.PullRequestChecks([]byte(content)); {
-		case slices.Contains(checks, preset.CIJob):
+		jobs := doctor.GateJobs([]byte(content), p.Branch, preset.CIJob)
+		for _, why := range jobs {
+			if chuckGate && why != "" {
+				return refuse("chuck's gate waits for a check named %s, but that job in the repo's own %s, which a setup never changes, %s: change it, then plan again", preset.CIJob, oneLine(e.Path), why)
+			}
 			gate = append(gate, e.Path)
-		case len(checks) > 0:
+		}
+		if len(jobs) == 0 && len(doctor.PullRequestChecks([]byte(content))) > 0 {
 			other = append(other, e.Path)
 		}
 	}
+	if chuckGate && len(gate) > 1 {
+		return refuse("chuck's gate waits for a check named %s, and the repo has more than one job by that name (%s): rename all but one, then plan again", preset.CIJob, oneLine(strings.Join(gate, ", ")))
+	}
+	gate = slices.Compact(gate)
 
-	chuckGate := p.GateAfter == GateChuck
 	switch {
 	case len(gate) > 0:
 		p.Kept = append(p.Kept, gate...)
@@ -68,7 +108,7 @@ func (p *Plan) addCI(ctx context.Context, rd doctor.Reader, base string, f prese
 		}
 		p.options.OwnCI = true
 		if chuckGate {
-			p.note("The repo's own CI stays. chuck's gate waits for its job named %s and no other, so whatever must pass before a merge belongs in that job.", preset.CIJob)
+			p.note("The repo's own CI stays. chuck's gate waits for its job named %s and no other, so whatever must pass before a merge has to be a step of that job, or make it fail.", preset.CIJob)
 		}
 	case exists && chuckGate:
 		return refuse("chuck's gate waits for a check named %s, and the repo's own %s, which a setup never replaces, has no job by that name on pull requests: add one that runs what must pass, then plan again", preset.CIJob, f.Path)
@@ -95,15 +135,22 @@ func (p *Plan) addCodeowners(ctx context.Context, rd doctor.Reader, base string,
 			continue
 		}
 		owner := "@" + strings.TrimPrefix(p.options.CodeOwner, "@")
-		k := preset.KeepCodeowners([]byte(old), f.Data)
-		if k.Named {
-			p.note("The repo's own code owner rules stay, each with %s added: a review by %s is then enough for any of them.", owner, owner)
+		k := preset.KeepCodeowners([]byte(old), f.Data, p.riskGone)
+		if len(k.Others) > 0 {
+			p.options.OtherOwners = true
+			p.note("The repo's own code owner rules stay, each with %s added. GitHub asks for one owner's review, so %s alone is enough for any of them, and so is %s for what a rule names them on.", owner, owner, strings.Join(k.Others, " or "))
+		}
+		if len(k.Bare) > 0 {
+			p.note("Code owner rules that name nobody go: %s. Files they covered now follow the rules above them.", quoted(k.Bare))
 		}
 		if k.Freed {
 			p.note("The code owner rule that gives every file to %s goes: with it, chuck could merge nothing.", owner)
 		}
+		if k.Dropped {
+			p.note("The code owner rules that gave %s the paths no longer at risk go too.", owner)
+		}
 		if k.Held {
-			p.note("A code owner rule for every file stays, so every pull request still waits for a person. Take the * rule out to let chuck merge.")
+			p.note("A code owner rule for every file stays, so every pull request still waits for a person. Take it out to let chuck merge.")
 		}
 		if at != f.Path {
 			p.note("GitHub reads %s before %s, so the rules in %s are copied there. The old file then does nothing.", f.Path, at, at)
@@ -118,34 +165,61 @@ func (p *Plan) addCodeowners(ctx context.Context, rd doctor.Reader, base string,
 }
 
 // addLoop plans loop.json, and says what of one the repo has it leaves out:
-// the settings a setup does not know, and the risk paths it was not given.
+// the settings and builders a setup was not given, and the risk paths.
 func (p *Plan) addLoop(ctx context.Context, rd doctor.Reader, base string, f preset.File) error {
 	n := len(p.Files)
 	if err := p.add(ctx, rd, base, f, false); err != nil || len(p.Files) == n {
 		return err
 	}
-	type risk struct {
-		Paths []string `json:"risk_paths"`
+	type lists struct {
+		Builders []string `json:"builders"`
+		Risk     []string `json:"risk_paths"`
 	}
 	var old, now map[string]json.RawMessage
-	var had, has risk
+	var had, has lists
 	_ = json.Unmarshal([]byte(p.Files[n].Old), &old)
 	_ = json.Unmarshal([]byte(p.Files[n].Old), &had)
 	if err := errors.Join(json.Unmarshal(f.Data, &now), json.Unmarshal(f.Data, &has)); err != nil {
 		return err
 	}
-	// Both follow the builder the settings name.
 	delete(old, "builders")
-	delete(old, "labels")
-	maps.DeleteFunc(old, func(k string, _ json.RawMessage) bool { _, ok := now[k]; return ok })
-	if len(old) > 0 {
-		p.note("The repo's %s sets %s, which the new one leaves out.", config.LoopFile, strings.Join(slices.Sorted(maps.Keys(old)), ", "))
+	delete(old, "labels") // follow the builder
+	if gone := missing(old, now); len(gone) > 0 {
+		p.note("The repo's %s sets %s, which the new one leaves out.", config.LoopFile, quoted(gone))
 	}
-	had.Paths = slices.DeleteFunc(had.Paths, func(g string) bool {
-		return slices.Contains(has.Paths, g) || slices.Contains(config.AlwaysRisk, g)
+	had.Builders = slices.DeleteFunc(had.Builders, func(b string) bool { return slices.Contains(has.Builders, b) })
+	if len(had.Builders) > 0 {
+		p.note("The repo's %s names the builder %s, which the new one leaves out.", config.LoopFile, quoted(had.Builders))
+	}
+	p.riskGone = slices.DeleteFunc(had.Risk, func(g string) bool {
+		return slices.Contains(has.Risk, g) || slices.Contains(config.AlwaysRisk, g)
 	})
-	if len(had.Paths) > 0 {
-		p.note("These are risk paths now and would not be: %s. Add them to the extra risk paths to keep them.", strings.Join(had.Paths, ", "))
+	if len(p.riskGone) > 0 {
+		p.note("These are risk paths now and would not be: %s. Add them to the extra risk paths to keep them.", quoted(p.riskGone))
 	}
 	return nil
+}
+
+// missing is the settings of old that now lacks, sorted, with one inside a
+// block both have as block.setting.
+func missing(old, now map[string]json.RawMessage) []string {
+	var gone []string
+	for k, v := range old {
+		in, ok := now[k]
+		if !ok {
+			gone = append(gone, k)
+			continue
+		}
+		var a, b map[string]json.RawMessage
+		if json.Unmarshal(v, &a) != nil || json.Unmarshal(in, &b) != nil {
+			continue
+		}
+		for s := range a {
+			if _, ok := b[s]; !ok {
+				gone = append(gone, k+"."+s)
+			}
+		}
+	}
+	slices.Sort(gone)
+	return gone
 }

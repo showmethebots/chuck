@@ -12,41 +12,84 @@ import (
 func TestKeepCodeowners(t *testing.T) {
 	const chuck, owner = "/.claude/** @clark\n/.github/** @clark\n", "* @clark\n"
 	for name, c := range map[string]struct {
-		old, want, data    string
-		named, freed, held bool
+		old, want, data      string
+		others, bare         string
+		freed, held, dropped bool
 	}{
 		"rules for part of the repo": {
-			"# API\n/api/ @team  # theirs\n\n/docs/\n", chuck,
-			chuck + "# API\n/api/ @team @clark # theirs\n\n/docs/ @clark\n", true, false, false,
+			old: "# API\n/api/ @team  # theirs\n\n/docs/ @Clark @docs\n", want: chuck,
+			data: chuck + "# API\n/api/ @team @clark # theirs\n\n/docs/ @Clark @docs\n", others: "@team @docs",
 		},
 		"a narrower rule over a path chuck holds": {
-			"/.github/workflows/ @ops\n", chuck, chuck + "/.github/workflows/ @ops @clark\n", true, false, false,
+			old: "/.github/workflows/ @ops\n", want: chuck, data: chuck + "/.github/workflows/ @ops @clark\n", others: "@ops",
 		},
 		"the owner's own rule, whatever its case": {
-			"* @Clark\n/api/ @Clark\n", chuck, chuck + "/api/ @Clark\n", false, true, false,
+			old: "* @Clark\n/api/ @Clark\n", want: chuck, data: chuck + "/api/ @Clark\n", freed: true,
 		},
 		"another's rule for every file": {
-			"* @someone\n", chuck, chuck + "* @someone @clark\n", true, false, true,
+			old: "* @someone\n", want: chuck, data: chuck + "* @someone @clark\n", others: "@someone", held: true,
 		},
-		"what an owner gate wrote": {owner, owner, owner, false, false, false},
-		"what a chuck gate wrote":  {chuck, chuck, chuck, false, false, false},
+		"every file, written otherwise": {
+			old: "** @clark\n/** @clark\n/**/* @team @clark\n", want: chuck,
+			data: chuck + "/**/* @team @clark\n", others: "@team", freed: true, held: true,
+		},
+		"rules that name nobody": {
+			old: "* @clark\n/docs/ # anyone\n*\n/a @team\n", want: chuck,
+			data: chuck + "/a @team @clark\n", others: "@team", bare: "/docs/ *", freed: true,
+		},
+		"rules that name nobody, the owner gate": {
+			old: "*\n/docs/\n", want: owner, data: owner, bare: "* /docs/",
+		},
+		// GitHub skips a line whose owner has no @, so chuck's rule for the
+		// same files has to be there too.
+		"rules GitHub cannot read": {
+			old: "/.claude/** clark\n", want: chuck, data: chuck + "/.claude/** clark @clark\n", others: "clark",
+		},
+		"one for every file, the owner gate": {
+			old: "* clark\n", want: owner, data: owner + "* clark @clark\n", others: "clark",
+		},
+		"risk paths that are none now": {
+			old: chuck + "/src/** @clark\n/src/** @team\nsrc/** @clark\n", want: chuck,
+			data: chuck + "/src/** @team @clark\nsrc/** @clark\n", others: "@team", dropped: true,
+		},
+		"what an owner gate wrote": {old: owner, want: owner, data: owner},
+		"what a chuck gate wrote":  {old: chuck, want: chuck, data: chuck},
 		"chuck's gate to the owner's": {
-			chuck, owner, owner + chuck, false, false, false,
+			old: chuck, want: owner, data: owner + chuck,
 		},
 		"an owner gate over another's rules": {
-			"* @someone\n/api/ @team\n", owner, "* @someone @clark\n/api/ @team @clark\n", true, false, false,
+			old: "* @someone\n/api/ @team\n", want: owner, data: owner + "* @someone @clark\n/api/ @team @clark\n", others: "@someone @team",
 		},
 		"Windows line ends, none at the end": {
-			"/a @team\r\n/b @team", chuck, chuck + "/a @team @clark\r\n/b @team @clark", true, false, false,
+			old: "/a @team\r\n/b @team", want: chuck, data: chuck + "/a @team @clark\r\n/b @team @clark", others: "@team",
 		},
-		"an empty file": {"", chuck, chuck, false, false, false},
+		"an empty file": {want: chuck, data: chuck},
 	} {
-		got := KeepCodeowners([]byte(c.old), []byte(c.want))
-		if string(got.Data) != c.data || got.Named != c.named || got.Freed != c.freed || got.Held != c.held {
+		dropped := []string{"src/**"}
+		got := KeepCodeowners([]byte(c.old), []byte(c.want), dropped)
+		if string(got.Data) != c.data || strings.Join(got.Others, " ") != c.others || strings.Join(got.Bare, " ") != c.bare ||
+			got.Freed != c.freed || got.Held != c.held || got.Dropped != c.dropped {
 			t.Errorf("%s: %+v\n%s", name, got, got.Data)
 		}
-		if again := KeepCodeowners(got.Data, []byte(c.want)); string(again.Data) != string(got.Data) || again.Named || again.Freed {
+		if again := KeepCodeowners(got.Data, []byte(c.want), dropped); string(again.Data) != string(got.Data) || again.Bare != nil || again.Freed || again.Dropped {
 			t.Errorf("%s, again: %+v\n%s", name, again, again.Data)
+		}
+	}
+}
+
+func TestAgentFilesNameOtherOwners(t *testing.T) {
+	for _, gate := range []doctor.Gate{doctor.GateChuck, doctor.GateOwner} {
+		for _, others := range []bool{false, true} {
+			o := opts(Go)
+			o.Gate, o.OtherOwners = gate, others
+			fs, err := AgentFiles(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agents, profile := string(fs[0].Data), string(fs[2].Data)
+			if strings.Contains(agents, "another\nowner that") != others || strings.Contains(profile, "waits for a code owner") != others {
+				t.Errorf("%s, others %t:\n%s\n%s", gate, others, agents, profile)
+			}
 		}
 	}
 }
@@ -59,7 +102,7 @@ func TestDoctorPassesOnKeptCodeowners(t *testing.T) {
 		o := opts(Go)
 		o.Gate, o.Risk = gate, []string{"infra/**"}
 		fs := files(t, o)
-		fs[CodeownersFile] = string(KeepCodeowners([]byte(old), []byte(fs[CodeownersFile])).Data)
+		fs[CodeownersFile] = string(KeepCodeowners([]byte(old), []byte(fs[CodeownersFile]), nil).Data)
 		rep := doctor.Run(context.Background(), repo(gate, fs), doctor.Options{
 			Owner: "o", Repo: "r", CodeOwner: "clark", Gate: gate, ChuckAppID: 77, Chuck: &config.Chuck{},
 		})
@@ -85,11 +128,16 @@ func TestWroteCI(t *testing.T) {
 		if !WroteCI([]byte(ci)) {
 			t.Errorf("%s: not known as chuck's:\n%s", s, ci)
 		}
+		// A repo's own bump of a pin is chuck's workflow still, and stays.
+		bumped := strings.Replace(ci, checkout, "actions/checkout@"+strings.Repeat("a", 40)+" # v8", 1)
+		if bumped == ci || !WroteCI([]byte(bumped)) || string(KeepPins([]byte(bumped), []byte(ci))) != bumped {
+			t.Errorf("%s: a bumped pin:\n%s", s, bumped)
+		}
 		for name, other := range map[string]string{
 			"a comment":   "# ours\n" + ci,
 			"another job": ci + "  lint:\n    runs-on: ubuntu-latest\n",
 			"a step":      strings.Replace(ci, "      - run: ", "      - run: make lint\n      - run: ", 1),
-			"a pin":       strings.Replace(ci, "actions/checkout@", "actions/checkout@0", 1),
+			"a tag":       pinRe.ReplaceAllString(ci, "${1}v7"),
 			"nothing":     "",
 		} {
 			if WroteCI([]byte(other)) {

@@ -175,6 +175,9 @@ type Plan struct {
 	// and renders with again.
 	settings Settings
 	options  preset.Options
+	// riskGone is the risk paths the repo's loop.json has and the new one
+	// has not.
+	riskGone []string
 }
 
 // Changes reports whether an apply would change anything.

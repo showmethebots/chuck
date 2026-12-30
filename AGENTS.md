@@ -230,9 +230,11 @@ delete it rather than rewrite it.
   (`TestPushFirstOnlyIntoAnEmptyRepo`). It goes in under `merge-gate`
   `owner`, set before it and changed after it, so the repo always has a gate
   and no org ruleset is touched (`TestRepoNewApply`).
-  A setup never replaces a repo's own CI or drops its code owner rules but
-  `code_owner`'s own `*` under chuck's gate, which the plan says (#191,
-  `TestARepoKeepsItsOwnCI`, `TestKeepCodeowners`).
+  A setup never replaces a repo's own CI, and refuses chuck's gate on a `ci`
+  job that may never report or can pass by being skipped. It drops no code
+  owner rule that names anybody but `code_owner`, and the plan says which go
+  (#191, `TestARepoKeepsItsOwnCI`, `TestNoGateOnCIThatNeverReports`,
+  `TestKeepCodeowners`).
   What an apply reads is saved for, and shown to, only the person whose
   sign-in read it, and a repo it could not read keeps no earlier result
   (`repo_checks`, #140).

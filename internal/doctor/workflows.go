@@ -20,12 +20,14 @@ type workflow struct {
 }
 
 type job struct {
-	Name        string    `yaml:"name"`
-	If          yaml.Node `yaml:"if"`
-	Permissions yaml.Node `yaml:"permissions"`
-	Uses        string    `yaml:"uses"`
-	Strategy    yaml.Node `yaml:"strategy"`
-	Steps       []step    `yaml:"steps"`
+	Name            string    `yaml:"name"`
+	If              yaml.Node `yaml:"if"`
+	Needs           yaml.Node `yaml:"needs"`
+	ContinueOnError yaml.Node `yaml:"continue-on-error"`
+	Permissions     yaml.Node `yaml:"permissions"`
+	Uses            string    `yaml:"uses"`
+	Strategy        yaml.Node `yaml:"strategy"`
+	Steps           []step    `yaml:"steps"`
 }
 
 type step struct {
@@ -37,19 +39,39 @@ type step struct {
 // triggers is the events a workflow runs on, each with its config node.
 func (w *workflow) triggers() map[string]*yaml.Node {
 	out := map[string]*yaml.Node{}
-	switch w.On.Kind {
+	on := aliased(&w.On)
+	switch on.Kind {
 	case yaml.ScalarNode:
-		out[w.On.Value] = nil
+		out[on.Value] = nil
 	case yaml.SequenceNode:
-		for _, n := range w.On.Content {
-			out[n.Value] = nil
+		for _, n := range on.Content {
+			out[aliased(n).Value] = nil
 		}
 	case yaml.MappingNode:
-		for i := 0; i+1 < len(w.On.Content); i += 2 {
-			out[w.On.Content[i].Value] = w.On.Content[i+1]
+		for i := 0; i+1 < len(on.Content); i += 2 {
+			out[on.Content[i].Value] = aliased(on.Content[i+1])
 		}
 	}
 	return out
+}
+
+// aliased is what n stands for when it is a YAML alias, and n otherwise.
+func aliased(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		return n.Alias
+	}
+	return n
+}
+
+// texts is a filter's patterns: GitHub takes one alone as well as a list.
+type texts []string
+
+func (t *texts) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && n.Tag != "!!null" {
+		*t = texts{n.Value}
+		return nil
+	}
+	return n.Decode((*[]string)(t))
 }
 
 // workflows reads and parses every workflow on the default branch. A file
@@ -120,6 +142,59 @@ func PullRequestChecks(data []byte) []string {
 	return names
 }
 
+// GateJobs is one entry for each job of a workflow that reports the check
+// called name on the head of a pull request into branch: why a gate cannot
+// wait for it, or "" when it can. GitHub waits forever for a check whose
+// workflow a filter skipped, and takes a job that was skipped as passed.
+func GateJobs(data []byte, branch, name string) []string {
+	var w workflow
+	if yaml.Unmarshal(data, &w) != nil {
+		return nil
+	}
+	r := &run{}
+	r.repo.DefaultBranch = branch
+	var why string
+	t := w.triggers()
+	if n, ok := t["pull_request"]; ok {
+		switch runs, always := r.pullRuns(n); {
+		case !runs:
+			why = "does not run on pull requests into " + branch
+		case !always:
+			why = "does not run on every pull request (on.pull_request has a filter), and the gate would wait for it forever"
+		}
+	} else {
+		_, reports := t["pull_request_target"]
+		if n, ok := t["push"]; ok && !reports {
+			reports, _ = r.pushOnLanes(n)
+		}
+		if !reports {
+			return nil
+		}
+		why = "does not run on pull_request"
+	}
+	var out []string
+	for id, j := range w.Jobs {
+		if !j.oneCheck() || jobName(id, j) != name {
+			continue
+		}
+		always := j.If.Kind == yaml.ScalarNode && strings.Trim(j.If.Value, "${} ") == "always()"
+		switch {
+		case why != "":
+			out = append(out, why)
+		case j.If.Kind != 0 && !always:
+			out = append(out, "has an if, and GitHub takes a job that was skipped as passed")
+		case j.Needs.Kind != 0 && !always:
+			out = append(out, "is skipped when a job it needs fails, which GitHub takes as passed (it wants if: always(), and to fail then)")
+		case j.ContinueOnError.Kind != 0 && j.ContinueOnError.Value != "false":
+			out = append(out, "has continue-on-error, so it can pass when it fails")
+		default:
+			out = append(out, "")
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // actionsGlob compiles a workflow branch filter: ** crosses "/", * does not.
 func actionsGlob(p string) *regexp.Regexp {
 	q := regexp.QuoteMeta(p)
@@ -149,12 +224,12 @@ func (r *run) pushOnLanes(n *yaml.Node) (runs, partial bool) {
 		return true, false
 	}
 	var cfg struct {
-		Branches       []string `yaml:"branches"`
-		BranchesIgnore []string `yaml:"branches-ignore"`
-		Tags           []string `yaml:"tags"`
-		TagsIgnore     []string `yaml:"tags-ignore"`
-		Paths          []string `yaml:"paths"`
-		PathsIgnore    []string `yaml:"paths-ignore"`
+		Branches       texts `yaml:"branches"`
+		BranchesIgnore texts `yaml:"branches-ignore"`
+		Tags           texts `yaml:"tags"`
+		TagsIgnore     texts `yaml:"tags-ignore"`
+		Paths          texts `yaml:"paths"`
+		PathsIgnore    texts `yaml:"paths-ignore"`
 	}
 	if n.Decode(&cfg) != nil {
 		return true, true
@@ -581,11 +656,11 @@ func (r *run) pullRuns(n *yaml.Node) (runs, always bool) {
 		return true, true
 	}
 	var cfg struct {
-		Branches       []string `yaml:"branches"`
-		BranchesIgnore []string `yaml:"branches-ignore"`
-		Paths          []string `yaml:"paths"`
-		PathsIgnore    []string `yaml:"paths-ignore"`
-		Types          []string `yaml:"types"`
+		Branches       texts `yaml:"branches"`
+		BranchesIgnore texts `yaml:"branches-ignore"`
+		Paths          texts `yaml:"paths"`
+		PathsIgnore    texts `yaml:"paths-ignore"`
+		Types          texts `yaml:"types"`
 	}
 	if n.Decode(&cfg) != nil {
 		return true, false

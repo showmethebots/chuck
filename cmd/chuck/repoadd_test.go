@@ -232,7 +232,7 @@ func TestRepoAddGate(t *testing.T) {
 	}
 
 	r = repoAdd(t, []string{"go.mod"}, "--gate", "owner", "acme/app")
-	if owners := r.planned(t, preset.CodeownersFile); owners != "* @old @cwinters8\n" {
+	if owners := r.planned(t, preset.CodeownersFile); owners != "* @cwinters8\n* @old @cwinters8\n" {
 		t.Errorf("CODEOWNERS %q", owners)
 	}
 	if !strings.Contains(r.stdout, "merge-gate: not set -> owner\n") || r.loop(t).AutoMerge {

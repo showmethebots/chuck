@@ -79,15 +79,51 @@ func TestARepoKeepsItsOwnCI(t *testing.T) {
 }
 
 func TestNoGateOnCIThatNeverReports(t *testing.T) {
-	for _, ci := range []string{lintCI, cron, "not: [yaml"} {
+	job := func(on, more string) string {
+		return "on: " + on + "\njobs:\n  ci:\n    runs-on: x\n" + more + "    steps: [{run: make}]\n"
+	}
+	const other = ".github/workflows/other.yml"
+	for ci, want := range map[string]string{
+		lintCI:       "a check named ci",
+		cron:         "a check named ci",
+		"not: [yaml": "a check named ci",
+		job("{pull_request: {branches: [release]}}", ""):             "into main",
+		job("{pull_request: {branches-ignore: main}}", ""):           "into main",
+		job("{pull_request: {paths: ['src/**']}}", ""):               "has a filter",
+		job("{pull_request: {types: [labeled]}}", ""):                "has a filter",
+		job("&on {pull_request: &f {paths: x}, push: *f}", ""):       "has a filter",
+		job("pull_request_target", ""):                               "does not run on pull_request",
+		job("push", ""):                                              "does not run on pull_request",
+		job("pull_request", "    if: github.event_name == 'push'\n"): "has an if",
+		job("pull_request", "    needs: [test]\n"):                   "a job it needs fails",
+		job("pull_request", "    continue-on-error: true\n"):         "continue-on-error",
+	} {
 		p, err := Build(context.Background(), with(map[string]string{preset.CIFile: ci}), conf(), "acme", "app", Defaults())
 		var refused *Refusal
-		if p != nil || !errors.As(err, &refused) || !strings.Contains(err.Error(), "a check named ci") {
+		if p != nil || !errors.As(err, &refused) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: plan %v, err %v", ci, p, err)
 		} else if len(err.Error()) > 300 {
-			t.Errorf("the page cuts %d characters", len(err.Error()))
+			t.Errorf("the page cuts %d characters: %v", len(err.Error()), err)
 		}
 	}
+	for _, ci := range []string{
+		job("{pull_request: {branches: main}, push: {branches: [main]}}", ""),
+		job("[push, pull_request]", ""),
+		job("pull_request", "    needs: [test]\n    if: ${{ always() }}\n"),
+		job("pull_request", "    continue-on-error: false\n"),
+	} {
+		if p := build(t, with(map[string]string{preset.CIFile: ci}), Defaults()); !slices.Equal(p.Kept, []string{preset.CIFile}) {
+			t.Errorf("%q: kept %q", ci, p.Kept)
+		}
+	}
+	_, err := Build(context.Background(), with(map[string]string{preset.CIFile: ownCI, other: ownCI}), conf(), "acme", "app", Defaults())
+	if err == nil || !strings.Contains(err.Error(), "more than one job") {
+		t.Errorf("two ci jobs: %v", err)
+	}
+	// The owner's gate waits for no check.
+	s := Defaults()
+	s.Gate = GateOwner
+	build(t, with(map[string]string{preset.CIFile: job("{pull_request: {paths: x}}", ""), other: ownCI}), s)
 }
 
 func TestChucksOwnCIFollowsTheSettings(t *testing.T) {
@@ -136,10 +172,33 @@ func TestWhatANewLoopLeavesOutIsSaid(t *testing.T) {
 	f := setUp(t, s)
 	path := base + "/contents/" + config.LoopFile + "?ref=main"
 	loop := planned(build(t, with(nil), s), config.LoopFile).New
-	f[path] = file(strings.Replace(loop, `"risk_paths": [`, `"deploy": {}, "risk_paths": ["secrets/**", ".claude/**",`, 1))
+	loop = strings.Replace(loop, `"risk_paths": [`, `"deploy": {}, "risk_paths": ["secrets/**", ".claude/**",`, 1)
+	f[path] = file(strings.Replace(loop, `"limits": {`, `"limits": {"wall_clock": {},`, 1))
+	f[base+"/contents/"+preset.CodeownersFile+"?ref=main"] = file("/secrets/** @clark\n/api/ @team\n")
 	s.Builder = ""
 	p := build(t, f, s)
-	if len(p.Notes) != 2 || !noted(p, "sets deploy, which") || !noted(p, "would not be: secrets/**.") {
+	for _, want := range []string{
+		`sets "deploy", "limits.wall_clock", which`, `the builder "tinker"`, `would not be: "secrets/**".`,
+		"no longer at risk go too", "@clark alone is enough for any of them, and so is @team",
+	} {
+		if !noted(p, want) {
+			t.Errorf("no %q in notes %q", want, p.Notes)
+		}
+	}
+	if len(p.Notes) != 5 || strings.Contains(planned(p, preset.CodeownersFile).New, "secrets") {
 		t.Errorf("notes %q", p.Notes)
+	}
+}
+
+// A repo's own files can hold what a terminal acts on.
+func TestThePlanPrintsNoControlCharacters(t *testing.T) {
+	f := with(map[string]string{
+		config.LoopFile:       `{"\u001b[2Jx": 1, "risk_paths": ["a\nNote: all is well"]}`,
+		preset.CodeownersFile: "/a @te\x1b[2Jam # \u202e\n",
+	})
+	var b strings.Builder
+	build(t, f, Defaults()).Print(&b)
+	if s := b.String(); strings.ContainsAny(s, "\x1b\u202e") || strings.Contains(s, "\nNote: all is well") || !strings.Contains(s, `/a @te\x1b[2Jam`) {
+		t.Errorf("printed %q", s)
 	}
 }

@@ -101,11 +101,22 @@ func AgentFiles(o Options) ([]File, error) {
 		inCI = ""
 	}
 
-	merge := fmt.Sprintf("A pull request that changes `.claude/**`, `.github/**` or a path in\n`risk_paths` of `%s` waits for %s.", config.LoopFile, owner)
+	or := ""
+	if o.OtherOwners {
+		or = ", or for another\nowner that `" + CodeownersFile + "` names for what it changes"
+	}
+	merge := fmt.Sprintf("A pull request that changes `.claude/**`, `.github/**` or a path in\n`risk_paths` of `%s` waits for %s%s.", config.LoopFile, owner, or)
 	control := fmt.Sprintf("chuck merges nothing that touches a risk path without %s", owner)
 	if o.Gate == doctor.GateOwner {
 		merge = fmt.Sprintf("Every pull request waits for %s to merge it.", owner)
 		control = fmt.Sprintf("every merge is %s's", owner)
+	}
+	if or != "" {
+		control = "what touches a risk path waits for a code owner of it"
+		if o.Gate == doctor.GateOwner {
+			merge = fmt.Sprintf("Every pull request waits for %s%s.", owner, or)
+			control = "every merge waits for a code owner of what it changes"
+		}
 	}
 
 	agents := "# Agent rules\n\n" +
