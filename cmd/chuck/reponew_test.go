@@ -72,7 +72,7 @@ func TestRepoNew(t *testing.T) {
 		r.wants(t, "  "+s.Path+" (new file)\n")
 	}
 	// What the repo is told of itself is true of a new one.
-	r.wants(t, "`chuck repo new` wrote", "`acme/app`, private.")
+	r.wants(t, "chuck's setup wrote", "`acme/app`, private.")
 
 	owners, l := r.planned(t, preset.CodeownersFile), r.loop(t)
 	for _, p := range append([]string{".claude/**", ".github/**"}, l.RiskPaths...) {

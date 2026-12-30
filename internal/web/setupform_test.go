@@ -53,6 +53,8 @@ func newSetupFormFixture(t *testing.T) *setupFormFixture {
 			_, _ = w.Write([]byte(`{"default_branch":"main","allow_auto_merge":false,"owner":{"type":"User"}}`))
 		case r.URL.Path == "/repos/acme/app":
 			_, _ = w.Write([]byte(`{"default_branch":"main","allow_auto_merge":false,"owner":{"type":"Organization"}}`))
+		case r.URL.Path == "/repos/acme/app/commits":
+			_, _ = w.Write([]byte(`[{"sha":"c0"}]`))
 		case r.URL.Path == "/repos/acme/app/properties/values", r.URL.Path == "/repos/acme/app/labels":
 			_, _ = w.Write([]byte(`[]`))
 		case r.URL.Path == "/repos/acme/app/contents/.github/CODEOWNERS":

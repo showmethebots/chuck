@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/doctor"
 	"github.com/showmethebots/chuck/internal/memory"
 	"github.com/showmethebots/chuck/internal/setupapp"
@@ -22,7 +24,7 @@ import (
 )
 
 // setupAPI is GitHub as the chuck-setup sign-in reads it: one installation
-// with two repos. Every other read is a 404.
+// with two repos, one with a CODEOWNERS. Every other read is a 404.
 type setupAPI struct {
 	mu sync.Mutex
 	// fail answers a path holding the key with the status.
@@ -54,6 +56,8 @@ func (s *setupAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}}
 	case p == "/repos/acme/app" || p == "/repos/acme/<b>new</b>":
 		out = map[string]any{"default_branch": "main", "owner": org}
+	case p == "/repos/acme/app/contents/.github/CODEOWNERS":
+		out = map[string]string{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("* @acme/platform\n"))}
 	case p == "/repos/acme/app/properties/values":
 		out = []any{map[string]any{"property_name": "merge-gate", "value": "chuck"}}
 	case strings.HasSuffix(p, "/properties/values"):
@@ -216,6 +220,7 @@ func TestFinishedRefreshDropsAReposNoLongerSeen(t *testing.T) {
 // The button's whole trip: press, sign in (or cancel) at GitHub, come back.
 func TestRefreshButton(t *testing.T) {
 	f, _ := newActionsFixture(t)
+	f.pages.Survey.Chuck = &config.Chuck{CodeOwner: "acme/platform"}
 	api := &setupAPI{}
 	github, err := url.Parse(f.auth.APIURL)
 	if err != nil {
@@ -281,6 +286,8 @@ func TestRefreshButton(t *testing.T) {
 	if body := f.get("/repos").Body.String(); !strings.Contains(body, `href="/repos/acme/app/doctor"`) {
 		t.Errorf("no result after Refresh: %s", body)
 	}
+	// Doctor held it to the config's code_owner, not to who pressed.
+	wants(t, f.get("/repos/acme/app/doctor").Body.String(), "each naming @acme/platform")
 	f.gh.mu.Lock()
 	defer f.gh.mu.Unlock()
 	if !slices.Equal(f.gh.revoked, []string{"user-code-r"}) {

@@ -27,7 +27,7 @@ const (
 	fieldFinish = "finish"
 )
 
-// Why a repo to create is there already (shownPlan.Taken).
+// What the repo a plan was asked for holds (shownPlan.Taken).
 const (
 	takenEmpty   = "empty"
 	takenCommits = "commits"

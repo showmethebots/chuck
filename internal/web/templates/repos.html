@@ -24,7 +24,7 @@
 <tr{{if or .Escalations .Unstaffed}} class="attention"{{end}}>
   <td>{{if .Known}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">{{.Repo.Owner}}/{{.Repo.Name}}</a>{{else}}{{.Repo.Owner}}/{{.Repo.Name}}{{end}}</td>
   <td>{{if not .Known}}not in chuck{{else if .Repo.Enabled}}enabled{{else}}read-only{{end}}</td>
-  <td>{{if not .Known}}—{{else if .Repo.ConfigSHA}}<span class="mono">{{short .Repo.ConfigSHA}}</span>, read {{ago .Repo.ConfigReadAt}} ago{{else}}never read{{end}}</td>
+  <td>{{if not .Known}}—{{else if .Repo.ConfigSHA}}<span class="mono">{{short .Repo.ConfigSHA}}</span>, read {{template "when" (ago .Repo.ConfigReadAt)}}{{else}}never read{{end}}</td>
   <td>{{or .Check.Gate "—"}}</td><td>{{or .Check.Builder "—"}}</td>
   <td>{{if not .Check.Result}}not checked yet{{else if eq .Check.Result "unread"}}could not be read, tried {{template "when" (ago .Check.CheckedAt)}}{{else}}<a href="/repos/{{.Repo.Owner}}/{{.Repo.Name}}/doctor">{{.Check.Result}}</a>, read {{template "when" (ago .Check.CheckedAt)}}{{end}}</td>
   <td>{{if .Check.SetUp}}—{{else}}<a href="/repos/{{.Repo.Owner}}/{{.Repo.Name}}/setup">Set up</a>{{end}}</td>

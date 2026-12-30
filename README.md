@@ -117,7 +117,8 @@ the two forms' Show plan and those commands without `--apply` only read.
 reads every repo it can see for you, and revokes the sign-in. Each repo shows
 its `merge-gate` value, the builders its `loop.json` names and
 `chuck repo doctor`'s overall result, with doctor's full table one click away;
-CODEOWNERS is held to your login. The page shows what the last Refresh saved,
+CODEOWNERS is held to `code_owner` in `config/chuck.yaml`, which is what a
+setup writes, whoever presses. The page shows what the last Refresh saved,
 to you alone, and reads nothing from GitHub until you press it again. A repo
 that could not be read shows no result. Doctor's secrets check needs the
 App's `actions`, `environments` and `secrets` read permissions; an App created

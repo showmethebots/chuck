@@ -3,13 +3,14 @@
 <h1>Plan for {{.Owner}}/{{.Name}}</h1>
 {{if .Shown.NotRevoked}}{{template "notrevoked"}}{{end}}
 {{if eq .Shown.Taken "commits"}}<p class="notice">{{.Owner}}/{{.Name}} already exists and has commits. Nothing was changed.</p>
-<p>Choose another name, or <a href="/repos/{{.Owner}}/{{.Name}}/setup">set that repo up</a> as it is.</p>
+<p>Choose another name, or set that repo up as it is, with these settings.</p>
+<form class="act" method="post" action="/repos/{{.Owner}}/{{.Name}}/setup">
+{{template "setupagain" .}}
+<button type="submit">Plan setting it up</button>
+</form>
 {{else if eq .Shown.Taken "empty"}}<p class="notice">{{.Owner}}/{{.Name}} already exists, {{.F.Visibility}}, with no commits. Nothing was changed.</p>
 <p>Choose another name. If a creation that stopped part way left it, you can finish it instead.</p>
-<form class="act" method="post" action="/repos/new">
-{{template "createagain" .}}<input type="hidden" name="finish" value="1">
-<button type="submit">Plan finishing it</button>
-</form>
+{{template "finishempty" .}}
 {{else if not .Plan}}<p class="notice">{{.Shown.Why}} There is no plan.</p>
 {{else}}
 {{if .Superseded}}<p class="notice">Nothing was created: a newer plan replaced the one you pressed Create on. Read this one.</p>{{end}}

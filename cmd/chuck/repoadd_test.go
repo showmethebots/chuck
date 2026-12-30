@@ -42,6 +42,8 @@ func repoAdd(t *testing.T, root []string, args ...string) addRun {
 			return
 		case root != nil && p == "/repos/acme/app":
 			body = map[string]any{"default_branch": "main", "allow_auto_merge": false, "owner": map[string]any{"type": "Organization"}}
+		case root != nil && p == "/repos/acme/app/commits":
+			body = []map[string]any{{"sha": "c0"}}
 		case root != nil && p == "/repos/acme/app/contents":
 			list := []map[string]any{}
 			for _, n := range root {

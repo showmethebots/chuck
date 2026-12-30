@@ -30,11 +30,20 @@ var errRefreshUnfinished = errors.New("the refresh did not finish: GitHub could 
 // canRefresh reports whether the Refresh button works.
 func (p *Pages) canRefresh() bool { return p.auth != nil && p.auth.Setup != nil }
 
+// survey is p.Survey, held to the config's code_owner: it is what a setup
+// writes, and what the server holds a repo to before it assigns work.
+func (p *Pages) survey() doctor.SurveyOptions {
+	opt := p.Survey
+	if opt.Chuck != nil {
+		opt.CodeOwner = opt.Chuck.CodeOwner
+	}
+	return opt
+}
+
 // refreshRepos is the Refresh button.
 func (p *Pages) refreshRepos(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r.Context())
-	opt := p.Survey
-	opt.CodeOwner = sess.Login
+	opt := p.survey()
 	userID := sess.UserID
 	// The apply and the answer to it run one after the other, in the
 	// callback's goroutine.
