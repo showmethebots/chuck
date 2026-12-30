@@ -246,7 +246,10 @@ alone. Its Apply (#142) is one that writes: labels, Allow auto-merge,
 The POST only names the held plan, so no browser text reaches a write, and
 `repoadd.Apply` reads the repo again and writes nothing unless it gives that
 same plan. `chuck repo add --apply` (#149) makes the same writes through it,
-from a terminal, as whoever finished its device sign-in.
+from a terminal, as whoever finished its device sign-in. `chuck repo new
+--apply` (#145) does too, through `repoadd.ApplyNew`: it creates a repo in an
+org whose `merge-gate` property is set up, and pushes its one seed commit to
+`main` over git's HTTP protocol, only while the repo has no ref.
 `cmd/chuck` mounts none of it unless the engine was built, so
 every `${VAR}` outside `setup_app`, the OAuth client pair included, resolved.
 

@@ -50,6 +50,8 @@ type Result struct {
 	// PR is the setup pull request's address, "" when the plan needs none
 	// or the apply did not get that far.
 	PR string
+	// Seeded says a new repo's first commit is in (ApplyNew).
+	Seeded bool
 	// Unchanged says the apply only found the pull request open already,
 	// holding these files. Updated says it was open and its branch moved.
 	Unchanged, Updated bool
@@ -67,6 +69,15 @@ type applier struct {
 	// found says the pull request was open already, moved that its branch
 	// was written.
 	found, moved bool
+	// new pushes the first commit of a repo being created, and seeded says
+	// it is in.
+	new    Creator
+	seeded bool
+}
+
+type step struct {
+	name string
+	run  func(context.Context) error
 }
 
 // Apply makes the changes shown names, as the person behind rd and w. It
@@ -81,19 +92,8 @@ func Apply(ctx context.Context, rd doctor.Reader, w Writer, c *config.Chuck, sho
 	if !reflect.DeepEqual(now, shown) {
 		return Result{}, ErrChanged
 	}
-	a := &applier{
-		rd: rd, w: w, plan: now,
-		base: "/repos/" + url.PathEscape(now.Owner) + "/" + url.PathEscape(now.Repo),
-		ids:  map[string]int64{},
-	}
-	for name, id := range now.options.Labels {
-		a.ids[name] = id
-	}
+	a := newApplier(rd, w, now)
 
-	type step struct {
-		name string
-		run  func(context.Context) error
-	}
 	var steps []step
 	if n := len(now.Labels); n > 0 {
 		steps = append(steps, step{fmt.Sprintf("Make %d %s", n, plural(n, "label")), a.makeLabels})
@@ -104,13 +104,34 @@ func Apply(ctx context.Context, rd doctor.Reader, w Writer, c *config.Chuck, sho
 		steps = append(steps, step{"Turn on Allow auto-merge", a.allowAutoMerge})
 	}
 	if now.GateBefore != now.GateAfter {
-		steps = append(steps, step{"Set merge-gate to " + now.GateAfter, a.setGate})
+		steps = append(steps, step{"Set merge-gate to " + now.GateAfter, a.setGate(now.GateAfter)})
 	}
 	if len(now.Files) > 0 || len(now.Pins) > 0 {
 		steps = append(steps, step{"Open the setup pull request", a.openPR})
 	}
 
 	var out Result
+	out.Steps, err = runSteps(ctx, steps, func(Step) {})
+	out.PR = a.pr
+	out.Unchanged = err == nil && len(steps) == 1 && a.found && !a.moved
+	out.Updated = err == nil && a.found && a.moved
+	return out, err
+}
+
+func newApplier(rd doctor.Reader, w Writer, plan *Plan) *applier {
+	a := &applier{
+		rd: rd, w: w, plan: plan,
+		base: "/repos/" + url.PathEscape(plan.Owner) + "/" + url.PathEscape(plan.Repo),
+		ids:  map[string]int64{},
+	}
+	for name, id := range plan.options.Labels {
+		a.ids[name] = id
+	}
+	return a
+}
+
+// runSteps runs steps until one fails, and calls said with how each ended.
+func runSteps(ctx context.Context, steps []step, said func(Step)) (out []Step, err error) {
 	for _, s := range steps {
 		st := Step{Name: s.name, State: StepNotRun}
 		if err == nil {
@@ -119,11 +140,9 @@ func Apply(ctx context.Context, rd doctor.Reader, w Writer, c *config.Chuck, sho
 				st.State, st.Why = StepFailed, err.Error()
 			}
 		}
-		out.Steps = append(out.Steps, st)
+		out = append(out, st)
+		said(st)
 	}
-	out.PR = a.pr
-	out.Unchanged = err == nil && len(steps) == 1 && a.found && !a.moved
-	out.Updated = err == nil && a.found && a.moved
 	return out, err
 }
 
@@ -140,6 +159,12 @@ func (a *applier) makeLabels(ctx context.Context) error {
 			ID int64 `json:"id"`
 		}
 		err := a.w.Do(ctx, http.MethodPost, a.base+"/labels", map[string]string{"name": name}, &made)
+		// An org can give every new repo labels of its own.
+		if statusOf(err) == http.StatusUnprocessableEntity {
+			if e := a.w.Do(ctx, http.MethodGet, a.base+"/labels/"+url.PathEscape(name), nil, &made); e == nil {
+				err = nil
+			}
+		}
 		if err == nil && made.ID <= 0 && slices.Contains(a.plan.Pins, name) {
 			err = errors.New("GitHub gave no id")
 		}
@@ -168,13 +193,26 @@ func (a *applier) allowAutoMerge(ctx context.Context) error {
 	return nil
 }
 
-func (a *applier) setGate(ctx context.Context) error {
+func (a *applier) setGate(gate string) func(context.Context) error {
+	return func(ctx context.Context) error { return a.putGate(ctx, gate) }
+}
+
+func (a *applier) putGate(ctx context.Context, gate string) error {
 	type value struct {
 		Name  string `json:"property_name"`
 		Value string `json:"value"`
 	}
 	return a.w.Do(ctx, http.MethodPatch, a.base+"/properties/values",
-		map[string][]value{"properties": {{"merge-gate", a.plan.GateAfter}}}, nil)
+		map[string][]value{"properties": {{"merge-gate", gate}}}, nil)
+}
+
+// statusOf is the status GitHub refused a call with, or 0.
+func statusOf(err error) int {
+	var s interface{ HTTPStatus() int }
+	if errors.As(err, &s) {
+		return s.HTTPStatus()
+	}
+	return 0
 }
 
 // files is what the pull request holds: the plan's files, with the ids of
@@ -212,8 +250,7 @@ func (a *applier) ref(ctx context.Context, branch string) (string, error) {
 		} `json:"object"`
 	}
 	err := a.w.Do(ctx, http.MethodGet, a.base+"/git/ref/heads/"+escapeRef(branch), nil, &r)
-	var status interface{ HTTPStatus() int }
-	if errors.As(err, &status) && status.HTTPStatus() == http.StatusNotFound {
+	if statusOf(err) == http.StatusNotFound {
 		return "", nil
 	}
 	if err == nil && r.Object.SHA == "" {

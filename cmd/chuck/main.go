@@ -11,7 +11,7 @@
 //	                                 read a repo and say whether it is ready for chuck (#96), then exit
 //	chuck repo add [--apply] [flags] owner/repo
 //	                                 plan or make a repo's setup for chuck (#115), then exit
-//	chuck repo new [flags] owner/name
+//	chuck repo new [--apply] [flags] owner/name
 //	                                 plan a new repo set up for chuck, creating nothing (#144), then exit
 //	chuck repo org-setup [--apply] org
 //	                                 plan or make an org's one-time gate setup (#114), then exit

@@ -93,6 +93,10 @@ func settingFlags(fs *flag.FlagSet, stackDefault string) func() repoadd.Settings
 	}
 }
 
+func appIDFlag(fs *flag.FlagSet) *int64 {
+	return fs.Int64("chuck-app-id", 0, "id of chuck's App, for doctor (default: from config/chuck.yaml, resolved from the environment)")
+}
+
 // badFlags prints every problem under its flag, and whether there was one.
 func badFlags(stderr io.Writer, cmd string, problems repoadd.Problems) bool {
 	for _, f := range addFlags {
@@ -109,7 +113,7 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 	fs.Usage = func() { _, _ = fmt.Fprint(stderr, repoAddUsage); fs.PrintDefaults() }
 	settings := settingFlags(fs, "guessed from the repo's files")
 	apply := fs.Bool("apply", false, "make the changes and open the setup pull request")
-	appID := fs.Int64("chuck-app-id", 0, "id of chuck's App, for doctor (default: from config/chuck.yaml, resolved from the environment)")
+	appID := appIDFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -196,6 +200,10 @@ func runRepoAdd(ctx context.Context, args []string, getenv func(string) string, 
 	return fail("%v", err)
 }
 
+func printStep(w io.Writer, st repoadd.Step) {
+	_, _ = fmt.Fprintf(w, "  %-7s  %s\n", st.State, st.Name)
+}
+
 // printApplied says how far an apply got, and ends with the setup pull
 // request.
 func printApplied(w io.Writer, res repoadd.Result, done bool) {
@@ -207,7 +215,7 @@ func printApplied(w io.Writer, res repoadd.Result, done bool) {
 	default:
 		_, _ = fmt.Fprintln(w, "Applied:")
 		for _, st := range res.Steps {
-			_, _ = fmt.Fprintf(w, "  %-7s  %s\n", st.State, st.Name)
+			printStep(w, st)
 		}
 	}
 	if res.Updated {

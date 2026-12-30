@@ -1,11 +1,10 @@
 // Package repoadd plans and applies the setup of an existing repo for chuck
-// (#115), and plans that of a new one (#144): the one engine behind the
-// dashboard's Set up form (#141, #142), `chuck repo add` and `chuck repo
-// new`. The settings, their defaults and their validation live
-// here only.
+// (#115) and the creation of a new one (#144, #145): the one engine behind
+// the dashboard's Set up form (#141, #142), `chuck repo add` and `chuck repo
+// new`. The settings, their defaults and their validation live here only.
 //
 // A plan reads GitHub through a doctor.Reader, which can only GET, so
-// planning cannot change anything. Only Apply takes a Writer.
+// planning cannot change anything. Only Apply and ApplyNew take a Writer.
 package repoadd
 
 import (

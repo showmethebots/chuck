@@ -50,6 +50,9 @@ func (p *Plan) Print(w io.Writer) {
 	} else {
 		say("merge-gate: %s -> %s", before, p.GateAfter)
 	}
+	if p.New && p.GateAfter != GateOwner {
+		say("  (%s until the seed commit is in: chuck's gate needs checks, which no first commit has)", GateOwner)
+	}
 	if len(p.Kept) > 0 {
 		say("Kept as the repo has them: %s", strings.Join(p.Kept, ", "))
 	}

@@ -222,7 +222,12 @@ delete it rather than rewrite it.
   (`TestSetupApplyOfAChangedRepo`). `chuck repo add --apply` (#149) makes the
   plan it printed through that same call, in the one device sign-in. An apply
   commits only to `repoadd.HeadBranch`,
-  never the default branch, and never forces a ref.
+  never the default branch, and never forces a ref. The one exception is a
+  new repo's seed commit (`chuck repo new --apply`, #145): `PushFirst` can
+  only create a branch, in a repo that has no ref
+  (`TestPushFirstOnlyIntoAnEmptyRepo`). It goes in under `merge-gate`
+  `owner`, set before it and changed after it, so the repo always has a gate
+  and no org ruleset is touched (`TestRepoNewApply`).
   What an apply reads is saved for, and shown to, only the person whose
   sign-in read it, and a repo it could not read keeps no earlier result
   (`repo_checks`, #140).
