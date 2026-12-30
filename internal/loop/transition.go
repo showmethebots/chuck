@@ -220,10 +220,16 @@ func (t *txn) dependsHold(r Item) string {
 	if d.Unread != "" {
 		return "not assigned: " + d.Unread
 	}
+	own := 0
 	for _, n := range d.Issues {
-		if !slices.Contains(t.f.DependsClosed, n) {
+		if slices.Contains(t.f.OwnPlans, OwnPlan{Issue: r.Number, Plan: n}) {
+			own++
+		} else if !slices.Contains(t.f.DependsClosed, n) {
 			return fmt.Sprintf("not assigned: waits for #%d", n)
 		}
+	}
+	if own > 0 && own == len(d.Issues) {
+		return "not assigned: " + OnlyOwnPlan
 	}
 	return ""
 }

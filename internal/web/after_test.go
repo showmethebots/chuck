@@ -64,3 +64,31 @@ func TestDashboardSaysWhatAnIssueWaitsFor(t *testing.T) {
 		t.Error("the issue's page does not say why it is held")
 	}
 }
+
+// A plan never holds a part of it, so the part does not say it waits for it.
+func TestAPartDoesNotSayItWaitsForItsPlan(t *testing.T) {
+	f := newPagesFixture(t)
+	f.seed()
+	f.approach(false) // #30, split into #33, #31 and #32
+	ctx := context.Background()
+	it, err := f.store.ItemByNumber(ctx, f.repoID("demos"), memory.KindIssue, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]string{
+		"Depends on: the first part of #30 (#31)": `<dt>Waits for</dt><dd><a href="https://github.com/showmethebots/demos/issues/31">#31</a> to be closed on GitHub`,
+		"Depends on: #30":                         "<dt>Waits for</dt><dd>a person: its &#34;Depends on&#34; names only the plan it is part of",
+	} {
+		for _, ch := range []memory.Change{
+			{ItemID: it.ID, From: "ready", To: "awaiting-approval", InputKind: "dashboard", Actor: "cwinters8"},
+			{ItemID: it.ID, From: "awaiting-approval", To: "ready", Criteria: &body, InputKind: "dashboard", Actor: "cwinters8"},
+		} {
+			if _, err := f.store.Commit(ctx, f.clock(), ch); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if page := f.get("/r/showmethebots/demos/i/32").Body.String(); !strings.Contains(page, want) {
+			t.Errorf("%q: the page lacks %s", body, want)
+		}
+	}
+}

@@ -106,10 +106,11 @@ delete it rather than rewrite it.
 - **An issue that depends on another waits for it (#176).** `loop.startNext`
   gives out a ready issue only when GitHub says every issue its approved
   body names under `Depends on` is closed, or is a plan whose every part is
-  (`Facts.DependsClosed`). One that is open or was not read, or words
-  `loop.DependsOn` cannot read an issue from (`Depends.Unread`), hold that
-  issue alone, and the next ready one is looked at. The body is
-  `items.criteria`, never the live issue.
+  (`Facts.DependsClosed`). A plan the issue is itself part of
+  (`Facts.OwnPlans`) holds it only when it names nothing else. One that is
+  open or was not read, or words `loop.DependsOn` cannot read an issue from
+  (`Depends.Unread`), hold that issue alone, and the next ready one is
+  looked at. The body is `items.criteria`, never the live issue.
 - **State is committed before effects.** `internal/engine` writes every
   change and its transition row in one transaction before any GitHub
   call, with the effects on the row as pending, then runs them in order

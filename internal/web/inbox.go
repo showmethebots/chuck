@@ -344,7 +344,7 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 				}
 				row := flowRow{Repo: rp, Item: it, Title: titleOf(it, byNumber), Since: it.StateSince, Note: string(st)}
 				row.Doctor = doctorHeld && st == loop.StateReady
-				row.After = afterOf(rp, it, items)
+				row.After = b.afterOf(rp, it, items)
 				if run := openByItem[it.ID]; run != nil {
 					row.Run = run.ID
 					row.Note = run.Stage + " run"

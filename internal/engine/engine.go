@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
 	"github.com/showmethebots/chuck/internal/powers"
@@ -196,9 +197,11 @@ type repoCtx struct {
 	api  RepoAPI
 	loop loop.Repo
 	bot  int64
-	// needed are the issues others depend on, as this input, or this tick
-	// of the repo, read them (#176), and dependsSpent what that has taken.
-	needed       map[int]needed
+	// needed are the issues others depend on, and plans what the open ones
+	// were split into, as this input, or this tick of the repo, read them
+	// (#176); dependsSpent is what that has taken.
+	needed       map[int]github.Issue // State "" when it could not be read
+	plans        map[int]plan
 	dependsSpent time.Duration
 }
 

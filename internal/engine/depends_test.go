@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,19 +138,52 @@ func TestAnOpenIssueIsNotAPlan(t *testing.T) {
 	fx.wantBuilding(14)
 }
 
-// A part that names its own plan waits for the plan's other parts only: the
-// plan cannot be done before it is.
-func TestAPartDoesNotWaitForItself(t *testing.T) {
+// A part that names its own plan does not wait for it, whatever waits for
+// the part: the plan cannot end before it does.
+func TestAPartDoesNotWaitForItsPlan(t *testing.T) {
+	for name, c := range map[string]struct{ mid, last string }{
+		"one names the plan":  {"The first piece of #20 (#21)", "#14"},
+		"both name the plan":  {"The first piece of #20 (#21)", "The second piece of #20 (#14)"},
+		"at any depth":        {"The first piece of #19 (#21)", "#14, for #19"},
+		"nobody names a plan": {"#21", "#14"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := builderFixture(t, map[string]string{"contents": "write"})
+			fx.gh.loopJSON, fx.gh.loopSHA = strings.Replace(fx.gh.loopJSON, `"wip_limit": 1`, `"wip_limit": 2`, 1), "blob2"
+			fx.discover()
+			fx.seed("issue", 19, 0, "closed")
+			fx.seed("issue", 20, 0, "closed")
+			fx.gh.issue(19).subs = []int{25, 20} // #25 is open, and read first
+			fx.gh.issue(20).subs = []int{21, 14, 22}
+			fx.seed("issue", 22, 0, "awaiting-approval")
+			fx.approveBody(22, "## Depends on\n\n"+c.last)
+			fx.wantHeld(22)
+			fx.seed("issue", 14, 0, "awaiting-approval")
+			fx.approveBody(14, "## Depends on\n\n"+c.mid)
+			fx.wantHeld(14) // #21 is open
+			fx.gh.issue(21).closed = true
+			fx.tick()
+			fx.wantBuilding(14)
+			fx.wantHeld(22)
+			fx.gh.issue(14).closed = true
+			fx.tick()
+			fx.wantBuilding(22)
+		})
+	}
+}
+
+// Its plan holds a part no more before its approach is approved, but does
+// when it has criteria, and so work, of its own.
+func TestAPartOfAPlanNotApproved(t *testing.T) {
 	fx := builderFixture(t, map[string]string{"contents": "write"})
 	fx.seed("issue", 14, 0, "awaiting-approval")
-	fx.seed("issue", 20, 0, "closed")
-	fx.seed("issue", 23, 0, "closed")
-	fx.gh.issue(20).subs = []int{14, 21, 23}
-	fx.gh.issue(23).subs = []int{24} // a part that is a plan
-	fx.gh.issue(24).closed = true
-	fx.approveBody(14, "## Depends on\n\nThe table piece of #20 (#21)")
-	fx.wantHeld(14)
+	fx.seed("issue", 20, 0, "awaiting-approval")
+	fx.gh.issue(20).subs = []int{21, 14}
+	fx.gh.issue(20).body = "- [ ] AC-1: x"
 	fx.gh.issue(21).closed = true
+	fx.approveBody(14, "Depends on: the first piece of #20 (#21)")
+	fx.wantHeld(14)
+	fx.gh.issue(20).body = "the approach"
 	fx.tick()
 	fx.wantBuilding(14)
 }

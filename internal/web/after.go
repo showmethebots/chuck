@@ -21,7 +21,9 @@ type waitIssue struct {
 
 // afterOf reads only the store, so it lists every issue named: whether one
 // is closed only GitHub says.
-func afterOf(rp memory.Repo, it memory.Item, items []memory.Item) *waitsFor {
+// A plan it is part of, which never holds it unless it has work of its own,
+// is left out.
+func (b *briefer) afterOf(rp memory.Repo, it memory.Item, items []memory.Item) *waitsFor {
 	if s := loop.State(it.State); it.Kind != memory.KindIssue || s != loop.StateReady && s != loop.StateUnstaffed {
 		return nil
 	}
@@ -30,7 +32,14 @@ func afterOf(rp memory.Repo, it memory.Item, items []memory.Item) *waitsFor {
 		return nil
 	}
 	w := &waitsFor{Unread: d.Unread}
+	own := map[int]bool{}
+	for n := b.parents[it.Number]; n != 0 && !own[n] && b.issues[n].CriteriaCount == 0; n = b.parents[n] {
+		own[n] = true
+	}
 	for _, n := range d.Issues {
+		if own[n] {
+			continue
+		}
 		w.Issues = append(w.Issues, waitIssue{n, slices.ContainsFunc(items, func(o memory.Item) bool {
 			if o.Number != n && (o.Kind != memory.KindPR || o.IssueNumber != n) {
 				return false
@@ -38,6 +47,9 @@ func afterOf(rp memory.Repo, it memory.Item, items []memory.Item) *waitsFor {
 			s := loop.State(o.State)
 			return s.OnDev() || s == loop.StateAwaitingProdApproval || s == loop.StateDone
 		})})
+	}
+	if w.Unread == "" && len(w.Issues) == 0 {
+		w.Unread = loop.OnlyOwnPlan
 	}
 	return w
 }

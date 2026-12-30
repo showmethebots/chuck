@@ -661,27 +661,29 @@ who did something, by numeric GitHub id, never what a PR or comment says.
 - **Issues that wait for others (#176).** `Depends on` at the start of a
   line in an issue's body names the issues of the same repo that must be
   closed before chuck gives it to a builder; intake writes one where a part
-  of a plan needs another first. The issues are on that line and in the list
-  right below it, or in the section when it is a heading that names none,
-  each as `#N`, `GH-N`, "issue N", this repo's `owner/name#N` or a link. On
-  each line only the first sentence counts, up to the word "blocks", and a
-  later one that opens with an issue. These hold the issue until a person
-  fixes the text: a `Depends on:` whose words name no issue, another repo's
-  issue, a bare number, a range, and more than 20 issues or `Depends on`
-  lines. "None" holds nothing, and text in an HTML comment is not read.
-  chuck reads the body as approved, so a later edit neither holds nor frees
-  an issue: Withdraw approval, fix the line and approve again. It asks
-  GitHub on every input that could assign, so a merge that closes the last
-  one frees the issue by the next tick. Closed for any reason counts. A plan
-  whose approach was approved stays open on GitHub, so it counts once every
-  one of its parts is closed, but for the part that is asking: a part that
-  names its own plan waits for the plan's other parts. chuck stops at the
-  first open one and spends at most 20 seconds of an input on these reads.
-  One that is open, missing or unreadable holds the issue, and the issues
-  behind it go first. Two that name each other both wait; the dashboard's
-  Moving tab and the issue's page say what an issue waits for. chuck has no
-  roll-ups: work stacked in one is not given out by chuck, so it orders its
-  own pieces.
+  of a plan needs another first. The issues are on that line, on the lines
+  its sentence wraps on to and in the list right below it, or in the section
+  when it is a heading that names none, each as `#N`, `GH-N`, "issue N",
+  this repo's `owner/name#N` or a link. On each line only the first sentence
+  counts, up to the word "blocks", and a later one that opens with an issue.
+  These hold the issue until a person fixes the text: a `Depends on:` whose
+  words name no issue, another repo's issue, a bare number, a range, a line
+  that may or may not go on, more than 20 issues or `Depends on` lines, one
+  inside an HTML comment, which whoever approved did not see, and one that
+  names only the issue's own plan. "None" holds nothing. chuck reads the
+  body as approved, so a later edit neither holds nor frees an issue:
+  Withdraw approval, fix the line and approve again. It asks GitHub on every
+  input that could assign, so a merge that closes the last one frees the
+  issue by the next tick. Closed for any reason counts. A plan whose
+  approach was approved stays open on GitHub, so it counts once every one of
+  its parts is closed. A part never waits for its own plan, which cannot end
+  before it, unless that plan has criteria of its own, which come first:
+  only the other issues it names hold it. chuck stops at the first open one
+  and spends at most 20 seconds of an input on these reads. One that is
+  open, missing or unreadable holds the issue, and the issues behind it go
+  first. Two that name each other both wait; the dashboard's Moving tab and
+  the issue's page say what an issue waits for. chuck has no roll-ups: work
+  stacked in one is not given out by chuck, so it orders its own pieces.
 - **No App approval counts.** chuck and its workers never post an
   `APPROVE` review, and a builder's approval is not a human's (its
   `bot_id` may not be in `humans`). A ruleset cannot say whose approval

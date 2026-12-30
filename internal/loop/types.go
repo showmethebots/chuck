@@ -110,6 +110,9 @@ type Key struct {
 
 func (it Item) Key() Key { return Key{it.Kind, it.Number} }
 
+// OwnPlan says that Issue is part of Plan, at any depth.
+type OwnPlan struct{ Issue, Plan int }
+
 // Repo is what Transition needs to know about the repo and who to trust.
 type Repo struct {
 	FullName string
@@ -312,6 +315,9 @@ type Facts struct {
 	// GitHub says are closed (#176), and plans whose every part is. One not
 	// here is open or was not read, and holds the issue that names it.
 	DependsClosed []int
+	// OwnPlans are the plans among them that the issue which names them is
+	// itself part of. A plan ends after its last part, so none waits for it.
+	OwnPlans []OwnPlan
 	// The linked item: the issue a PR serves, or the PR an in-pr issue
 	// follows.
 	Linked *Item

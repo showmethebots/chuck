@@ -246,7 +246,7 @@ func (f *fakeGitHub) SubIssues(_ context.Context, n int) ([]github.Issue, error)
 	defer f.mu.Unlock()
 	var out []github.Issue
 	for _, s := range f.issue(n).subs {
-		is := github.Issue{Number: s, State: "open", RepositoryURL: "https://api.github.com/repos/showmethebots/demos"}
+		is := github.Issue{Number: s, Body: f.issue(s).body, State: "open", RepositoryURL: "https://api.github.com/repos/showmethebots/demos"}
 		if f.issue(s).closed {
 			is.State = "closed"
 		}

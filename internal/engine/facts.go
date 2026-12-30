@@ -180,76 +180,115 @@ func mayTurnReady(it, item *memory.Item) bool {
 const dependsTime = 20 * time.Second
 
 // readDepends adds to f which of the issues that number's body names are
-// closed (#176), up to the first that is not: one is enough to hold it.
+// closed, or are a plan it is itself part of (#176), up to the first that is
+// neither: one is enough to hold it.
 func (e *Engine) readDepends(ctx context.Context, rc *repoCtx, f *loop.Facts, number int, body string) {
 	needs := loop.DependsOn(rc.loop.FullName, number, body).Issues
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, dependsTime-rc.dependsSpent)
 	defer func() { cancel(); rc.dependsSpent += time.Since(start) }()
 	for _, n := range needs {
-		if ctx.Err() != nil || !e.isClosed(ctx, rc, n, number, map[int]bool{}) {
-			return
+		is, seen := rc.needed[n]
+		if !seen && ctx.Err() == nil {
+			var err error
+			if is, err = rc.api.GetIssue(ctx, n); err != nil {
+				e.unread(rc, n, err)
+				is = github.Issue{Number: n}
+			}
+			if rc.needed == nil {
+				rc.needed = map[int]github.Issue{}
+			}
+			rc.needed[n] = is
 		}
-		if !slices.Contains(f.DependsClosed, n) {
-			f.DependsClosed = append(f.DependsClosed, n)
+		switch e.standing(ctx, rc, is, number, map[int]bool{}) {
+		case isOpen:
+			return
+		case isClosed:
+			if !slices.Contains(f.DependsClosed, n) {
+				f.DependsClosed = append(f.DependsClosed, n)
+			}
+		case isOwnPlan:
+			f.OwnPlans = append(f.OwnPlans, loop.OwnPlan{Issue: number, Plan: n})
 		}
 	}
 }
 
-// needed is an issue others depend on, as GitHub showed it.
-type needed struct {
-	closed bool
-	// parts are a plan's sub-issues. chuck leaves a plan open on GitHub
-	// when its approach is approved (#113), so they say whether it is done.
-	parts []github.Issue
+func (e *Engine) unread(rc *repoCtx, n int, err error) {
+	e.Log.Warn("read an issue another depends on", "repo", rc.loop.FullName, "issue", n, "err", err.Error())
 }
 
-// isClosed says whether GitHub has closed issue n; a merge that says
-// "Closes #N" closes it. A plan counts once every part of it is closed, but
-// for the part that asks (self), which its own plan can never wait for. One
-// that cannot be read counts as open, and is read again on a later tick.
-func (e *Engine) isClosed(ctx context.Context, rc *repoCtx, n, self int, asked map[int]bool) bool {
-	is, seen := rc.needed[n]
+// standing is how an issue stands for one that depends on it.
+type standing int
+
+const (
+	isOpen    standing = iota // or was not read: a later tick reads it again
+	isClosed                  // on GitHub; or a plan, and every part of it is
+	isOwnPlan                 // a plan the asking issue is part of, which cannot end before it
+)
+
+// standing says how is stands for issue self. A merge that says "Closes #N"
+// closes N, but chuck leaves a plan open when its approach is approved
+// (#113), so its parts say whether it is done.
+func (e *Engine) standing(ctx context.Context, rc *repoCtx, is github.Issue, self int, asked map[int]bool) standing {
+	if is.State == "closed" {
+		return isClosed
+	}
+	if is.State == "" || asked[is.Number] { // a plan inside itself is asked about once
+		return isOpen
+	}
+	asked[is.Number] = true
+	pl, seen := rc.plans[is.Number]
 	if !seen {
 		var err error
-		if is, err = e.readNeeded(ctx, rc, n); err != nil {
-			e.Log.Warn("read an issue another depends on", "repo", rc.loop.FullName, "issue", n, "err", err.Error())
+		if pl, err = e.planOf(ctx, rc, is); err != nil {
+			e.unread(rc, is.Number, err)
 		}
-		if rc.needed == nil {
-			rc.needed = map[int]needed{}
+		if rc.plans == nil {
+			rc.plans = map[int]plan{}
 		}
-		rc.needed[n] = is
+		rc.plans[is.Number] = pl
 	}
-	if is.closed || asked[n] { // a plan inside itself is asked about once
-		return is.closed
+	out := isOpen
+	if pl.approved && len(pl.parts) > 0 {
+		out = isClosed
 	}
-	asked[n] = true
-	for _, p := range is.parts {
+	for _, p := range pl.parts {
 		ours := strings.HasSuffix(strings.ToLower(p.RepositoryURL), "/repos/"+strings.ToLower(rc.loop.FullName))
-		if p.State == "closed" || ours && p.Number == self {
-			continue
-		}
-		if !ours || !e.isClosed(ctx, rc, p.Number, self, asked) {
-			return false
+		switch {
+		case ours && p.Number == self:
+			return isOwnPlan
+		case p.State == "closed":
+		case !ours:
+			out = isOpen
+		default:
+			switch e.standing(ctx, rc, p, self, asked) {
+			case isOwnPlan:
+				return isOwnPlan
+			case isOpen:
+				out = isOpen
+			}
 		}
 	}
-	return len(is.parts) > 0
+	return out
 }
 
-func (e *Engine) readNeeded(ctx context.Context, rc *repoCtx, n int) (needed, error) {
-	is, err := rc.api.GetIssue(ctx, n)
-	if err != nil || is.State == "closed" {
-		return needed{closed: err == nil}, err
+// plan is what an open issue with no work of its own was split into, and
+// whether its approach was approved.
+type plan struct {
+	parts    []github.Issue
+	approved bool
+}
+
+func (e *Engine) planOf(ctx context.Context, rc *repoCtx, is github.Issue) (plan, error) {
+	if len(loop.IssueCriteria(is.Body)) > 0 {
+		return plan{}, nil
 	}
-	it, err := e.Store.ItemByNumber(ctx, rc.row.ID, memory.KindIssue, n)
-	if errors.Is(err, memory.ErrNotFound) {
-		return needed{}, nil
+	it, err := e.Store.ItemByNumber(ctx, rc.row.ID, memory.KindIssue, is.Number)
+	if err != nil && !errors.Is(err, memory.ErrNotFound) {
+		return plan{}, err
 	}
-	if err != nil || loop.State(it.State) != loop.StateClosed || len(loop.IssueCriteria(is.Body)) > 0 {
-		return needed{}, err // not a plan: it has work of its own
-	}
-	parts, err := rc.api.SubIssues(ctx, n)
-	return needed{parts: parts}, err
+	parts, perr := rc.api.SubIssues(ctx, is.Number)
+	return plan{parts: parts, approved: err == nil && loop.State(it.State) == loop.StateClosed}, perr
 }
 
 // subIssues are the numbers of an issue's sub-issues.
