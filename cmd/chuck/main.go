@@ -12,7 +12,7 @@
 //	chuck repo add [--apply] [flags] owner/repo
 //	                                 plan or make a repo's setup for chuck (#115), then exit
 //	chuck repo new [--apply] [flags] owner/name
-//	                                 plan a new repo set up for chuck, creating nothing (#144), then exit
+//	                                 plan or create a new repo set up for chuck (#144, #145), then exit
 //	chuck repo org-setup [--apply] org
 //	                                 plan or make an org's one-time gate setup (#114), then exit
 //	chuck warden-check               the warden's rules (#200), which chuck runs in a process of

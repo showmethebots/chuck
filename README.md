@@ -212,8 +212,9 @@ chuck repo new --stack go --builder tinker org/name           # the plan; create
 chuck repo new --apply --stack go --builder tinker org/name   # creates the repo
 ```
 
-It needs `CHUCK_SETUP_CLIENT_ID`, `CHUCK_SETUP_CLIENT_SECRET` and chuck's App
-id in the environment, and the org's one-time setup (below) done: the org's
+It needs `CHUCK_SETUP_CLIENT_ID`, `CHUCK_SETUP_CLIENT_SECRET` and
+`GITHUB_APP_ID` (chuck's App id, or pass `--chuck-app-id`) in the environment,
+and the org's one-time setup (below) done: the org's
 `merge-gate` is what gates the new repo, so it refuses an org without it. It
 signs you in the same way, as someone who may create repos in the org and set
 `merge-gate`, which an owner may.
@@ -241,7 +242,8 @@ are no files to guess from.
 ### Set up the org
 
 Once per organization, as an owner, with `CHUCK_SETUP_CLIENT_ID`,
-`CHUCK_SETUP_CLIENT_SECRET` and chuck's App id in the environment:
+`CHUCK_SETUP_CLIENT_SECRET` and `GITHUB_APP_ID` (chuck's App id, or pass
+`--chuck-app-id`) in the environment:
 
 ```sh
 chuck repo org-setup showmethebots                              # the plan; changes nothing
