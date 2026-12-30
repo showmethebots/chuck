@@ -226,14 +226,27 @@ type scan struct {
 // always kept, one for each file, since the verdict turns on it.
 const maxFound = 2000
 
-// add keeps one finding of each kind and what: the first, or the first the
-// charter does not allow, so that an allowed one never hides it.
+// weight is how much a person needs to see a finding: least what the
+// charter allows, most what no charter can.
+func (f Finding) weight() int {
+	switch {
+	case f.never:
+		return 2
+	case !f.Inside:
+		return 1
+	}
+	return 0
+}
+
+// add keeps one finding of each kind and what: the first of the weightiest,
+// so that an allowed one never hides one that is not, nor a new package
+// the fork it is replaced with.
 func (s *scan) add(f Finding) {
 	f.What = clip(f.What, maxEntry)
 	f.Inside = !f.never && s.charter.allows(f)
 	key := string(f.Kind) + "\x00" + f.What
 	at, seen := s.seen[key]
-	if seen && (f.Inside || !s.found[at].Inside) {
+	if seen && f.weight() <= s.found[at].weight() {
 		return
 	}
 	if !seen && len(s.found) >= maxFound && f.Kind != KindKernel {

@@ -1,7 +1,9 @@
 package powers
 
 import (
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -40,20 +42,27 @@ func (s *scan) migration(c Change) {
 			added = append(added, l.text)
 		}
 	}
-	for _, d := range destructiveSQL(strings.Join(added, "\n")) {
+	losses, whole := destructiveSQL(strings.Join(added, "\n"))
+	if !whole {
+		s.add(Finding{Kind: KindUnread, What: c.Path, File: c.Path, Line: first, Note: "a quote in this migration never closes, so chuck cannot tell its statements apart"})
+	}
+	for _, d := range losses {
 		s.add(Finding{Kind: KindDestructive, What: d.table, File: c.Path, Line: first, Note: d.what})
 	}
 }
 
 type sqlLoss struct{ what, table string }
 
-const ident = "[\"`\\[]?([A-Za-z_][A-Za-z0-9_$]*(?:\\.[A-Za-z_][A-Za-z0-9_$]*)?)[\"`\\]]?"
+// ident is a table's or column's name in a statement as splitSQL gives it,
+// where every quoted name or text is a placeholder.
+const ident = `(` + word + `(?: ?\. ?` + word + `)?)`
+
+const word = `(?:"[0-9]+"|[A-Za-z_\x{80}-\x{10FFFF}][0-9A-Za-z_$\x{80}-\x{10FFFF}]*)`
 
 var (
-	sqlLineComment  = regexp.MustCompile(`--[^\n]*`)
-	sqlBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	sqlSpace        = regexp.MustCompile(`\s+`)
 	sqlCreate       = regexp.MustCompile(`(?i)^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?` + ident)
+	sqlCreateAs     = regexp.MustCompile(`(?i)^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?` + ident + `\s+AS\b`)
 	sqlTemp         = regexp.MustCompile(`(?i)^CREATE\s+TEMP`)
 	sqlDropTable    = regexp.MustCompile(`(?i)^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?` + ident)
 	sqlAlterDrop    = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+` + ident + `\s+DROP\b`)
@@ -61,7 +70,7 @@ var (
 	sqlRenameColumn = regexp.MustCompile(`(?i)^ALTER\s+TABLE\s+` + ident + `\s+RENAME\s+(?:COLUMN\s+)?` + ident + `\s+TO\b`)
 	sqlTruncate     = regexp.MustCompile(`(?i)^TRUNCATE\s+(?:TABLE\s+)?` + ident)
 	sqlDelete       = regexp.MustCompile(`(?i)^DELETE\s+FROM\s+` + ident)
-	sqlUpdate       = regexp.MustCompile(`(?i)^UPDATE\s+(?:OR\s+\w+\s+)?` + ident + `(?:\s+(?:AS\s+)?[A-Za-z_][A-Za-z0-9_]*)?\s+SET\b`)
+	sqlUpdate       = regexp.MustCompile(`(?i)^UPDATE\s+(?:OR\s+\w+\s+)?` + ident)
 	sqlInsert       = regexp.MustCompile(`(?i)^(?:INSERT|REPLACE)\s+(?:OR\s+\w+\s+)?INTO\s+` + ident)
 	sqlTrigger      = regexp.MustCompile(`(?i)^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?` + ident)
 	sqlIfNotExists  = regexp.MustCompile(`(?i)^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+IF\s+NOT\s+EXISTS\b`)
@@ -76,18 +85,97 @@ var (
 	sqlCopyList = regexp.MustCompile(`(?i)^INSERT\s+INTO\s+` + ident + `\s*(?:\([^()]*\)\s*)?SELECT\s+[^()]*?\s+FROM\s+` + ident + `$`)
 )
 
-func norm(t string) string { return strings.ToLower(strings.Trim(t, "\"`[]")) }
+// splitSQL splits a migration into statements the way SQLite reads it: a
+// semicolon or a comment mark inside quotes is text. Each quoted name or
+// text becomes a placeholder, "0", "1" and so on, whose content is in
+// quotes. ok is false when a quote never closes: another database's
+// escapes could then hide a statement in what looks like text.
+func splitSQL(sql string) (stmts, quotes []string, ok bool) {
+	var st strings.Builder
+	end := func() {
+		if t := strings.TrimSpace(sqlSpace.ReplaceAllString(st.String(), " ")); t != "" {
+			stmts = append(stmts, t)
+		}
+		st.Reset()
+	}
+	for i := 0; i < len(sql); {
+		c := sql[i]
+		closer := c
+		switch {
+		case strings.HasPrefix(sql[i:], "--"):
+			n := strings.IndexByte(sql[i:], '\n')
+			if n < 0 {
+				n = len(sql) - i
+			}
+			i += n
+			st.WriteByte(' ')
+			continue
+		case strings.HasPrefix(sql[i:], "/*"):
+			n := strings.Index(sql[i+2:], "*/")
+			if n < 0 {
+				end()
+				return stmts, quotes, true
+			}
+			i += n + 4
+			st.WriteByte(' ')
+			continue
+		case strings.HasPrefix(sql[i:], "\ufeff"):
+			i += len("\ufeff")
+			st.WriteByte(' ')
+			continue
+		case c == ';':
+			end()
+			i++
+			continue
+		case c == '[':
+			closer = ']'
+		case c != '\'' && c != '"' && c != '`':
+			st.WriteByte(c)
+			i++
+			continue
+		}
+		var q strings.Builder
+		for i++; ; i++ {
+			if i >= len(sql) {
+				end()
+				return stmts, quotes, false
+			}
+			if sql[i] == closer {
+				// Twice is one of it, except in brackets.
+				if closer == ']' || i+1 >= len(sql) || sql[i+1] != closer {
+					break
+				}
+				i++
+			}
+			q.WriteByte(sql[i])
+		}
+		i++
+		fmt.Fprintf(&st, ` "%d" `, len(quotes))
+		quotes = append(quotes, q.String())
+	}
+	end()
+	return stmts, quotes, true
+}
 
 // destructiveSQL lists what a migration's SQL loses or writes, judging
-// each statement in order.
-func destructiveSQL(sql string) []sqlLoss {
-	sql = sqlBlockComment.ReplaceAllString(sql, " ")
-	sql = sqlLineComment.ReplaceAllString(sql, " ")
-	var stmts []string
-	for _, st := range strings.Split(sql, ";") {
-		if st = strings.TrimSpace(sqlSpace.ReplaceAllString(st, " ")); st != "" {
-			stmts = append(stmts, st)
+// each statement in order. ok is splitSQL's.
+func destructiveSQL(sql string) (out []sqlLoss, ok bool) {
+	stmts, quotes, ok := splitSQL(sql)
+	// norm is a name as SQLite compares it: no quotes, in lower case, with
+	// its schema only when that is not main.
+	norm := func(name string) string {
+		parts := strings.Split(name, ".")
+		for i, p := range parts {
+			p = strings.TrimSpace(p)
+			if n, err := strconv.Atoi(strings.Trim(p, `"`)); err == nil && n < len(quotes) {
+				p = quotes[n]
+			}
+			parts[i] = strings.ToLower(p)
 		}
+		if len(parts) == 2 && parts[0] == "main" {
+			return parts[1]
+		}
+		return strings.Join(parts, ".")
 	}
 	// What the file does as a whole: which table takes which name, and which
 	// tables it drops.
@@ -104,7 +192,17 @@ func destructiveSQL(sql string) []sqlLoss {
 	// created are tables an earlier statement made, fresh (not IF NOT
 	// EXISTS, which may name a table that already holds rows).
 	created := map[string]bool{}
-	temp := map[string]bool{} // those gone when the connection closes
+	// temp are those gone when the connection closes, named temp.<name>:
+	// a name alone means one of them first. filled are those made with
+	// rows in them, by a query.
+	temp, filled := map[string]bool{}, map[string]bool{}
+	name := func(raw string) string {
+		t := norm(raw)
+		if !strings.Contains(raw, ".") && temp["temp."+t] {
+			return "temp." + t
+		}
+		return t
+	}
 	// The rebuilds under way: the one copy an earlier statement made into
 	// each new table, and the last one made of each old table. Only
 	// statements already read count, so a drop is excused by a copy before
@@ -118,17 +216,22 @@ func destructiveSQL(sql string) []sqlLoss {
 	// t is new and never takes the name of a table the file drops (a
 	// rebuild's new table must hold only what the copy put there).
 	own := func(t string) bool { return created[t] && (takes[t] == "" || !drops[takes[t]]) }
-	var out []sqlLoss
 	for _, st := range stmts {
 		switch {
 		case sqlCreate.MatchString(st):
-			if t := norm(sqlCreate.FindStringSubmatch(st)[1]); !sqlIfNotExists.MatchString(st) {
-				created[t], temp[t] = true, sqlTemp.MatchString(st)
+			t := norm(sqlCreate.FindStringSubmatch(st)[1])
+			if sqlTemp.MatchString(st) && !strings.HasPrefix(t, "temp.") {
+				t = "temp." + t
+			}
+			// A temporary table takes its name from the real one, new or not.
+			temp[t] = strings.HasPrefix(t, "temp.")
+			if !sqlIfNotExists.MatchString(st) {
+				created[t], filled[t] = true, sqlCreateAs.MatchString(st)
 			}
 		case sqlTrigger.MatchString(st):
-			out = append(out, sqlLoss{"adds a trigger, which writes on its own", norm(sqlTrigger.FindStringSubmatch(st)[1])})
+			out = append(out, sqlLoss{"adds a trigger, which writes on its own", name(sqlTrigger.FindStringSubmatch(st)[1])})
 		case sqlDropTable.MatchString(st):
-			t := norm(sqlDropTable.FindStringSubmatch(st)[1])
+			t := name(sqlDropTable.FindStringSubmatch(st)[1])
 			r := of[t]
 			switch {
 			case own(t) || r != nil && r.whole:
@@ -139,6 +242,7 @@ func destructiveSQL(sql string) []sqlLoss {
 			}
 			delete(of, t)
 			delete(created, t)
+			delete(temp, t)
 			if r := into[t]; r != nil { // its copy goes with it
 				if of[r.old] == r {
 					delete(of, r.old)
@@ -147,18 +251,19 @@ func destructiveSQL(sql string) []sqlLoss {
 			}
 		case sqlRenameTable.MatchString(st):
 			m := sqlRenameTable.FindStringSubmatch(st)
-			from, to := norm(m[1]), norm(m[2])
+			from, to := name(m[1]), norm(m[2])
 			if r := into[from]; r == nil || r.old != to {
 				out = append(out, sqlLoss{"renames a table", from})
 			}
 			delete(created, from)
+			delete(temp, from)
 			delete(into, from)
 		case sqlRenameColumn.MatchString(st):
-			out = append(out, sqlLoss{"renames a column", norm(sqlRenameColumn.FindStringSubmatch(st)[1])})
+			out = append(out, sqlLoss{"renames a column", name(sqlRenameColumn.FindStringSubmatch(st)[1])})
 		case sqlAlterDrop.MatchString(st):
-			out = append(out, sqlLoss{"drops a column or constraint", norm(sqlAlterDrop.FindStringSubmatch(st)[1])})
+			out = append(out, sqlLoss{"drops a column or constraint", name(sqlAlterDrop.FindStringSubmatch(st)[1])})
 		case sqlTruncate.MatchString(st):
-			out = append(out, sqlLoss{"empties a table", norm(sqlTruncate.FindStringSubmatch(st)[1])})
+			out = append(out, sqlLoss{"empties a table", name(sqlTruncate.FindStringSubmatch(st)[1])})
 		case sqlCopyAll.MatchString(st) || sqlCopyList.MatchString(st):
 			// A rebuild's own copy is not a write; any other copy is, a
 			// second one into the same table too.
@@ -166,19 +271,19 @@ func destructiveSQL(sql string) []sqlLoss {
 			if m == nil {
 				m, whole = sqlCopyList.FindStringSubmatch(st), false
 			}
-			switch to, from := norm(m[1]), norm(m[2]); {
-			case created[to] && !temp[to] && takes[to] == from && into[to] == nil:
+			switch to, from := name(m[1]), name(m[2]); {
+			case created[to] && !temp[to] && !filled[to] && takes[to] == from && into[to] == nil:
 				r := &rebuild{old: from, whole: whole}
 				into[to], of[from] = r, r
 			case !own(to):
 				out = append(out, sqlLoss{"writes rows", to})
 			}
 		case sqlDelete.MatchString(st):
-			if t := norm(sqlDelete.FindStringSubmatch(st)[1]); !own(t) {
+			if t := name(sqlDelete.FindStringSubmatch(st)[1]); !own(t) {
 				out = append(out, sqlLoss{"deletes rows", t})
 			}
 		case sqlUpdate.MatchString(st):
-			if t := norm(sqlUpdate.FindStringSubmatch(st)[1]); !own(t) {
+			if t := name(sqlUpdate.FindStringSubmatch(st)[1]); !own(t) {
 				if sqlWhere.MatchString(st) {
 					out = append(out, sqlLoss{"writes rows", t})
 				} else {
@@ -188,17 +293,17 @@ func destructiveSQL(sql string) []sqlLoss {
 		case sqlInsert.MatchString(st):
 			// A row written into a table that already holds data could be
 			// an approval no person gave.
-			if t := norm(sqlInsert.FindStringSubmatch(st)[1]); !own(t) {
+			if t := name(sqlInsert.FindStringSubmatch(st)[1]); !own(t) {
 				out = append(out, sqlLoss{"writes rows", t})
 			}
 		case sqlWith.MatchString(st):
 			for _, m := range sqlWithWrite.FindAllStringSubmatch(st, -1) {
-				t := norm(m[1] + m[2] + m[3])
+				t := name(m[1] + m[2] + m[3])
 				if !own(t) {
 					out = append(out, sqlLoss{"writes rows", t})
 				}
 			}
 		}
 	}
-	return out
+	return out, ok
 }

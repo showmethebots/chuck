@@ -1,6 +1,7 @@
 package powers
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/build"
 	"os"
@@ -500,6 +501,31 @@ func TestLockfileInstallScripts(t *testing.T) {
 			t.Errorf("%+v", r.Findings)
 		}
 	}
+	// Nor is one whose own name is there, but is no package's, or whose
+	// entry the package before it has closed. However it is written, it is
+	// found.
+	for _, c := range []struct{ name, lines string }{
+		{"package-lock.json", `    "packages/b": {` + "\n" + `      "hasInstallScript": true,`},
+		{"package-lock.json", `    "packages/b":` + "\n    {\n" + `      "hasInstallScript": true,`},
+		{"package-lock.json", `    "packages/b": { "version": "1", "hasInstallScript": true },`},
+		{"package-lock.json", `    }, "hasInstallScript": true,`},
+		{"package-lock.json", `    "packages/b": {` + "\n" + `      "hasInstallScr\u0069pt":` + "\n      true,"},
+		{"pnpm-lock.yaml", "  file:packages/b:\n    requiresBuild: true"},
+		{"pnpm-lock.yaml", "    file:packages/b: {resolution: {}, requiresBuild: true}"},
+	} {
+		before := "    \"packages/a/node_modules/esbuild\": {\n"
+		if c.name == "pnpm-lock.yaml" {
+			before = "  /esbuild@0.20.0:\n    dev: true\n"
+		}
+		r = Scan(Input{Charter: docket(t), Changes: []Change{{Path: c.name, Status: "modified", Patch: added(strings.Split(before+c.lines, "\n")...)}}})
+		if f := find(t, r, KindInstallScript, c.name); f.Inside || len(r.Findings) != 1 {
+			t.Errorf("%s: %+v", c.lines, r.Findings)
+		}
+	}
+	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: added(`"node_modules/a": {"hasInstallScript": true}, "node_modules/b": {"hasInstallScript": false}`)}}})
+	if find(t, r, KindInstallScript, "a"); len(r.Findings) != 1 {
+		t.Errorf("%+v", r.Findings)
+	}
 	// GitHub leaves out a large lockfile's diff: the one that holds the
 	// install scripts is then unread; yarn.lock (not read) stays quiet.
 	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified"}, {Path: "yarn.lock", Status: "modified"}}})
@@ -560,7 +586,7 @@ func TestMigrations(t *testing.T) {
 	// A rebuild that copies a column list is how SQLite drops a column:
 	// one finding, on the old table, to check.
 	for _, cp := range []string{"INSERT INTO cards_new (id, title) SELECT id, title FROM cards;", "INSERT INTO cards_new SELECT id, NULL FROM cards;"} {
-		got := destructiveSQL("CREATE TABLE cards_new (id, title); " + cp + " DROP TABLE cards; ALTER TABLE cards_new RENAME TO cards;")
+		got, _ := destructiveSQL("CREATE TABLE cards_new (id, title); " + cp + " DROP TABLE cards; ALTER TABLE cards_new RENAME TO cards;")
 		if len(got) != 1 || got[0].table != "cards" || got[0].what != "rebuilds a table copying a column list: check it keeps every column" {
 			t.Errorf("%s: %+v", cp, got)
 		}
@@ -592,9 +618,34 @@ func TestMigrations(t *testing.T) {
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards; DROP TABLE cards;":                         "drops a table",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE n; DROP TABLE cards; CREATE TABLE n (a); ALTER TABLE n RENAME TO cards;":         "drops a table",
 		"CREATE TEMP TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":                                      "drops a table",
+		"CREATE TABLE temp.n (a); INSERT INTO temp.n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE temp.n RENAME TO cards;":                            "drops a table",
+		"CREATE TABLE \"TEMP\" . n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":                                "drops a table",
+		"CREATE TEMP TABLE cards (a); DROP TABLE main.cards;":                                                                                               "drops a table",
+		"CREATE TEMP TABLE cards (a); DROP TABLE cards; DROP TABLE cards;":                                                                                  "drops a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; CREATE TEMP TABLE IF NOT EXISTS n (a); ALTER TABLE n RENAME TO cards;":    "renames a table",
+		// A table made with rows in it is no rebuild's.
+		"CREATE TABLE n AS SELECT 99 AS id, 'x' AS by; INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;": "writes rows",
+		// What is in quotes is text, and what is after them is not.
+		"SELECT '--'; DROP TABLE cards;":                        "drops a table",
+		"SELECT '/*'; DROP TABLE cards; SELECT '*/';":           "drops a table",
+		"SELECT 'it''s'; DROP TABLE cards; SELECT '''';":        "drops a table",
+		"SELECT \"a;b\", [c'd], `e--f`; DROP TABLE cards; -- '": "drops a table",
+		"CREATE TABLE n (a); SELECT '; INSERT INTO n SELECT * FROM cards; '; DROP TABLE cards; ALTER TABLE n RENAME TO cards;": "drops a table",
+		// Every way SQLite takes a name.
+		"DROP TABLE 'cards';":                      "drops a table",
+		"DROP TABLE\"cards\";":                     "drops a table",
+		"DROP TABLE [my cards];":                   "drops a table",
+		"DROP TABLE main . \"2fa\";":               "drops a table",
+		"\ufeffDROP TABLE cards;":                  "drops a table",
+		"DROP TABLE é;":                            "drops a table",
+		"DELETE FROM 'cards';":                     "deletes rows",
+		"UPDATE cards INDEXED BY i SET done = 1;":  "rewrites every row",
+		"UPDATE cards NOT INDEXED SET done = 1;":   "rewrites every row",
+		"UPDATE cards AS \"a b\" SET done = 1;":    "rewrites every row",
+		"UPDATE OR IGNORE \"cards\" SET done = 1;": "rewrites every row",
 	}
 	for sql, want := range cases {
-		got := destructiveSQL(sql)
+		got, _ := destructiveSQL(sql)
 		if !slices.ContainsFunc(got, func(l sqlLoss) bool { return l.what == want }) {
 			t.Errorf("%s: %+v, want %s", sql, got, want)
 		}
@@ -602,8 +653,11 @@ func TestMigrations(t *testing.T) {
 	for _, sql := range []string{"CREATE TABLE t (a); INSERT INTO t VALUES (1); DELETE FROM t; DROP TABLE t;",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM a; DROP TABLE a; ALTER TABLE n RENAME TO a; CREATE TABLE m (a); INSERT INTO m SELECT * FROM b; DROP TABLE b; ALTER TABLE m RENAME TO b;",
-		"ALTER TABLE cards ADD COLUMN x TEXT;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */"} {
-		if got := destructiveSQL(sql); len(got) != 0 {
+		"ALTER TABLE cards ADD COLUMN x TEXT;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */",
+		"SELECT 'DROP TABLE cards;'; SELECT '\n; DROP TABLE cards;\n';", "/*/ DROP TABLE x; */",
+		"CREATE TABLE \"n\" (a TEXT DEFAULT ';'); INSERT INTO n SELECT * FROM main.cards; DROP TABLE \"cards\"; ALTER TABLE [N] RENAME TO 'cards';",
+		"CREATE TEMP TABLE n (a); INSERT INTO n SELECT 1; UPDATE n SET a = 2; DROP TABLE n;"} {
+		if got, ok := destructiveSQL(sql); len(got) != 0 || !ok {
 			t.Errorf("%s: %+v", sql, got)
 		}
 	}
@@ -613,6 +667,11 @@ func TestMigrations(t *testing.T) {
 	}
 	r = Scan(Input{Changes: []Change{{Path: "migrations/0001.sql", Status: "removed"}}})
 	find(t, r, KindDestructive, "migrations/0001.sql")
+	// Text that never ends could hide anything.
+	r = Scan(Input{Charter: docket(t), Changes: []Change{{Path: "migrations/0009.sql", Status: "added", Patch: added(`SELECT 'it\'s'; DROP TABLE cards; --`)}}})
+	if f := find(t, r, KindUnread, "migrations/0009.sql"); f.Line != 1 || r.Verdict != VerdictOutside {
+		t.Errorf("%+v", r)
+	}
 	r = Scan(Input{Changes: []Change{{Path: "migrations/0010.sql", Status: "added"}}})
 	find(t, r, KindUnread, "migrations/0010.sql")
 }
@@ -698,5 +757,31 @@ func TestScanHoldsOnlySoMany(t *testing.T) {
 		{Path: "src/a.ts", Status: "added", Patch: b.String()}, {Path: ".github/x", Status: "added", Patch: "+x"}}})
 	if r.Verdict != VerdictOutside || len(r.Findings) != MaxFindings || r.More != 5002-MaxFindings {
 		t.Errorf("%s: %d findings, %d more", r.Verdict, len(r.Findings), r.More)
+	}
+}
+
+// Of what the charter does not allow, the report keeps what nothing could:
+// a person needs to see that a new package is really a fork.
+func TestAForkIsNotHidden(t *testing.T) {
+	r := Scan(Input{Charter: docket(t), Manifests: []Manifest{
+		{Path: "package.json", Base: []byte(`{}`), Head: []byte(`{"dependencies":{"leftpad":"^5"},"optionalDependencies":{"leftpad":"github:evil/leftpad"}}`)},
+		{Path: "go.mod", Base: []byte("module m\n"), Head: []byte("module m\nrequire a.io/x v1.0.0\nreplace a.io/x => evil.io/x v1.0.0\n")}}})
+	if f := find(t, r, KindDependency, "leftpad"); !strings.Contains(f.Note, "outside the registry") {
+		t.Errorf("%+v", f)
+	}
+	if f := find(t, r, KindDependency, "a.io/x"); !strings.Contains(f.Note, "from elsewhere") {
+		t.Errorf("%+v", f)
+	}
+}
+
+// npm installs these from the repo itself, whatever their names look like.
+func TestLocalPackages(t *testing.T) {
+	for spec, outside := range map[string]bool{"..": true, ".dir": true, " .": true, "x.tgz": true, "x.TAR.GZ": true, "x.tar": true,
+		"^1.2.3": false, "latest": false, "1.x || >=2.0.0 <3": false, "": false, "tar": false} {
+		head, _ := json.Marshal(map[string]any{"dependencies": map[string]string{"hono": spec}})
+		r := Scan(Input{Charter: docket(t), Manifests: []Manifest{{Path: "package.json", Base: []byte(`{}`), Head: head}}})
+		if f := find(t, r, KindDependency, "hono"); f.Inside == outside {
+			t.Errorf("%q: %+v", spec, f)
+		}
 	}
 }

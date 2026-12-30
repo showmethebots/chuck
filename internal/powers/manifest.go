@@ -57,6 +57,9 @@ var installHooks = []string{"preinstall", "install", "postinstall", "prepare"}
 // else (git, a URL, a file, a tarball) installs code from somewhere else.
 var registrySpec = regexp.MustCompile(`^(?:npm:[^\s]+|workspace:.*|[\^~><=| 0-9A-Za-z.*+-]*)$`)
 
+// localSpec is what npm takes as a path, whatever else it looks like.
+var localSpec = regexp.MustCompile(`(?i)^\s*\.|\.(?:tgz|tar|tar\.gz)\s*$`)
+
 // npmAlias is the package an npm: spec installs.
 func npmAlias(spec string) (string, bool) {
 	rest, ok := strings.CutPrefix(spec, "npm:")
@@ -131,7 +134,7 @@ func (s *scan) packageDep(file, name string, d dep, base []dep) {
 	if slices.ContainsFunc(base, func(b dep) bool { return b.spec == d.spec }) {
 		return
 	}
-	outside := !registrySpec.MatchString(d.spec)
+	outside := !registrySpec.MatchString(d.spec) || localSpec.MatchString(d.spec)
 	switch {
 	case len(base) == 0:
 		note := d.note + " dependency"

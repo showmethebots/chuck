@@ -1,7 +1,9 @@
 package powers
 
 import (
+	"encoding/json"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -163,38 +165,91 @@ func scopesIn(text string) []string {
 }
 
 var (
-	npmLockKey  = regexp.MustCompile(`^\s*"((?:[^"]*/)?node_modules/(?:@[^/"]+/)?[^/"]+)"\s*:\s*\{`)
-	npmInstall  = regexp.MustCompile(`^\s*"hasInstallScript"\s*:\s*true`)
-	pnpmLockKey = regexp.MustCompile(`^\s{2,4}['"]?/?((?:@[^/@\s'"]+/)?[^@\s'"/]+)@[^\s'"]*['"]?:\s*$`)
-	pnpmBuild   = regexp.MustCompile(`^\s*requiresBuild:\s*true`)
+	npmLockToken = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s"{}\[\],:]+`)
+	npmLockName  = regexp.MustCompile(`^(?:.*/)?node_modules/((?:@[^/]+/)?[^/]+)$`)
+	pnpmLockKey  = regexp.MustCompile(`^\s{2,4}['"]?/?((?:@[^/@\s'"]+/)?[^@\s'"/]+)@[^\s'"]*['"]?:\s*$`)
+	pnpmTopKey   = regexp.MustCompile(`^\s{0,2}\S`)
+	pnpmBuild    = regexp.MustCompile(`^(\s*)(.*?)\brequiresBuild['"]?\s*:\s*(\S*)`)
 )
 
 // lockfile finds packages a lockfile change marks as running install
-// scripts.
+// scripts. A script is credited to a package only when the lines between
+// say it is that package's: a name the charter allows must not cover for
+// another.
 func (s *scan) lockfile(p string, lines []line) {
-	current := ""
+	script := func(l line, current string) {
+		what, note := current, "a package in the lockfile runs an install script"
+		if what == "" {
+			what, note = p, "a package in this lockfile runs an install script; chuck could not tell which"
+		}
+		s.add(Finding{Kind: KindInstallScript, What: what, File: p, Line: l.num, Note: note})
+	}
+	if path.Base(p) == "pnpm-lock.yaml" {
+		pnpmLock(lines, script)
+	} else {
+		npmLock(lines, script)
+	}
+}
+
+// npmLock reads the lines as JSON: an entry is the braces its name opens.
+func npmLock(lines []line, script func(line, string)) {
+	current, last := "", "" // the package whose braces these are, and the last string
 	for _, l := range lines {
 		if l.first {
-			// The package this line belongs to may be outside the hunk.
-			current = ""
+			// What this line belongs to may be outside the hunk.
+			current, last = "", ""
 		}
 		if l.op == '-' {
 			continue
 		}
-		if m := npmLockKey.FindStringSubmatch(l.text); m != nil {
-			current = m[1][strings.LastIndex(m[1], "node_modules/")+len("node_modules/"):]
+		toks := npmLockToken.FindAllString(l.text, -1)
+		for i, t := range toks {
+			switch t[0] {
+			case '"':
+				if json.Unmarshal([]byte(t), &last) != nil {
+					last = ""
+				}
+				no := i+2 < len(toks) && toks[i+1] == ":" && toks[i+2] == "false"
+				if last == "hasInstallScript" && l.op == '+' && !no {
+					script(l, current)
+				}
+			case ':':
+			case '{':
+				current = ""
+				if m := npmLockName.FindStringSubmatch(last); m != nil {
+					current = m[1]
+				}
+				last = ""
+			case '}':
+				current, last = "", ""
+			default:
+				last = ""
+			}
+		}
+	}
+}
+
+func pnpmLock(lines []line, script func(line, string)) {
+	current := ""
+	for _, l := range lines {
+		if l.first {
+			current = ""
+		}
+		if l.op == '-' {
 			continue
 		}
 		if m := pnpmLockKey.FindStringSubmatch(l.text); m != nil {
 			current = m[1]
 			continue
 		}
-		if l.op == '+' && (npmInstall.MatchString(l.text) || pnpmBuild.MatchString(l.text)) {
-			what, note := current, "a package in the lockfile runs an install script"
-			if what == "" {
-				what, note = p, "a package in this lockfile runs an install script; chuck could not tell which"
+		if pnpmTopKey.MatchString(l.text) {
+			current = ""
+		}
+		if m := pnpmBuild.FindStringSubmatch(l.text); m != nil && l.op == '+' && m[3] != "false" {
+			if strings.Trim(m[2], `'"`) != "" { // an entry on one line
+				current = ""
 			}
-			s.add(Finding{Kind: KindInstallScript, What: what, File: p, Line: l.num, Note: note})
+			script(l, current)
 		}
 	}
 }
