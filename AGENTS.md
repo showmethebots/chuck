@@ -90,7 +90,7 @@ delete it rather than rewrite it.
   comment of its own"). A failure status (findings a sweep left
   before #73) cannot be approved past. A hold is never a model's
   confidence. The risk-path hold matters because a consumer repo's
-  `CODEOWNERS` covers only `.claude/**` and `.github/**`: it is what keeps
+  `CODEOWNERS` may cover only `.claude/**` and `.github/**`: it is what keeps
   a worker's verdict from merging a migration or a dependency change.
 - **chuck assigns only in a repo where no doctor check misses (#168).**
   `loop.startNext` gives a ready issue to a builder only with a

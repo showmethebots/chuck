@@ -551,9 +551,9 @@ This skips the `awaiting-approval` gate for that builder's work, so the
 flag is only for an App whose key nobody else can reach: for Claude the
 approval is Clark asking in chat, and `smtb-claude`'s key never leaves his
 own machine. An App that anyone else can use (a shared builder App) must
-not have it. The review prompt applies the `#N AC-n` test-name rule only
-when the issue has `AC-n` lines; for a self-started issue, Context says
-"Issue criteria: none" and the rule is off.
+not have it. The review prompt applies the test-name rule (Provenance,
+under The ratchet) only when the issue has `AC-n` lines; for a self-started
+issue, Context says "Issue criteria: none" and the rule is off.
 
 #### Trust, by author only
 
@@ -721,8 +721,10 @@ Every criterion the validator passes becomes a permanent end-to-end test.
 
 Keeping the suite coherent:
 
-- **Provenance.** Every test is named `#N AC-n: ...`. A test without one
-  is a review finding.
+- **Provenance.** A test that proves a criterion is named `#N AC-n: ...`,
+  and one that proves none is named `#N: ...`. A test with neither, or one
+  that proves a criterion and does not name it, is a review finding. Only a
+  `#N AC-n` test can be the target of a `Supersedes` line.
 - **Intake checks for conflicts.** chuck passes the suite's test names
   into the intake prompt. A new criterion that contradicts an existing
   test gets a `Supersedes: #N AC-n` line under it in the issue, which you
