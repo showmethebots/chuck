@@ -10,9 +10,11 @@ chuck-wide configuration, changed only by pull request.
   `loop.json` names it. `${VAR}` is the only
   substitution and resolves from the environment; `private_key`,
   `oauth_client_secret` and `setup_app.client_secret` may only be
-  references. `code_owner` is the GitHub login or `org/team`, without the `@`,
-  that a repo's setup names in CODEOWNERS (#115); without it setup makes no
-  plan.
+  references. `code_owner` (required) is the GitHub login or `org/team`,
+  without the `@`, that every repo's CODEOWNERS must name: a repo's setup
+  writes it (#115), `chuck repo doctor` checks it unless `--code-owner`
+  says otherwise (#167), and chuck assigns no work in a repo that names
+  another (#168).
   `warden` names the OpenAI model that reviews kernel changes in shadow
   (#200), its reasoning `effort`, its price per million tokens and
   `monthly_usd`, a cap of its own apart from `spend`. The key is not here:
@@ -26,7 +28,8 @@ chuck-wide configuration, changed only by pull request.
 Risk-path globs in `loop.json` are matched from the repo root
 (`package.json` is the root file only; `**/package.json` is any), and
 `.claude/**` and `.github/**` are risk paths in every repo whatever the
-file lists.
+file lists. A line break in a file name hides nothing: `*`, `?` and `**`
+match it.
 
 `auto_merge` in `loop.json` decides who merges a pull request whose
 fresh review of the head is clean. On, chuck merges it with no person
@@ -78,7 +81,9 @@ host there and receive a worker's tokens. A wildcard one level up, such as
 (`anyone.s3.amazonaws.com` stays refused at the proxy). List those hosts exactly
 (`d111111abcdef8.cloudfront.net`). Every entry, wildcards included, is a
 place a prompt-injected worker can send what it holds, so approve each one
-as such. chuck serves the run's whole list to the worker in its
+as such. A host whose addresses are all private, or the worker Machine's
+own, is refused even when it is listed or is the `dev_url` host (#68).
+chuck serves the run's whole list to the worker in its
 spec (#62). Because `loop.json` is a risk path, a repo cannot widen its
 own list without a human approving the change.
 
@@ -124,9 +129,15 @@ entry).
 The repo's `loop.json` must also name the builder, and its App must pass the permission check, or the PR is not taken.
 A self-started issue needs `AC-n` lines in a repo that validates; in a merge-only repo it needs none.
 In a repo with no builders, approved issues wait in `unstaffed` until one
-is named. Otherwise chuck assigns each ready issue, of the builders whose
-App permissions it has checked and passed, the one with the fewest active
-items; when none passes, the issue escalates with each builder's reason.
+is named. Otherwise chuck first runs `chuck repo doctor`'s checks on the
+repo itself (#168), with `code_owner` above as the owner CODEOWNERS must
+name: while one misses, approved issues wait in `ready` and the repo's page
+on the dashboard says what to fix. One of those checks is the App permission
+check below, on every builder the repo names, so a single refused builder
+holds the whole repo. Then chuck assigns each ready issue, of the builders
+whose permissions it has checked and passed, the one with the fewest active
+items; only when none passes just after doctor did does the issue escalate,
+with each builder's reason.
 chuck reads them from GitHub's App endpoint, using the login of
 `bot_id`, with its own installation token (an App chuck cannot see is a
 404 and is refused; a private App in the same org reads fine, #95). It

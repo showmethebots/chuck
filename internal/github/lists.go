@@ -70,21 +70,13 @@ func (c *Client) Statuses(ctx context.Context, sha string) ([]Status, error) {
 	})
 }
 
-// SubIssues lists the numbers of an issue's sub-issues.
-func (c *Client) SubIssues(ctx context.Context, number int) ([]int, error) {
-	issues, err := pages(func(page int) ([]Issue, error) {
+// SubIssues lists an issue's sub-issues.
+func (c *Client) SubIssues(ctx context.Context, number int) ([]Issue, error) {
+	return pages(func(page int) ([]Issue, error) {
 		var out []Issue
 		err := c.call(ctx, http.MethodGet, c.repoPath("/issues/%d/sub_issues?per_page=100&page=%d", number, page), nil, &out)
 		return out, err
 	})
-	if err != nil {
-		return nil, err
-	}
-	ns := make([]int, 0, len(issues))
-	for _, is := range issues {
-		ns = append(ns, is.Number)
-	}
-	return ns, nil
 }
 
 // IssueEvent is one entry of an issue's or PR's timeline of events.

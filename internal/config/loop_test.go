@@ -225,6 +225,41 @@ func TestCompileGlob(t *testing.T) {
 	}
 }
 
+// git allows a line break in a file name, so every wildcard has to match one
+// (#106), and the pattern still has to match the whole name.
+func TestCompileGlobMatchesLineBreaks(t *testing.T) {
+	for _, tc := range []struct {
+		glob, path string
+		want       bool
+	}{
+		{"deploy/**", "deploy/a\nb.sh", true},
+		{"deploy/**", "deploy/a\nb/c.txt", true},
+		{"deploy/**", "deploy/a/\n", true},
+		{"deploy/**", "x\ndeploy/a.sh", false},
+		{"deploy/*", "deploy/a\nb.sh", true},
+		{"*/run.sh", "a\nb/run.sh", true},
+		{"deploy/*", "deploy/a\nb/c.txt", false},
+		{"a?b", "a\nb", true},
+		{"a?b", "a/b", false},
+		{"**/migrations/**", "docs/migrations/a\nb.txt", true},
+		{"**/migrations/**", "docs/a\nb/migrations/c.txt", true},
+		{"**/migrations/**", "migrations/a\nb/c.txt", true},
+		{"**/migrations/**", "docs/migrations\n/c.txt", false},
+		{"**/*.sql", "docs/a\nb.sql", true},
+		{"**/*.sql", "docs/a.sql\nb.md", false},
+		{"**/*.sql", "docs/a.sql\n", false},
+		{"go.mod", "go.mod\n", false},
+	} {
+		re, err := compileGlob(tc.glob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := re.MatchString(tc.path); got != tc.want {
+			t.Errorf("%q on %q = %v, want %v", tc.glob, tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestDurationJSON(t *testing.T) {
 	var d Duration
 	if err := json.Unmarshal([]byte(`"90m"`), &d); err != nil || d.Std() != 90*time.Minute {

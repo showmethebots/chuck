@@ -20,11 +20,14 @@ import (
 // revoke the sign-in.
 func TestOrgSetup(t *testing.T) {
 	for _, apply := range []bool{false, true} {
-		t.Run(fmt.Sprintf("apply=%v", apply), func(t *testing.T) { testOrgSetup(t, apply) })
+		t.Run(fmt.Sprintf("apply=%v", apply), func(t *testing.T) { testOrgSetup(t, apply, false) })
 	}
+	t.Run("the plan cannot be printed", func(t *testing.T) { testOrgSetup(t, true, true) })
 }
 
-func testOrgSetup(t *testing.T, apply bool) {
+// testOrgSetup plans or applies. With cut the plan cannot be printed, so
+// nothing may be applied.
+func testOrgSetup(t *testing.T, apply, cut bool) {
 	var calls []string
 	var retargeted string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,18 +90,28 @@ func testOrgSetup(t *testing.T, apply bool) {
 	if apply {
 		args = []string{"org-setup", "--chuck-app-id", "99", "--apply", "--code-owner", "me", "--state-dir", dir, "o"}
 	}
+	out := io.Writer(&stdout)
+	if cut {
+		out = closedPipe{}
+	}
 	code := runRepo(context.Background(), args,
-		func(k string) string { return env[k] }, "../../config", &stdout, &stderr)
+		func(k string) string { return env[k] }, "../../config", out, &stderr)
+	if cut {
+		if code != 1 || !strings.Contains(stderr.String(), "the output was cut off") {
+			t.Errorf("exit %d: %s", code, stderr.String())
+		}
+		apply = false
+	}
 	// The fake reader answers nothing, so doctor misses on the changed repo.
 	want := 0
 	if apply {
 		want = 1
 	}
-	if code != want || apply != strings.Contains(stderr.String(), "doctor found 1 misses") || apply != (reader.reads > 0) {
+	if !cut && (code != want || apply != strings.Contains(stderr.String(), "doctor found 1 misses") || apply != (reader.reads > 0)) {
 		t.Fatalf("exit %d, %d doctor reads: %s", code, reader.reads, stderr.String())
 	}
 	saved, _ := filepath.Glob(filepath.Join(dir, "chuck-org-setup-o-*.json"))
-	if apply != (len(saved) == 1) || apply == strings.Contains(stdout.String(), "Nothing was changed") || !strings.Contains(stderr.String(), "AB-CD") {
+	if !cut && (apply != (len(saved) == 1) || apply == strings.Contains(stdout.String(), "Nothing was changed") || !strings.Contains(stderr.String(), "AB-CD")) {
 		t.Errorf("stdout %s\nstderr %s", stdout.String(), stderr.String())
 	}
 	for _, c := range calls {
@@ -110,6 +123,10 @@ func testOrgSetup(t *testing.T, apply bool) {
 		t.Errorf("last call %s, want the revoke", calls[len(calls)-1])
 	}
 }
+
+type closedPipe struct{}
+
+func (closedPipe) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 // fakeReader is a doctor.Reader that finds nothing.
 type fakeReader struct{ reads int }

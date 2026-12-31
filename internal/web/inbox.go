@@ -127,6 +127,11 @@ type flowRow struct {
 	Note  string
 	Since time.Time
 	Run   int64 // an open run, linked when set
+	// Doctor says a check doctor misses holds this issue from a builder
+	// (#168); the repo's page says which.
+	Doctor bool
+	// After is what this issue waits for (#176), nil when nothing.
+	After *waitsFor
 }
 
 type flowGroup struct {
@@ -302,6 +307,10 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 			covered[x.Number] = true
 		}
 	}
+	doctorHeld, err := p.doctorHolds(ctx, rp, items)
+	if err != nil {
+		return err
+	}
 	for _, it := range items {
 		st := loop.State(it.State)
 		if st.Terminal() {
@@ -334,6 +343,8 @@ func (p *Pages) fill(r *http.Request, box *inbox, groups []flowGroup, rp memory.
 					continue
 				}
 				row := flowRow{Repo: rp, Item: it, Title: titleOf(it, byNumber), Since: it.StateSince, Note: string(st)}
+				row.Doctor = doctorHeld && st == loop.StateReady
+				row.After = b.afterOf(rp, it, items)
 				if run := openByItem[it.ID]; run != nil {
 					row.Run = run.ID
 					row.Note = run.Stage + " run"
@@ -653,6 +664,12 @@ func effectOf(bt button, it memory.Item) string {
 	case loop.ActionRequeue:
 		if it.EscalatedFrom == string(loop.StateValidating) {
 			return "Runs chuck's after-merge checks again."
+		}
+		switch loop.State(it.EscalatedFrom) {
+		case loop.StateReady:
+			return "Puts it back in the queue, still approved."
+		case loop.StateBuilding:
+			return "Gives it back to its builder, or puts it back in the queue while no slot is free."
 		}
 		return "Sends it back into the loop where it stopped."
 	case loop.ActionCloseOut:

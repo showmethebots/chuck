@@ -169,8 +169,8 @@ type Proxy struct {
 // addresses, so a listed name that resolves to one cannot reach the
 // Machine's loopback services or the metadata address. It allows
 // private ranges (10/8, 172.16/12, 192.168/16, fc00::/7, which holds
-// Fly's fdaa::/16), because CHUCK_URL may be a private address; a caller
-// that knows its private destinations should pass a tighter AllowAddr.
+// Fly's fdaa::/16); a caller that knows its private destinations should
+// pass a tighter AllowAddr, as chuck-worker does.
 func DefaultAllowAddr(a netip.Addr) bool {
 	a = a.Unmap()
 	return a.IsValid() && !a.IsLoopback() && !a.IsUnspecified() &&
@@ -178,7 +178,9 @@ func DefaultAllowAddr(a netip.Addr) bool {
 		!a.IsInterfaceLocalMulticast() && !a.IsMulticast()
 }
 
-var errRefused = errors.New("refused")
+// errNoAddr is dial's error when AllowAddr accepts none of a host's
+// addresses.
+var errNoAddr = errors.New("no permitted address")
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodConnect {
@@ -196,13 +198,27 @@ func (p *Proxy) check(method, host string, port int) string {
 		reason = "not on the allowlist"
 	}
 	allowed := reason == "" || p.ReportOnly
-	if p.Log != nil {
-		p.Log(Event{Time: time.Now().UTC(), Method: method, Host: normalize(host), Port: port, Allowed: allowed, Reason: reason})
-	}
+	p.log(method, host, port, allowed, reason)
 	if allowed {
 		return ""
 	}
 	return reason
+}
+
+func (p *Proxy) log(method, host string, port int, allowed bool, reason string) {
+	if p.Log != nil {
+		p.Log(Event{Time: time.Now().UTC(), Method: method, Host: normalize(host), Port: port, Allowed: allowed, Reason: reason})
+	}
+}
+
+// logDialErr logs a request check let through that dial then refused by
+// address, in report-only mode too. It is an event of its own, after
+// check's: a request is logged before its name is resolved, so that one
+// that never finishes is still on record.
+func (p *Proxy) logDialErr(method, host string, port int, err error) {
+	if errors.Is(err, errNoAddr) {
+		p.log(method, host, port, false, errNoAddr.Error())
+	}
 }
 
 func splitTarget(hostport string, defPort int) (string, int, error) {
@@ -233,6 +249,7 @@ func (p *Proxy) serveConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	upstream, err := p.dial(r.Context(), host, port)
 	if err != nil {
+		p.logDialErr(r.Method, host, port, err)
 		http.Error(w, "egress: "+host+": "+err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -311,6 +328,7 @@ func (p *Proxy) serveForward(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := p.roundTripper().RoundTrip(out)
 	if err != nil {
+		p.logDialErr(r.Method, host, port, err)
 		http.Error(w, "egress: "+host+": "+err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -376,7 +394,7 @@ func (p *Proxy) dial(ctx context.Context, host string, port int) (net.Conn, erro
 		}
 	}
 	var d net.Dialer
-	lastErr := error(fmt.Errorf("%w: no permitted address", errRefused))
+	lastErr := error(fmt.Errorf("refused: %w", errNoAddr))
 	for _, a := range addrs {
 		if !allow(a) {
 			continue

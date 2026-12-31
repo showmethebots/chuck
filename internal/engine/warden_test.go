@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -130,7 +131,7 @@ func TestWardenJudgesEachHeadOnce(t *testing.T) {
 }
 
 // The rules run elsewhere (wardenproc). Trouble there is tried again; an
-// answer that they ran out of memory or time is not, until the next push.
+// answer that they died is not, until the next push.
 func TestWardenRulesThatDoNotFinish(t *testing.T) {
 	fx, pr, rev := wardenFixture(t)
 	calls, fail := 0, errors.New("cannot start")
@@ -139,16 +140,21 @@ func TestWardenRulesThatDoNotFinish(t *testing.T) {
 		if calls++; calls == 1 {
 			return warden.Examined{}, fail
 		}
-		return warden.Unfinished(in), nil
+		return warden.Unfinished(in, "crashed", "exit status 2: panic: boom"), nil
 	}
 	fx.wardenOnce(0)
 	if _, ok, _ := fx.store.LatestWarden(fx.ctx, fx.item(memory.KindPR, 6).ID); ok {
 		t.Error("saved a report of a check that never ran")
 	}
+	var log bytes.Buffer
+	fx.e.Log = slog.New(slog.NewTextHandler(&log, nil))
 	for range 3 {
 		fx.wardenOnce(24 * time.Hour)
 	}
-	if _, r := wardenOf(t, fx); r.Verdict != warden.Undecided || calls != 2 || len(rev.asked) != 0 {
+	if s := log.String(); strings.Count(s, "panic: boom") != 1 || !strings.Contains(s, "number=6") {
+		t.Errorf("the log does not say how it died, once: %s", s)
+	}
+	if _, r := wardenOf(t, fx); r.Verdict != warden.Undecided || r.Findings[0].Rule != "the rules crashed on this change" || calls != 2 || len(rev.asked) != 0 {
 		t.Errorf("%d calls: %+v", calls, r)
 	}
 	pr.Head.SHA, fx.e.Examine = newHead, examine

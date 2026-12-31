@@ -51,6 +51,7 @@ type PageStore interface {
 	ItemByNumber(ctx context.Context, repoID int64, kind string, number int) (memory.Item, error)
 	InsertAnswer(ctx context.Context, a memory.Answer, at time.Time) error
 	Tryouts(ctx context.Context, repoID int64) (map[int64]memory.Tryout, error)
+	DoctorOf(ctx context.Context, repoID int64) (memory.Doctor, bool, error)
 	LatestPowers(ctx context.Context, itemID int64) (memory.Powers, bool, error)
 	LatestWarden(ctx context.Context, itemID int64) (memory.Warden, bool, error)
 	WardenSpend(ctx context.Context, since time.Time) (float64, error)
@@ -88,8 +89,8 @@ type Pages struct {
 	// IssueAuthors are the bots, besides humans, whose issues Approve all
 	// may take (config issue_authors, #113).
 	IssueAuthors []int64
-	// Survey is what /repos' Refresh holds each repo to (#140). Its
-	// CodeOwner is whoever presses.
+	// Survey is what /repos' Refresh and the read after an apply hold each
+	// repo to (#140). survey fills in its CodeOwner.
 	Survey doctor.SurveyOptions
 	Log    *slog.Logger
 	// MonthlyCapUSD and PerRepoCapUSD are spend.monthly_usd and
@@ -105,7 +106,7 @@ type Pages struct {
 	tmpl map[string]*template.Template
 	// auth signs a person in again for an approval (stepup.go); Mount sets it.
 	auth *Auth
-	// plans holds each Set up plan in memory (#141).
+	// plans holds each Set up and Create plan in memory (#141, #143).
 	plansMu sync.Mutex
 	plans   map[planKey]shownPlan
 	// refusals holds why a press was refused, for the page it goes back
@@ -122,7 +123,7 @@ func (p *Pages) now() time.Time {
 	return time.Now()
 }
 
-var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend", "doctor", "setup", "setupplan", "setupresult"}
+var pageNames = []string{"home", "repos", "repo", "item", "run", "webhooks", "spend", "doctor", "setup", "setupplan", "setupresult", "create", "createplan", "createresult"}
 
 // refresh is how often, in seconds, chuck.js reloads a page that shows
 // work in progress.
@@ -148,7 +149,7 @@ func (p *Pages) parse() error {
 	}
 	p.tmpl = map[string]*template.Template{}
 	for _, name := range pageNames {
-		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/"+name+".html")
+		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/setupparts.html", "templates/"+name+".html")
 		if err != nil {
 			return err
 		}
@@ -170,8 +171,11 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 	page("GET /repos", p.repos)
 	page("GET /repos/{owner}/{repo}/doctor", p.doctorPage)
 	page("GET /repos/{owner}/{repo}/setup", p.setupPage)
-	page("GET /repos/{owner}/{repo}/setup/plan", p.planPage)
-	page("GET /repos/{owner}/{repo}/setup/result", p.resultPage)
+	page("GET /repos/{owner}/{repo}/setup/plan", p.planPage(setUp))
+	page("GET /repos/{owner}/{repo}/setup/result", p.resultPage(setUp))
+	page("GET /repos/new", p.createPage)
+	page("GET /repos/{owner}/{repo}/create/plan", p.planPage(create))
+	page("GET /repos/{owner}/{repo}/create/result", p.resultPage(create))
 	page("GET /r/{owner}/{repo}", p.repo)
 	page("GET /r/{owner}/{repo}/i/{n}", p.item)
 	page("GET /r/{owner}/{repo}/runs/{id}", p.run)
@@ -186,7 +190,9 @@ func (p *Pages) Mount(mux *http.ServeMux, a *Auth) error {
 		a.stepUp = p.approved
 		action("POST /repos/refresh", p.refreshRepos)
 		action("POST /repos/{owner}/{repo}/setup", p.showPlan)
-		action("POST /repos/{owner}/{repo}/setup/apply", p.applyPlan)
+		action("POST /repos/{owner}/{repo}/setup/apply", p.applyPlan(setUp))
+		action("POST /repos/new", p.showCreatePlan)
+		action("POST /repos/{owner}/{repo}/create/apply", p.applyPlan(create))
 		action("POST /r/{owner}/{repo}/intake", p.intake)
 		action("POST /r/{owner}/{repo}/i/{n}/act", p.act)
 		action("POST /r/{owner}/{repo}/i/{n}/answer", p.answer)
@@ -360,7 +366,7 @@ func (p *Pages) repos(w http.ResponseWriter, r *http.Request) {
 	}
 	p.render(w, r, "repos", "repos", map[string]any{"Repos": rows, "Unstaffed": unstaffed, "Running": open,
 		"CanAct": p.Actions != nil, "Refused": p.refusedNotice(r),
-		"CanRefresh": p.canRefresh(), "RefreshFailed": r.URL.Query().Get("refresh") == "failed",
+		"CanRefresh": p.canRefresh(), "CanCreate": p.canSetup(), "RefreshFailed": r.URL.Query().Get("refresh") == "failed",
 		"NotRevoked": r.URL.Query().Get("revoke") == "failed"})
 }
 
@@ -458,10 +464,10 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 			// No reviewed sha, so no Approve merge here: the spec's repo
 			// page does not list it, and it belongs beside the review it
 			// approves, on the item page.
-			// Withdraw approval is on the item's page: queued work is a
-			// list here, not a row of asks.
+			// Withdraw approval and Take it back are on the item's page:
+			// work underway is a list here, not a row of asks.
 			for _, b := range brief.approachButtons(it, itemButtons(rp, it, openByItem[it.ID], "")) {
-				if b.Action != loop.ActionUnapprove {
+				if b.Action != loop.ActionUnapprove && b.Action != loop.ActionRelease {
 					row.Buttons = append(row.Buttons, b)
 				}
 			}
@@ -472,8 +478,14 @@ func (p *Pages) repo(w http.ResponseWriter, r *http.Request) {
 		}
 		groups[len(groups)-1].Items = append(groups[len(groups)-1].Items, row)
 	}
+	checked, err := p.doctorOf(r.Context(), rp, items)
+	if err != nil {
+		p.fail(w, r, err)
+		return
+	}
 	p.render(w, r, "repo", rp.Owner+"/"+rp.Name, map[string]any{
-		"Repo": rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
+		"Doctor": checked,
+		"Repo":   rp, "Groups": groups, "Approaches": approaches, "Config": prettyJSON(rp.ConfigJSON),
 		"CanAct": canAct, "Refused": p.refusedNotice(r), "Outside": outside,
 		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }
@@ -612,7 +624,7 @@ func (p *Pages) item(w http.ResponseWriter, r *http.Request) {
 	// Newest transition first: the latest is what a reader wants.
 	sort.SliceStable(trs, func(i, j int) bool { return trs[i].ID > trs[j].ID })
 	p.render(w, r, "item", fmt.Sprintf("%s/%s #%d", rp.Owner, rp.Name, it.Number), map[string]any{
-		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked,
+		"Repo": rp, "Item": it, "Transitions": trs, "Runs": runs, "Linked": linked, "After": brief.afterOf(rp, it, all),
 		"Open": open, "Buttons": buttons, "Brief": lines, "PR": pr, "Why": why, "Holds": holds, "CanAct": p.Actions != nil, "Refused": p.refusedNotice(r),
 		"NotApproved": r.URL.Query().Get("approval") == "failed", "Answer": answerNotice(r.URL.Query().Get("answer"))})
 }

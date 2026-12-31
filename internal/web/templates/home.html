@@ -94,7 +94,7 @@
 <section class="flow">
   <h2>{{.Name}} <span class="note">{{.Note}}</span></h2>
   <ul>
-  {{range .Rows}}<li><a class="num" href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">#{{.Item.Number}}</a> <span class="t">{{.Title}} <span class="where">{{.Repo.Name}}</span></span> <span class="age">{{if .Run}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run}}">{{.Note}}</a>{{else}}{{.Note}}{{end}} · {{ago .Since}}</span></li>
+  {{range .Rows}}<li><a class="num" href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">#{{.Item.Number}}</a> <span class="t">{{.Title}} <span class="where">{{.Repo.Name}}</span></span> <span class="age">{{if .Run}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/runs/{{.Run}}">{{.Note}}</a>{{else if .Doctor}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}">held by doctor</a>{{else if .After}}{{template "after" .}}{{else}}{{.Note}}{{end}} · {{ago .Since}}</span></li>
   {{end}}</ul>
 </section>
 {{else}}
@@ -105,7 +105,7 @@
 {{else}}
 {{if .Done}}
 <ul class="done">
-{{range .Done}}<li><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}" class="t">{{.Title}}</a> <span class="age">#{{.Item.Number}} {{.Repo.Name}}, {{.Note}}, {{ago .Since}} ago</span></li>
+{{range .Done}}<li><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}" class="t">{{.Title}}</a> <span class="age">#{{.Item.Number}} {{.Repo.Name}}, {{.Note}}, {{template "when" (ago .Since)}}</span></li>
 {{end}}</ul>
 {{if gt .DoneCount (len .Done)}}<p class="empty">The newest {{len .Done}} of {{.DoneCount}}.</p>{{end}}
 {{else}}
@@ -116,3 +116,4 @@
 {{end}}
 {{end}}
 
+{{define "after"}}{{if .After.Unread}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/i/{{.Item.Number}}">held: fix its Depends on</a>{{else}}after {{template "afterIssues" .}}{{end}}{{end}}

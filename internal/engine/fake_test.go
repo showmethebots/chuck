@@ -7,12 +7,14 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/showmethebots/chuck/internal/doctor/doctortest"
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/memory"
 )
@@ -50,6 +52,8 @@ type fakeIssue struct {
 	subs     []int
 	isPR     bool // GetIssue answers as a pull request, which is not an issue
 	missing  bool // GetIssue answers 404
+	closed   bool
+	foreign  bool // as a sub-issue it is in another repo
 	edited   time.Time
 }
 
@@ -90,10 +94,19 @@ type fakeGitHub struct {
 	mergeBase string
 	// readErr fails ReadSmallFile of one file, by "path@ref".
 	readErr map[string]error
+	// doctor answers Get, doctor's reads (#168). Its builder Apps are its
+	// own, not users and apps: a test that refuses a builder there tests
+	// the check that follows doctor's. getErr fails one path.
+	doctor *doctortest.Repo
+	getErr map[string]error
 }
 
 func newFakeGitHub() *fakeGitHub {
+	d := doctortest.Passing("showmethebots/demos", "tinker/", "forge/")
+	d.App(41, 42, "tinker-minion")
+	d.App(43, 44, "forge-minion")
 	return &fakeGitHub{
+		doctor: d, getErr: map[string]error{},
 		loopJSON: validLoop, loopSHA: "blob1",
 		issues: map[int]*fakeIssue{}, prs: map[int]*github.PR{}, files: map[int][]github.File{},
 		reviews: map[int][]github.Review{}, runs: map[string][]github.CheckRun{},
@@ -185,6 +198,14 @@ func (f *fakeGitHub) GetIssue(_ context.Context, n int) (github.Issue, error) {
 		return github.Issue{}, &github.APIError{Status: 404}
 	}
 	out := github.Issue{Number: n, Title: is.title, Body: is.body, State: "open"}
+	if is.closed {
+		out.State = "closed"
+	}
+	for up, p := range f.issues {
+		if slices.Contains(p.subs, n) && up != n {
+			out.ParentIssueURL = fmt.Sprintf("https://api.github.com/repos/showmethebots/demos/issues/%d", up)
+		}
+	}
 	if is.isPR {
 		out.PullRequest = &struct{}{}
 	}
@@ -223,11 +244,24 @@ func (f *fakeGitHub) IssueEvents(_ context.Context, n int) ([]github.IssueEvent,
 	return append([]github.IssueEvent(nil), f.issue(n).events...), nil
 }
 
-func (f *fakeGitHub) SubIssues(_ context.Context, n int) ([]int, error) {
+func (f *fakeGitHub) SubIssues(_ context.Context, n int) ([]github.Issue, error) {
 	if err := f.enter("SubIssues"); err != nil {
 		return nil, err
 	}
-	return f.issue(n).subs, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []github.Issue
+	for _, s := range f.issue(n).subs {
+		is := github.Issue{Number: s, Body: f.issue(s).body, State: "open", RepositoryURL: "https://api.github.com/repos/showmethebots/demos"}
+		if f.issue(s).closed {
+			is.State = "closed"
+		}
+		if f.issue(s).foreign {
+			is.RepositoryURL += "-other"
+		}
+		out = append(out, is)
+	}
+	return out, nil
 }
 
 func (f *fakeGitHub) OpenIssuesWithLabel(_ context.Context, label string) ([]github.Issue, error) {
@@ -378,6 +412,28 @@ func (f *fakeGitHub) MergeBase(_ context.Context, base, _ string) (string, error
 		return f.mergeBase, nil
 	}
 	return base, nil
+}
+
+// Get answers doctor's reads: a repo every check passes on, unless a test
+// changed it. loop.json is the one ReadFile serves. What needs Secrets or
+// Administration is refused as GitHub refuses an App without them.
+func (f *fakeGitHub) Get(_ context.Context, path string) ([]byte, error) {
+	if err := f.enter("Get"); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.getErr[path]; err != nil {
+		return nil, err
+	}
+	f.doctor.File(github.LoopConfigPath, f.loopJSON)
+	if b, ok := f.doctor.Answers[path]; ok {
+		return []byte(b), nil
+	}
+	if path == f.doctor.Path("/actions/secrets") || path == f.doctor.Path("/actions/permissions/workflow") {
+		return nil, &github.APIError{Status: 403, Method: "GET", Path: path, Message: "Resource not accessible by integration"}
+	}
+	return nil, &github.APIError{Status: 404, Method: "GET", Path: path, Message: "Not Found"}
 }
 
 func (f *fakeGitHub) UserByID(_ context.Context, id int64) (github.User, error) {
@@ -573,7 +629,7 @@ func newFixture(t *testing.T) *fixture {
 	fx := &fixture{t: t, ctx: ctx, store: s, gh: newFakeGitHub(), lnch: &fakeLauncher{}, now: t0}
 	fx.gh.clock = func() time.Time { return fx.now }
 	fx.e = &Engine{Store: s, GitHub: fx.gh, Launcher: fx.lnch, Humans: []int64{human},
-		Tick: 30 * time.Minute, Retention: 720 * time.Hour,
+		CodeOwner: doctortest.CodeOwner, Tick: 30 * time.Minute, Retention: 720 * time.Hour,
 		Log: slog.New(slog.NewTextHandler(logOut, nil)), Now: func() time.Time { return fx.now }}
 	return fx
 }

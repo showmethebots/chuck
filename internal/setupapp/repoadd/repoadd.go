@@ -1,10 +1,11 @@
 // Package repoadd plans and applies the setup of an existing repo for chuck
-// (#115): the one engine behind the dashboard's Set up form (#141, #142) and
-// `chuck repo add`. The settings, their defaults and their validation live
-// here only.
+// (#115) and the creation of a new one (#144, #145): the one engine behind
+// the dashboard's Set up form (#141, #142) and Create form (#143), `chuck repo
+// add` and `chuck repo new`. The settings, their defaults and their validation
+// live here only.
 //
 // A plan reads GitHub through a doctor.Reader, which can only GET, so
-// planning cannot change anything. Only Apply takes a Writer.
+// planning cannot change anything. Only Apply and ApplyNew take a Writer.
 package repoadd
 
 import (
@@ -86,7 +87,7 @@ type Problems map[string]string
 func (s Settings) Check(c *config.Chuck) Problems {
 	p := Problems{}
 	if s.Stack != "" && preset.TestCommand(s.Stack) == "" {
-		p[FieldStack] = "Choose node, go or static, or leave it to be guessed."
+		p[FieldStack] = "Choose " + preset.Choices + ", or leave it to be guessed."
 	}
 	if s.Test != "" {
 		if err := preset.CheckTest(s.Test); err != nil {
@@ -95,7 +96,7 @@ func (s Settings) Check(c *config.Chuck) Problems {
 	}
 	if s.Builder != "" {
 		if _, ok := c.Builder(s.Builder); !ok {
-			p[FieldBuilder] = "chuck's config lists no builder of this name."
+			p[FieldBuilder] = fmt.Sprintf("chuck's config lists no builder named %q.", s.Builder)
 		}
 	}
 	if s.Gate != GateChuck && s.Gate != GateOwner {
@@ -134,14 +135,31 @@ type File struct {
 	// Exists says the repo has the file now, holding Old.
 	Exists   bool
 	Old, New string
+	// Vendored says the file is one of the skills, as chuck vendors them,
+	// which a plan names without showing.
+	Vendored bool
 }
 
 // Plan is everything an apply would change.
 type Plan struct {
 	Owner, Repo string
 	Branch      string
-	Stack       preset.Stack
-	Files       []File
+	// New is a repo with no commit yet (BuildNew): its files are one seed
+	// commit pushed to Branch, not a pull request.
+	New bool
+	// Exists says a New repo is on GitHub already, empty. Visibility is
+	// what a New repo has, or will be made with.
+	Exists     bool
+	Visibility string
+	Stack      preset.Stack
+	Files      []File
+	// Kept is the repo's own CI and agent files, which a setup leaves alone.
+	Kept []string
+	// Notes says what of the repo's own the plan keeps or drops that the
+	// person should know before applying it.
+	Notes []string
+	// SkillsVersion is the agent-skills version of the vendored files.
+	SkillsVersion string
 	// Labels are the labels to be made.
 	Labels []string
 	// GateBefore is "" when the repo has no merge-gate value.
@@ -157,11 +175,14 @@ type Plan struct {
 	// and renders with again.
 	settings Settings
 	options  preset.Options
+	// riskGone is the risk paths the repo's loop.json has and the new one
+	// has not.
+	riskGone []string
 }
 
 // Changes reports whether an apply would change anything.
 func (p *Plan) Changes() bool {
-	return len(p.Files) > 0 || len(p.Labels) > 0 || p.GateBefore != p.GateAfter || !p.AutoMergeOn
+	return p.New || len(p.Files) > 0 || len(p.Labels) > 0 || p.GateBefore != p.GateAfter || !p.AutoMergeOn
 }
 
 // labelNames is every label a setup makes.
@@ -204,12 +225,23 @@ func get(ctx context.Context, rd doctor.Reader, path string, out any) error {
 // Refusal is why Build gives no plan when no read failed: asking again
 // gives the same answer until the settings, the repo, chuck's config or the
 // person's access changes. Every other error of Build is a failed read.
-type Refusal struct{ why string }
+type Refusal struct {
+	why string
+	// HasCommits says the repo to create is there already, with commits: it
+	// is Build's to plan, not BuildNew's.
+	HasCommits bool
+	// NoCommits says the repo to set up has no commit: it is BuildNew's to
+	// plan, not Build's. Visibility is then what the repo is.
+	NoCommits  bool
+	Visibility string
+}
 
 func (r *Refusal) Error() string { return r.why }
 
+// refuse escapes the whole reason: it can hold a name from the repo, and the
+// CLI prints it as it is.
 func refuse(format string, args ...any) error {
-	return &Refusal{fmt.Sprintf(format, args...)}
+	return &Refusal{why: oneLine(fmt.Sprintf(format, args...))}
 }
 
 // ErrNoRepo is a repo GitHub does not show to the person asking.
@@ -228,6 +260,7 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 	var r struct {
 		DefaultBranch string `json:"default_branch"`
+		Visibility    string `json:"visibility"`
 		// Nil when the person may not see the repo's settings.
 		AllowAutoMerge *bool `json:"allow_auto_merge"`
 		Owner          struct {
@@ -246,6 +279,14 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 	if r.Owner.Type == "User" {
 		return nil, refuse("only an organization's repo has a merge-gate property to set")
 	}
+	// A setup is a pull request, which takes a commit to open against. Said
+	// here, before an apply has made labels and set the gate.
+	if empty, err := noCommits(ctx, rd, base); err != nil {
+		return nil, err
+	} else if empty {
+		return nil, &Refusal{NoCommits: true, Visibility: r.Visibility,
+			why: fmt.Sprintf("%s/%s has no commit yet: `chuck repo new %s/%s` makes its first", owner, repo, owner, repo)}
+	}
 	// Apply commits to HeadBranch, which must never be the default branch.
 	if strings.EqualFold(r.DefaultBranch, HeadBranch) {
 		return nil, refuse("the default branch is %s, which the setup pull request needs for its own", HeadBranch)
@@ -260,7 +301,7 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 		var root []struct {
 			Name string `json:"name"`
 		}
-		// An empty repo answers 404.
+		// A repo with no files may answer 404.
 		if err := get(ctx, rd, base+"/contents", &root); err != nil && !notFound(err) {
 			return nil, err
 		}
@@ -271,19 +312,51 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 		out.Stack = preset.Guess(names)
 	}
 
+	gate, err := readGate(ctx, rd, base)
+	if err != nil {
+		return nil, err
+	}
+	out.GateBefore = gate
+
+	have, err := readLabels(ctx, rd, base)
+	if err != nil {
+		return nil, err
+	}
+	if err := out.render(ctx, rd, base, c.CodeOwner, r.Visibility, have); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// noCommits reads whether the repo has none, which GitHub answers with 409.
+func noCommits(ctx context.Context, rd doctor.Reader, base string) (bool, error) {
+	_, err := rd.Get(ctx, base+"/commits?per_page=1")
+	var se *doctor.StatusError
+	if errors.As(err, &se) && se.Status == http.StatusConflict {
+		return true, nil
+	}
+	return false, err
+}
+
+// readGate is the repo's merge-gate value, "" when it has none.
+func readGate(ctx context.Context, rd doctor.Reader, base string) (string, error) {
 	var props []struct {
 		Name  string `json:"property_name"`
 		Value any    `json:"value"`
 	}
 	if err := get(ctx, rd, base+"/properties/values", &props); err != nil {
-		return nil, err
+		return "", err
 	}
 	for _, p := range props {
 		if v, ok := p.Value.(string); ok && p.Name == "merge-gate" {
-			out.GateBefore = v
+			return v, nil
 		}
 	}
+	return "", nil
+}
 
+// readLabels is the id of each label the repo has, by its name in lower case.
+func readLabels(ctx context.Context, rd doctor.Reader, base string) (map[string]int64, error) {
 	have := map[string]int64{}
 	for page := 1; ; page++ {
 		var l []struct {
@@ -297,21 +370,27 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 			have[strings.ToLower(x.Name)] = x.ID
 		}
 		if len(l) < labelPage {
-			break
+			return have, nil
 		}
 		if page == labelPages {
 			return nil, refuse("the repo has more labels than chuck reads")
 		}
 	}
+}
+
+// render plans the labels missing from have, and every file rd shows the
+// repo to lack or to hold with other content.
+func (p *Plan) render(ctx context.Context, rd doctor.Reader, base, codeOwner, visibility string, have map[string]int64) error {
+	s := p.settings
 	pins := map[string]int64{}
 	for _, name := range labelNames(s.Builder) {
 		// loop.json pins the labels the builder counts.
 		pinned := s.Builder != "" && (name == "builder:"+s.Builder || strings.HasPrefix(name, "priority:"))
 		id, ok := have[name]
 		if !ok {
-			out.Labels = append(out.Labels, name)
+			p.Labels = append(p.Labels, name)
 			if pinned {
-				out.Pins = append(out.Pins, name)
+				p.Pins = append(p.Pins, name)
 			}
 			continue
 		}
@@ -324,27 +403,120 @@ func Build(ctx context.Context, rd doctor.Reader, c *config.Chuck, owner, repo s
 	if s.Gate == GateOwner {
 		gate = doctor.GateOwner
 	}
-	out.options = preset.Options{
-		Stack: out.Stack, DefaultBranch: r.DefaultBranch, CodeOwner: c.CodeOwner, Gate: gate,
-		Test: s.Test, Risk: out.settings.Risk, Builder: s.Builder, IntakeModel: s.IntakeModel, Model: s.Model,
+	p.options = preset.Options{
+		Stack: p.Stack, DefaultBranch: p.Branch, CodeOwner: codeOwner, Gate: gate,
+		Test: s.Test, Risk: s.Risk, Builder: s.Builder, IntakeModel: s.IntakeModel, Model: s.Model,
 		WIP: s.WIP, StaleHours: s.StaleHours, Labels: pins,
+		Repo: p.Owner + "/" + p.Repo, Visibility: visibility,
 	}
-	files, err := preset.Files(out.options)
+	files, err := preset.Files(p.options)
 	// Files reads nothing, so what it rejects is no failed read.
 	if err != nil {
-		return nil, refuse("%v", err)
+		return refuse("%v", err)
 	}
 	for _, f := range files {
-		old, exists, err := readFile(ctx, rd, base, f.Path, r.DefaultBranch)
-		if err != nil {
-			return nil, err
+		add := p.addLoop
+		switch f.Path {
+		case preset.CIFile:
+			add = p.addCI
+		case preset.CodeownersFile:
+			add = p.addCodeowners
 		}
-		if exists && old == string(f.Data) {
+		if err := add(ctx, rd, base, f); err != nil {
+			return err
+		}
+	}
+	if err := p.addSkills(ctx, rd, base); err != nil {
+		return err
+	}
+	return p.addAgentFiles(ctx, rd, base)
+}
+
+// add puts f in the plan unless the repo has it already.
+func (p *Plan) add(ctx context.Context, rd doctor.Reader, base string, f preset.File, vendored bool) error {
+	old, exists, err := readFile(ctx, rd, base, f.Path, p.Branch)
+	if err != nil {
+		return err
+	}
+	if exists && old == string(f.Data) {
+		return nil
+	}
+	p.Files = append(p.Files, File{Path: f.Path, Exists: exists, Old: old, New: string(f.Data), Vendored: vendored})
+	return nil
+}
+
+// addSkills plans the lock and every skill file that differs from chuck's.
+func (p *Plan) addSkills(ctx context.Context, rd doctor.Reader, base string) error {
+	version, files, err := preset.Skills()
+	if err != nil {
+		return refuse("%v", err)
+	}
+	p.SkillsVersion = version
+
+	// One listing says which skills the repo has, so a repo with none is
+	// not read file by file.
+	var dir []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	if err := get(ctx, rd, base+"/contents/"+preset.SkillsDir+"?ref="+url.QueryEscape(p.Branch), &dir); err != nil && !notFound(err) {
+		// A file or a symlink answers with an object.
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) && te.Value == "object" {
+			return refuse("%s is not a directory, so the skills cannot be written there", preset.SkillsDir)
+		}
+		return err
+	}
+	have := map[string]string{}
+	for _, e := range dir {
+		have[e.Name] = e.Type
+	}
+
+	for _, f := range files {
+		name, under := strings.CutPrefix(f.Path, preset.SkillsDir+"/")
+		if !under {
+			// The lock: its hashes are what say which files these are.
+			if err := p.add(ctx, rd, base, f, false); err != nil {
+				return err
+			}
 			continue
 		}
-		out.Files = append(out.Files, File{Path: f.Path, Exists: exists, Old: old, New: string(f.Data)})
+		skill, _, _ := strings.Cut(name, "/")
+		switch kind, ok := have[skill]; {
+		case !ok:
+			p.Files = append(p.Files, File{Path: f.Path, New: string(f.Data), Vendored: true})
+		case kind != "dir":
+			// Writing under a symlink would replace it.
+			return refuse("%s/%s is not a directory, so the skill cannot be written there", preset.SkillsDir, skill)
+		default:
+			if err := p.add(ctx, rd, base, f, true); err != nil {
+				return err
+			}
+		}
 	}
-	return out, nil
+	return nil
+}
+
+// addAgentFiles plans each agent file the repo lacks. One it has holds the
+// repo's own rules, so it is kept whatever it holds.
+func (p *Plan) addAgentFiles(ctx context.Context, rd doctor.Reader, base string) error {
+	files, err := preset.AgentFiles(p.options)
+	if err != nil {
+		return refuse("%v", err)
+	}
+	for _, f := range files {
+		// Only whether it is there: a symlink answers in another shape.
+		_, err := rd.Get(ctx, base+"/contents/"+f.Path+"?ref="+url.QueryEscape(p.Branch))
+		switch {
+		case err == nil:
+			p.Kept = append(p.Kept, f.Path)
+		case notFound(err):
+			p.Files = append(p.Files, File{Path: f.Path, New: string(f.Data)})
+		default:
+			return err
+		}
+	}
+	return nil
 }
 
 // readFile reads a file on branch; exists is false when the repo has none.
@@ -354,7 +526,7 @@ func readFile(ctx context.Context, rd doctor.Reader, base, path, branch string) 
 		Encoding string `json:"encoding"`
 		Content  string `json:"content"`
 	}
-	if err := get(ctx, rd, base+"/contents/"+path+"?ref="+url.QueryEscape(branch), &f); err != nil {
+	if err := get(ctx, rd, base+"/contents/"+(&url.URL{Path: path}).EscapedPath()+"?ref="+url.QueryEscape(branch), &f); err != nil {
 		if notFound(err) {
 			return "", false, nil
 		}
@@ -372,7 +544,7 @@ func readFile(ctx context.Context, rd doctor.Reader, base, path, branch string) 
 	}
 	b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
 	if err != nil {
-		return "", false, fmt.Errorf("%s: %w", path, err)
+		return "", false, fmt.Errorf("%s: %w", oneLine(path), err)
 	}
 	return string(b), true, nil
 }

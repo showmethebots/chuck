@@ -57,8 +57,8 @@ func TestAllowlistRefreshReplacesTheList(t *testing.T) {
 
 func TestAllowlistRefreshReportsTheDiff(t *testing.T) {
 	a := NewAllowlist()
-	srv := metaServer(t, 200, `{"hooks":["192.30.252.0/22","185.199.108.0/22","140.82.112.0/20","143.55.64.0/20",`+
-		`"2a0a:a440::/29","2606:50c0::/32","203.0.113.0/24"]}`)
+	// The built-in list and one more, so a refresh of hooks.txt changes no test.
+	srv := metaServer(t, 200, `{"hooks":["`+strings.Join(builtinHooks, `","`)+`","203.0.113.0/24"]}`)
 	d, err := a.Refresh(context.Background(), srv.Client(), srv.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -70,8 +70,8 @@ func TestAllowlistRefreshReportsTheDiff(t *testing.T) {
 		t.Errorf("second refresh diff = %+v, want unchanged", d)
 	}
 	gone := metaServer(t, 200, `{"hooks":["203.0.113.0/24"]}`)
-	if d, _ := a.Refresh(context.Background(), gone.Client(), gone.URL); len(d.Removed) != 6 || len(d.Added) != 0 {
-		t.Errorf("diff = %+v, want six removed", d)
+	if d, _ := a.Refresh(context.Background(), gone.Client(), gone.URL); len(d.Removed) != len(builtinHooks) || len(d.Added) != 0 {
+		t.Errorf("diff = %+v, want every built-in range removed", d)
 	}
 }
 

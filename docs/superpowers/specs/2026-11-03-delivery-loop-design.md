@@ -222,7 +222,7 @@ type Result struct {
     Changes []Change // item, new state, escalated_from, pending stage, reason; ID 0 creates the item
     Effects []Effect // state_label, mention, launch, set_status, enable_auto_merge,
                      // disable_auto_merge, convert_to_draft, dispatch_workflow,
-                     // destroy_machine, open_ratchet_issue, builder_label,
+                     // destroy_machine, open_ratchet_issue, builder_label, builder_unlabel,
                      // nudge, conflict_comment
     Reason  string   // why nothing changed, when nothing did
 }
@@ -286,15 +286,17 @@ them. Every row below applies to every repo.
 | verdict intake `ready_for_approval` | issue has `AC-n` lines, or sub-issues were opened; every reported sub-issue is one GitHub lists under the issue, and every `Supersedes` target is a suite test | → `awaiting-approval`; sub-issues → `awaiting-approval` |
 | verdict intake `needs_clarification`, no criteria, an unlisted sub-issue or a missing `Supersedes` target | | → `needs-human` |
 | `issues.labeled loop:ready` by a human, or dashboard Approve | `awaiting-approval` | → `ready`, `items.criteria` set to the issue body at approval (from the webhook payload, or read by the dashboard action). Dashboard Approve first adds `loop:ready` as the person who pressed, with a user token from a fresh sign-in to chuck's App that is revoked before the approval is applied (#104), so a minion builder, which counts only a person's `loop:ready`, sees the approval; if GitHub refuses the sign-in or the label, nothing is approved. An issue with sub-issues and no AC-n criteria of its own is an approach (#113): approving it, by label or button, moves it to `closed`, so it is never built and no longer waits on a person; its sub-issues are each approved on their own. The dashboard's Approve all does that for every issue of an approach still waiting and not held, in one sign-in, the parent first when it has criteria, then its sub-issues in intake's order. A person's label on the parent approves no sub-issue: a minion builder counts only a person's `loop:ready` on the issue itself |
-| `issues.unlabeled loop:ready` by a human, or dashboard Withdraw approval | `ready` or `unstaffed` | → `awaiting-approval`. Once a builder is assigned, close the item out or close its PR instead. chuck's own label sync removing `loop:ready` changes nothing. The tick does not replay a lost `unlabeled` delivery; Withdraw approval does the same from the dashboard |
+| `issues.unlabeled loop:ready` by a human, or dashboard Withdraw approval | `ready` or `unstaffed` | → `awaiting-approval`. Once a builder is assigned, Take it back (#184) or close its PR instead. chuck's own label sync removing `loop:ready` changes nothing. The tick does not replay a lost `unlabeled` delivery; Withdraw approval does the same from the dashboard |
 | `issues.closed`, by anyone (#169) | `awaiting-approval` issue | → `closed`. Nothing in it is built, so it fails closed whoever closed it: a part a rewritten plan drops leaves the loop rather than ask for approval. In any other state it changes nothing |
 | `issues.reopened` by a human (#169) | `closed` issue | → `intake`, launch intake: it waits for a yes again before anything is built. A reopen by anyone else changes nothing |
 | dashboard Send my answer (#134), or Send feedback on a plan's card (#169) | `awaiting-approval` issue | → `intake`, launch intake. The press first appends the person's answer to the issue body as them, through the same fresh sign-in as Approve; intake then rewrites the criteria section from the answers and the issue comes back to `awaiting-approval` for a yes. It approves nothing and adds no label. From intake's `needs-human` the same press appends the answer and Re-queues |
 | dashboard Send back with feedback (#154) | `awaiting-merge` PR with a builder | → `changes-requested` (or `needs-human` at the WIP limit), convert PR to draft, disable auto-merge; no `chuck/loop` status. The press first posts the person's feedback on the PR as their own comment, under `### Changes requested by <login> (chuck dashboard)`, through the same fresh sign-in as Approve; the builder fixes the PR from it and marks it ready for the next review. It approves and merges nothing; with no builder it is refused |
 | tick, or any transition into `ready` | `ready`, the repo's `loop.json` names no builder | → `unstaffed`; the dashboard names the repo as needing a builder |
 | tick | `unstaffed`, the repo's `loop.json` now names a builder | → `ready` |
-| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, at least one builder in `loop.json` whose App passes the permission check in "Builders" | → `building` with the least-busy of those builders, `items.builder` set, `builder:<name>` label; no launch |
-| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, no builder in `loop.json` passes the permission check (each fails it, or chuck cannot read its permissions) | → `needs-human` with each builder's reason: the permissions it holds, or the failed read |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, `chuck repo doctor`'s checks run and none misses (#168, "Doctor before assignment"), at least one builder in `loop.json` whose App passes the permission check in "Builders" | → `building` with the least-busy of those builders, `items.builder` set, `builder:<name>` label; no launch |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, a doctor check misses, or doctor did not finish | stays `ready`, with no builder and no label; the repo's page names each miss, and a later tick that finds none assigns it |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, no doctor check misses, an issue its approved body depends on is open or could not be read (#176, "Issues that wait for others") | stays `ready`, with no builder and no label; the next `ready` issue is looked at instead, and a later tick that finds them all closed assigns it |
+| tick, or any transition that frees WIP | oldest `ready`, active count < `wip_limit`, no doctor check misses, no builder in `loop.json` passes the permission check (each fails it, or chuck cannot read its permissions) | → `needs-human` with each builder's reason: the permissions it holds, or the failed read |
 | `pull_request.ready_for_review`, or `opened` not as a draft | every handoff check in "Builders" holds, issue `building` | issue → `in-pr`; PR item created → `review`, launch review |
 | `pull_request.ready_for_review`, or `opened` not as a draft | a `self_start` builder; every other handoff check holds; the PR closes exactly one open issue that has no loop item; active count < `wip_limit` | issue item created → `in-pr`, PR item created → `review`, launch review (see "Self-started work") |
 | `pull_request.ready_for_review` | every handoff check holds, PR `changes-requested`, rounds < `review_rounds` | → `review`, launch review |
@@ -336,7 +338,8 @@ them. Every row below applies to every repo.
 | tick | the same, a wait from a clean review, and one of those holds it now | → `awaiting-merge`, withdraw (fails the waited head), `chuck/loop` pending naming the holds |
 | tick | any other active state older than `stale_hours` | → `needs-human` |
 | `issues.labeled` or `issues.unlabeled` `builder:*` | | no transition; the tick puts the label back |
-| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room when it goes back to a state that holds a slot (so Check it again on a merged PR, back to `validating`, never waits for one, #189; it waits for its turn on dev instead, #193) | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From any other state: nothing launched |
+| dashboard Take it back (#184) | `building` issue | → `needs-human`, `escalated_from` `ready`, `builder:<name>` label removed; it holds no slot, so the next ready issue is assigned at once. It keeps its approval: Re-queue puts it back in `ready`, Close out ends it. A PR its builder opens meanwhile is not a handoff, since the issue is not `building`, and a later assignment does not pick it up: the builder marks it ready again (draft, then ready) |
+| dashboard Re-queue | `needs-human`, no run still open (a stale tick leaves the Machine running; Cancel run first), WIP room when it goes back to a state that holds a slot (so Check it again on a merged PR, back to `validating`, never waits for one, #189; it waits for its turn on dev instead, #193) | → `escalated_from`, `nudged_at` cleared. From `intake`, `review` or `validating`: launch that stage. From `merging`: → `awaiting-merge` instead, since leaving `merging` withdrew the approval and it needs a fresh one. From `building` with no slot free: → `ready` instead, `builder:<name>` label removed, and the next slot takes it (#184). From any other state: nothing launched |
 | dashboard Close out | `needs-human` | → `closed` |
 | dashboard Cancel run | a run is open | destroy Machine, `error` verdict, then the verdict rules apply |
 | anything else | | no transition; reason on the webhook row |
@@ -483,12 +486,15 @@ flipped to chuck's.
 
 1. A human approves the issue (`loop:ready` or dashboard Approve), as
    today. `awaiting-approval` stays a human gate.
-2. When WIP allows, chuck assigns a builder: the issue → `building` with
+2. When WIP allows and no doctor check misses (below), chuck assigns a builder: the issue → `building` with
    `items.builder` set, and chuck's App adds `builder:<name>`. With more
    than one builder, chuck picks, of those whose permissions it has read
    and passed (see "Builders"), the one with the fewest active items in
-   that repo, ties going to the first in `loop.json`. When none passes,
-   the issue escalates with each builder's reason.
+   that repo, ties going to the first in `loop.json`. Doctor makes the same
+   permission check on every builder `loop.json` names, so one refused
+   builder holds the whole repo, as a miss on its page. Only when none
+   passes just after doctor did does the issue escalate, with each
+   builder's reason.
 3. The builder opens a PR from a branch under its `branch_prefix`, says
    `Closes #<issue>` in the body, and makes it ready for review: a
    `ready_for_review` event, or `opened` when it was never a draft. That
@@ -545,9 +551,9 @@ This skips the `awaiting-approval` gate for that builder's work, so the
 flag is only for an App whose key nobody else can reach: for Claude the
 approval is Clark asking in chat, and `smtb-claude`'s key never leaves his
 own machine. An App that anyone else can use (a shared builder App) must
-not have it. The review prompt applies the `#N AC-n` test-name rule only
-when the issue has `AC-n` lines; for a self-started issue, Context says
-"Issue criteria: none" and the rule is off.
+not have it. The review prompt applies the test-name rule (Provenance,
+under The ratchet) only when the issue has `AC-n` lines; for a self-started
+issue, Context says "Issue criteria: none" and the rule is off.
 
 #### Trust, by author only
 
@@ -629,12 +635,56 @@ who did something, by numeric GitHub id, never what a PR or comment says.
     it assigns a builder, chuck reads that App's permissions from GitHub's
     App endpoint (by the login of its `bot_id`, with chuck's own installation
     token, which also reads a private App in the same org) and refuses one
-    that asks for any of them, passing over it for another listed builder
-    that passed; when none passes, it escalates the issue with each
-    builder's reason. A read that fails, including a 404, is a refusal too: chuck assigns only a builder
+    that asks for any of them. Doctor makes this check first, on every
+    builder the repo names, and a refusal there holds the repo's ready
+    issues (#168, below). Behind it, chuck checks again as it assigns: it
+    passes over a refused builder for another listed one that passed, and
+    when none passes it escalates the issue with each builder's reason. A read that fails, including a 404, is a refusal too: chuck assigns only a builder
     whose permissions it has seen. A read that fails with a 5xx, a rate
     limit or no answer is retried twice within the input (a timeout is
     not), and one that still fails is trusted for 2 minutes, not 15.
+- **Doctor before assignment (#168).** Before chuck gives an issue to a
+  builder it runs `chuck repo doctor`'s checks on the repo with its own
+  App's token, and gives out nothing there while one misses: approved
+  issues wait in `ready`, no person has to press anything, and the first
+  tick that finds no miss assigns them. Work already given out keeps its
+  state. A row doctor leaves to a person (`review`) holds nothing. What
+  only Secrets, Environments or Administration access can read (the
+  secrets, the default token scope a job without `permissions` gets, a
+  ruleset's bypass list) is `not checked` and holds nothing either, since
+  chuck's App never has that access. The first two are that only on GitHub's
+  own words for a missing permission, and a bypass list only when GitHub
+  leaves it out of a ruleset it did return. Any other read that fails is a
+  miss until a later tick reads it. A tick runs the checks once for each repo whose
+  `loop.json` names a builder; any other input reuses a result up to 2
+  minutes old. `/r/{owner}/{repo}` shows the last run. Starting a
+  `self_start` builder's own PR is not an assignment and does not wait on it.
+- **Issues that wait for others (#176).** `Depends on` at the start of a
+  line in an issue's body names the issues of the same repo that must be
+  closed before chuck gives it to a builder; intake writes one where a part
+  of a plan needs another first. The issues are on that line, on the lines
+  its sentence wraps on to and in the list right below it, or in the section
+  when it is a heading that names none, each as `#N`, `GH-N`, "issue N",
+  this repo's `owner/name#N` or a link. On each line only the first sentence
+  counts, up to the word "blocks", and a later one that opens with an issue.
+  These hold the issue until a person fixes the text: a `Depends on:` whose
+  words name no issue, another repo's issue, a bare number, a range, a line
+  that may or may not go on, more than 20 issues or `Depends on` lines, one
+  inside an HTML comment, which whoever approved did not see, and one that
+  names only the issue's own plan. "None" holds nothing. chuck reads the
+  body as approved, so a later edit neither holds nor frees an issue:
+  Withdraw approval, fix the line and approve again. It asks GitHub on every
+  input that could assign, so a merge that closes the last one frees the
+  issue by the next tick. Closed for any reason counts. A plan whose
+  approach was approved stays open on GitHub, so it counts once every one of
+  its parts is closed. A part never waits for its own plan, which cannot end
+  before it, unless that plan has criteria of its own, which come first:
+  only the other issues it names hold it. chuck stops at the first open one
+  and spends at most 20 seconds of an input on these reads. One that is
+  open, missing or unreadable holds the issue, and the issues behind it go
+  first. Two that name each other both wait; the dashboard's Moving tab and
+  the issue's page say what an issue waits for. chuck has no roll-ups: work
+  stacked in one is not given out by chuck, so it orders its own pieces.
 - **No App approval counts.** chuck and its workers never post an
   `APPROVE` review, and a builder's approval is not a human's (its
   `bot_id` may not be in `humans`). A ruleset cannot say whose approval
@@ -671,8 +721,10 @@ Every criterion the validator passes becomes a permanent end-to-end test.
 
 Keeping the suite coherent:
 
-- **Provenance.** Every test is named `#N AC-n: ...`. A test without one
-  is a review finding.
+- **Provenance.** A test that proves a criterion is named `#N AC-n: ...`,
+  and one that proves none is named `#N: ...`. A test with neither, or one
+  that proves a criterion and does not name it, is a review finding. Only a
+  `#N AC-n` test can be the target of a `Supersedes` line.
 - **Intake checks for conflicts.** chuck passes the suite's test names
   into the intake prompt. A new criterion that contradicts an existing
   test gets a `Supersedes: #N AC-n` line under it in the issue, which you
@@ -724,8 +776,17 @@ its usage could not be priced.
    with only a loopback, sets `no_new_privs` on the thread that starts
    commands in it, and serves the allowlist proxy on the namespace's
    `127.0.0.1` while the proxy dials out from the root namespace and
-   resolves names itself. It then drops the whole process to the image's
-   `worker` user. Every command after this (git, `validate.setup`,
+   resolves names itself. The proxy refuses to connect to a private
+   address (10/8, 172.16/12, 192.168/16, fc00::/7), to 100.64/10 and to
+   any address of the Machine's own interfaces, whatever name resolves
+   there and report-only or not (#68). The one exception is the addresses
+   `CHUCK_URL`'s host has at that moment, for a chuck in local
+   development, each named in the log; so a repo whose `dev_url` is on a
+   private address cannot be validated by a confined worker. It then
+   closes Fly's API socket (`/.fly/api`, mode `0700`), which a network
+   namespace does not block, drops the whole process to the image's
+   `worker` user, and fails the run unless connecting to that socket is
+   now refused. Every command after this (git, `validate.setup`,
    claude and anything they start) runs in the namespace with
    `HTTPS_PROXY` set, so it can reach only the proxy and has no resolver.
    The proxy is report-only at first (Clark's decision 3 on #62): a host
@@ -1023,7 +1084,9 @@ device unless the header's switch chose.
 | `/` | The inbox (#132), built for a phone first. Needs you: one card per decision in an enabled repo (a merge waiting on a person, a plan to approve, criteria to approve, an escalation, a production deploy, a held stage run), closest to shipping first, each with its kind, a link to chuck's page, how long it has waited, its title as the loudest thing on it, why it is the person's (the hold or escalation reason, or what approving does), chuck's numbers, chuck's intake summaries and reasons laid out to read on every page (#165: their paragraphs and `- ` or `1. ` list items kept, backticked text as code, cut at a word past 6,000 characters, and past about 600 the rest behind Show all), chuck's questions in full and laid out to read (#153: each question numbered and in bold, what it says around it in plain text, its lettered options as a list with the recommended one marked, the recommendation called out and backticked text as code, cut from intake's own words by their shape and shown whole when they have none; a held merge's holds one per line), details folded away, and under each button one line on what pressing it does. The parts of a plan that Approve all takes are shown only inside the plan; a part it leaves out has a card of its own that says why. A plan whose every part is past approval is not an ask: it is a Close plan row below the cards. Queued work is never an ask, so no card offers Withdraw approval. Try it (#179), after every decision: shipped work worth the person's own look, finished in the last 14 days and not yet pressed, as intake's `try_it` and the work's PR or parts. That is an issue at `done` whose intake wrote a `try_it`, or a plan whose intake wrote one and whose parent and every part finished with at least one shipped; with no `try_it` there is no card (a card with nothing to open is noise, #179), and a part of a plan has no card of its own. A criteria or plan card waiting for approval, and the item page, show the `try_it` too, so the person can correct it with Send my answer before anything is built. Moving: items in flight by group (being read, building, in review, shipping, queued, needs a builder), with their open run. Done: the newest finished items. On a wide window (#151) the cards, Moving's groups and Done's items flow into as many columns as fit, in the same order; a phone gets one column. Read-only repos ask nothing. A pull request's card, and its item page, say what the PR is (#185): one sentence on where it stands built from chuck's own facts (the raw reason folded under Details), each criterion and regression of the verdict of its newest validate run (none when that run ended without one: the card says it did not finish) with the criterion's text from `items.criteria`, its result in words and the checker's note, those that passed folded, and a link to that run; chuck's newest posted review (how many findings it counted, never called clean, at which head, linked to its comment only when the link points into that PR on GitHub); the issue it builds by title; its size (lines added and removed, files, commits); and its description, the builder's words labeled as theirs, without HTML comments or lines that only close an issue. Description and size are read with its title (`items.pr_*`, display only). The intake summary of the issue it builds is not on it. | The buttons the item and repo pages offer for that item, but Withdraw approval; Approve merge on the merge card; Send my answer (#134) on a criteria card that is not a plan's parent and on an issue intake escalated, a text box of up to 2,000 characters, which on an issue intake escalated with questions is the answer form (#163): a choice to tap per question, the recommended one picked already, Something else, a box to type in for an open-ended question, a note and one Send my answers; Send feedback (#169) on a plan's card while none of its parts is past approval, the same box, onto the parent; Send back with feedback (#154) on a merge card whose PR has a builder, a text box of the same size; I checked it and Skip on a Try it card (#179), which only record the press in `tryouts` and clear the card, refused unless the item has that card right now, and a link that opens a follow-up issue on GitHub |
 | `/repos` | Repos: enabled or read-only, config status, active and queued counts, open escalations, month spend. Repos with `unstaffed` items, named as needing a builder. Running jobs with elapsed time. Each repo's `merge-gate` value, its builder from `loop.json` (or none), doctor's last overall result (`pass`, `miss` or `review`; a repo never checked or not readable says so) and how long ago it was read (#140), from what the signed-in person's last Refresh saved, repos chuck does not know included. | Cancel run; Refresh (a `chuck-setup` sign-in that reads every repo it can see and saves the results, then revokes the token; no button without setup configured) |
 | `/repos/{owner}/{repo}/doctor` | Doctor's full table from the person's last Refresh: each check, its status, its detail and, for a miss or review, who can fix it. | none |
-| `/r/{owner}/{repo}` | Items by state with title, issue and PR links, state age, attempts and rounds. Each item waiting on a person shows what chuck has stored to decide on it (intake summary, criteria count, superseded tests, split parent or sub-issues, open questions, why it is held), its intake summary and reasons laid out as on the inbox (#165); open questions are laid out as on the inbox, a held merge's holds are a list, and backticked text shows as code (#159). Titles are stored at create, follow `edited` deliveries, and are backfilled on the tick. Open issues not in the loop. "Approaches waiting for you" (#113): each parent intake split into sub-issues, with the issues Approve all would approve in order and, apart, the ones it leaves out and why (not listed under the parent, `Supersedes`, opened by someone outside `humans` and `chuck.yaml`'s `issue_authors` (chuck's own App and smtb-claude; never a builder's bot, whose issues the minions service files from a model's words), or not in the open issues just read), checked against GitHub's open issues as read for the page; a parent with no criteria of its own is not a row of its own while it waits, and neither is an issue Approve all would take. `loop.json` as last read, flagged when main has moved. | Start intake, Approve, Approve all (one sign-in, refused unless the list is the one the page showed; closes the parent when nothing of it is left waiting), Close approach (closes the parent only while GitHub shows sub-issues and no criteria, otherwise refused), Promote, Re-queue, Close out, Run next stage (Withdraw approval is on the item page only) |
+| `/repos/{owner}/{repo}/setup`, then `/setup/plan` and `/setup/result` | Set up (#141, #142): the form, prefilled from the person's last Refresh; then the plan, every file, label and setting that would change, read from GitHub in the person's own `chuck-setup` sign-in; then what each step did and doctor's table read after it. A repo with no commit gets no plan and a way to finish it with Create instead. | Show plan (writes nothing), Apply (a second sign-in; writes only the plan shown, refused if a new read plans anything else), Show a new plan |
+| `/repos/new`, then `/repos/{owner}/{repo}/create/plan` and `/create/result` | Create a repo (#143): the same form with a name and a visibility, the plan of the repo, its first commit and its settings, and the result. A name that is taken is said and left alone, with a way to finish an empty repo or set up one with commits, keeping the settings chosen. | Show plan, Create (or Finish), as on Set up |
+| `/r/{owner}/{repo}` | Items by state with title, issue and PR links, state age, attempts and rounds. Each item waiting on a person shows what chuck has stored to decide on it (intake summary, criteria count, superseded tests, split parent or sub-issues, open questions, why it is held), its intake summary and reasons laid out as on the inbox (#165); open questions are laid out as on the inbox, a held merge's holds are a list, and backticked text shows as code (#159). Titles are stored at create, follow `edited` deliveries, and are backfilled on the tick. Open issues not in the loop. "Approaches waiting for you" (#113): each parent intake split into sub-issues, with the issues Approve all would approve in order and, apart, the ones it leaves out and why (not listed under the parent, `Supersedes`, opened by someone outside `humans` and `chuck.yaml`'s `issue_authors` (chuck's own App and smtb-claude; never a builder's bot, whose issues the minions service files from a model's words), or not in the open issues just read), checked against GitHub's open issues as read for the page; a parent with no criteria of its own is not a row of its own while it waits, and neither is an issue Approve all would take. What doctor said when chuck last ran it before assigning (#168): while a check misses, that doctor is blocking assignment, how many issues wait, and each miss with its detail and who can fix it; below, the rows to look at and the ones not checked by the server. `loop.json` as last read, flagged when main has moved. | Start intake, Approve, Approve all (one sign-in, refused unless the list is the one the page showed; closes the parent when nothing of it is left waiting), Close approach (closes the parent only while GitHub shows sub-issues and no criteria, otherwise refused), Promote, Re-queue, Close out, Run next stage (Withdraw approval and Take it back are on the item page only) |
 | `/r/{owner}/{repo}/i/{n}` | State, criteria rendered from `items.criteria` (from the issue before approval) with an edit link, flagged when the issue has changed since approval, `Supersedes` lines, linked PR with head and checks, every run with its verdict rendered, escalation reason, full transitions with actor and effects (a long reason shows its start and folds the rest behind Show all, #159). Links to issue, PR, Machines, deploy runs. | Same per item |
 | `/r/{owner}/{repo}/runs/{id}` | Stage, attempt, model, credential, cost, timings, the verdict's summary, questions and criteria laid out to read (#165) above its JSON, log tail, evidence thumbnails. | Cancel |
 | `/webhooks` | Last 200 deliveries and how each was handled. | none |
@@ -1059,6 +1122,7 @@ loudly at startup. Header checks alone would not do: any sender can set
 humans:
   - id: 1234567            # cwinters8
 issue_authors: [343315853] # bots whose issues Approve all may take (#113); never a builder's
+code_owner: cwinters8      # required; what setup writes in CODEOWNERS, and doctor's default (#167)
 apps:
   - owner: showmethebots
     app_id: ${GITHUB_APP_ID}
@@ -1158,11 +1222,24 @@ A migration's statements are judged in order. It loses or writes data
 when it drops, renames, empties or deletes from a table, rewrites or
 writes rows (`UPDATE`, `INSERT`, `REPLACE`, or a `WITH` that does one) of a
 table it did not create fresh earlier in the file (`IF NOT EXISTS` is not
-fresh), or adds a trigger. A SQLite table rebuild loses nothing only when
-it creates the new table, copies exactly `INSERT INTO new SELECT * FROM
-old` with nothing after, drops the old and renames the new to the old
-name, with no other write to the new table; one that copies a column list
-is how SQLite drops a column, so it is named to check.
+fresh), adds a trigger or a view, drops a trigger, a view or an index,
+leaves a temporary table or foreign keys turned off behind, or adds to a
+table anything but a plain new column whose default is zero, empty or null. A
+statement, a name or a character chuck does not know makes the file one it
+could not read, so silence never means "not recognized"; so does ending a
+transaction it did not begin, or a last line with no line end, which is how
+GitHub shows a link. A SQLite table rebuild loses nothing only when it
+creates the new table, copies exactly `INSERT INTO new SELECT * FROM old`
+with nothing after, drops the old and renames the new to the old name, with
+no other write to the new table; one that copies a column list is how SQLite
+drops a column, so it is named to check.
+
+A lockfile's change is read as it was and as it is now: a package that
+runs an install script is named when it did not before, whichever lines
+changed. So is a key npm does not write in a package's entry (npm takes the
+entry as the package's own `package.json`), a lockfile version npm or pnpm
+reads without install script marks, and each new package of a pnpm lockfile
+that has none.
 
 Each finding is inside the charter or not. Never inside: a migration that
 loses or writes data, a script or pin change, code from outside the
@@ -1215,8 +1292,13 @@ saved, and one whose new head leaves the kernel alone shows no report.
    GitHub shows no diff for a kernel file, a test or a runner's settings, or
    there are more than 40 questions or 60 kernel files.
    The rules run in a process of their own (`internal/wardenproc`), which
-   gets the change on its standard input, no environment, 256 MB and two
-   minutes. A change that uses those up is unread, and chuck goes on.
+   gets the change on its standard input, no environment, a user of its own,
+   the lowest priority, 256 MB and two minutes. A change it dies of is
+   unread, the report says in fixed words what happened, chuck's log says
+   the rest, and chuck goes on. The powers check runs the same way, with
+   160 MB and twenty seconds, but at chuck's own priority, since the engine
+   waits for it. Once a tick's scans have taken twenty seconds together, the
+   rest wait for the next tick.
    *Ask*: everything code can see but not judge (any workflow or job key
    that changed, a new workflow, action, job, step or trigger, an outsider's
    text or a computed value handed on to where it may run, a loop setting, an

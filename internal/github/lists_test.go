@@ -45,7 +45,7 @@ func TestSubIssuesReviewsEventsRuns(t *testing.T) {
 	evAt := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	f, c := newClient(t)
 	ctx := context.Background()
-	f.ok("GET /repos/showmethebots/demos/issues/12/sub_issues?per_page=100&page=1", `[{"number":14},{"number":15}]`)
+	f.ok("GET /repos/showmethebots/demos/issues/12/sub_issues?per_page=100&page=1", `[{"number":14,"state":"closed","repository_url":"https://api.github.com/repos/showmethebots/demos"},{"number":15}]`)
 	f.ok("GET /repos/showmethebots/demos/pulls/13/reviews?per_page=100&page=1",
 		`[{"id":1,"user":{"id":5,"login":"h"},"state":"APPROVED","commit_id":"abc"}]`)
 	f.ok("GET /repos/showmethebots/demos/issues/12/events?per_page=100&page=1",
@@ -62,7 +62,7 @@ func TestSubIssuesReviewsEventsRuns(t *testing.T) {
 	if cs, err := c.ReviewComments(ctx, 13); err != nil || len(cs) != 1 || cs[0].Body != "fix this" || cs[0].User.ID != 5 || cs[0].HTMLURL != "https://x/c2" {
 		t.Errorf("ReviewComments = %+v, %v", cs, err)
 	}
-	if subs, err := c.SubIssues(ctx, 12); err != nil || fmt.Sprint(subs) != "[14 15]" {
+	if subs, err := c.SubIssues(ctx, 12); err != nil || len(subs) != 2 || subs[0].Number != 14 || subs[0].State != "closed" || !strings.HasSuffix(subs[0].RepositoryURL, "/demos") || subs[1].Number != 15 {
 		t.Errorf("SubIssues = %v, %v", subs, err)
 	}
 	if rs, err := c.Reviews(ctx, 13); err != nil || len(rs) != 1 || rs[0].State != "APPROVED" || rs[0].CommitID != "abc" || rs[0].User.ID != 5 {

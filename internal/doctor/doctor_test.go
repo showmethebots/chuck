@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -406,6 +407,50 @@ func TestPrivilegedTriggerCases(t *testing.T) {
 	}
 }
 
+// TestTriggersAnyoneCanFire covers commit_comment, gollum and fork: like
+// issue_comment, a stranger fires them and they run with the base repo's
+// secrets.
+func TestTriggersAnyoneCanFire(t *testing.T) {
+	const row = "workflows: privileged triggers"
+	checkout := func(key, expr string) string {
+		return "      - uses: actions/checkout@abc\n        with:\n          " + key + ": ${{ " + expr + " }}\n"
+	}
+	run := func(expr string) string { return "      - run: echo \"${{ " + expr + " }}\"\n" }
+	for _, tc := range []struct{ name, on, step, want, detail string }{
+		{"comment body in a shell", "commit_comment", run("github.event.comment.body"), Miss,
+			".github/workflows/ci.yml: job j step 1 puts github.event.comment.body in a shell"},
+		{"wiki page title in a shell", "gollum", run("github.event.pages[0].title"), Miss,
+			".github/workflows/ci.yml: job j step 1 puts github.event.pages[0].title in a shell"},
+		{"fork's name in a shell", "fork", run("github.event.forkee.full_name"), Miss,
+			".github/workflows/ci.yml: job j step 1 puts github.event.forkee.full_name in a shell"},
+		{"the commented commit checked out", "commit_comment", checkout("ref", "github.event.comment.commit_id"), Miss,
+			".github/workflows/ci.yml: job j step 1 checks out branch code"},
+		{"the fork checked out", "fork", checkout("repository", "github.event.forkee.full_name"), Miss,
+			".github/workflows/ci.yml: job j step 1 checks out branch code"},
+		{"beside a trigger that is safe", "[push, commit_comment]", run("github.event.comment.body"), Miss, "job j step 1"},
+	} {
+		f := good()
+		f.file(".github/workflows/ci.yml", wf(tc.on, tc.step))
+		rep := Run(context.Background(), f, opts(t))
+		i := slices.IndexFunc(rep.Rows, func(r Row) bool { return r.Check == row })
+		if i < 0 || rep.Rows[i].Status != tc.want || !strings.Contains(rep.Rows[i].Detail, tc.detail) {
+			t.Errorf("%s: want %s with %q; %+v", tc.name, tc.want, tc.detail, rep.Rows)
+		}
+	}
+	for _, on := range []string{"commit_comment", "gollum", "fork"} {
+		for _, tc := range []struct{ name, steps, want string }{
+			{"a step output in a shell", run("steps.a.outputs.title"), Review},
+			{"nothing from the event", "      - uses: actions/checkout@abc\n      - run: make docs\n", Pass},
+		} {
+			f := good()
+			f.file(".github/workflows/ci.yml", wf(on, tc.steps))
+			if got := status(Run(context.Background(), f, opts(t)), row); got != tc.want {
+				t.Errorf("%s, %s: %s, want %s", on, tc.name, got, tc.want)
+			}
+		}
+	}
+}
+
 func TestCodeownersSingleStarDoesNotOwnBelow(t *testing.T) {
 	f := good()
 	f.file(".github/CODEOWNERS", "* @clark\n.claude/** @clark\n.github/* @clark\ngo.mod @clark\n")
@@ -584,6 +629,7 @@ func TestDefaultBranchTriggersMayHoldWrite(t *testing.T) {
 	for on, want := range map[string]string{
 		"issue_comment": Pass, "issues": Pass, "workflow_run": Pass, "pull_request_target": Pass,
 		"pull_request_review": Miss, "pull_request_review_comment": Miss, "[issues, pull_request]": Miss,
+		"commit_comment": Miss, "gollum": Miss, "fork": Miss,
 	} {
 		f := good()
 		f.file(".github/workflows/ci.yml", strings.Replace(wf(on, "      - run: echo\n"), "contents: read", "id-token: write", 1))

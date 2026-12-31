@@ -158,6 +158,10 @@ func (r row) run(t *testing.T) Result {
 	if r.in.Facts.BuilderPermissions == nil {
 		r.in.Facts.BuilderPermissions = checked
 	}
+	// Likewise doctor passes in rows that do not test it (doctor_test.go).
+	if r.in.Facts.Doctor == nil {
+		r.in.Facts.Doctor = &DoctorResult{}
+	}
 	res := Transition(r.item, repo, cfg, r.in, now)
 	if got := moves(res); !slices.Equal(got, r.moves) {
 		t.Errorf("%s: moves = %v, want %v (reason %q)", r.name, got, r.moves, res.Reason)
@@ -555,6 +559,13 @@ func TestRetiredStates(t *testing.T) {
 		{name: "re-queue from building with no builder, no builders", cfg: loopCfg(func(c *config.Loop) { c.Builders = nil }),
 			item: func() *Item { i := issue(12, StateNeedsHuman); i.EscalatedFrom = StateBuilding; return i }(),
 			in:   dash(ActionRequeue, nil), moves: []string{"issue#12:unstaffed"}},
+		{name: "re-queue from building with no slot free goes to ready (#184)",
+			item: func() *Item {
+				i := issue(12, StateNeedsHuman)
+				i.EscalatedFrom, i.Builder = StateBuilding, "tinker"
+				return i
+			}(),
+			in: withFacts(dash(ActionRequeue, nil), Facts{ActiveCount: 1}), moves: []string{"issue#12:ready"}, effects: []string{"builder_unlabel"}},
 		{name: "build verdict", item: issue(12, StateBuilding),
 			in:     Input{Kind: InputVerdict, Verdict: &VerdictInput{RunID: 1, Stage: config.Stage("build"), Err: "x"}, Facts: Facts{OpenRun: &OpenRun{ID: 1}}},
 			reason: "build verdict, but the item is building"},
@@ -593,6 +604,40 @@ func TestLabelsNeedAHumanAndTheRightState(t *testing.T) {
 		{name: "withdraw by a non-human", item: issue(12, StateReady), in: dash(ActionUnapprove, func(d *DashboardInput) { d.ActorID = 77 }), reason: "non-human"},
 		{name: "another label removed", item: issue(12, StateReady), in: webhook("issues", "unlabeled", func(w *WebhookInput) { w.Label = LabelIntake }), reason: "no rule"},
 	})
+}
+
+// A line break in a file name hides no risk path, and makes none (#106).
+// The risk paths are this repo's own. The reason shows the name escaped, on
+// one line: it is also the text of a commit status.
+func TestRiskPathHoldWithALineBreakInTheName(t *testing.T) {
+	raw, err := os.ReadFile("../../.claude/loop.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := config.ParseLoop(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := loopCfg(func(c *config.Loop) { c.AutoMerge, c.RiskPaths = true, own.RiskPaths })
+	added := func(name string) Input {
+		p := openPR()
+		p.ChangedFiles = []string{name}
+		return withFacts(verdict(config.StageReview, reviewClean()), Facts{ActiveCount: 1, PR: p, ReviewSaysClean: true})
+	}
+	var rows []row
+	for name, shown := range map[string]string{
+		"deploy/a\nb.sh":             `"deploy/a\nb.sh"`,
+		"deploy/a\nb/c.txt":          `"deploy/a\nb/c.txt"`,
+		"docs/migrations/a\nb.txt":   `"docs/migrations/a\nb.txt"`,
+		"docs/a\nb/migrations/c.txt": `"docs/a\nb/migrations/c.txt"`,
+		"deploy/café.sh":             "deploy/café.sh",
+	} {
+		rows = append(rows, row{name: shown, item: pr(13, 12, StateReview), cfg: cfg, in: added(name),
+			moves: []string{"pr#13:awaiting-merge"}, effects: []string{"set_status:pending"}, reason: "waiting for human approval: risk paths " + shown})
+	}
+	rows = append(rows, row{name: "matched by no risk path as a whole", item: pr(13, 12, StateReview), cfg: cfg, in: added("docs/a.sql\nb.md"),
+		moves: []string{"pr#13:merging"}, effects: []string{"set_status:success", "enable_auto_merge"}, reason: "no risk paths"})
+	runRows(t, rows)
 }
 
 // The #24 hold: a risk-path PR waits at awaiting-merge with chuck/loop

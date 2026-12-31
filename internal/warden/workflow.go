@@ -99,7 +99,7 @@ func hasKey(m map[string]any, k string) bool { _, ok := m[k]; return ok }
 // outsideTriggers run the default branch's workflow, with its secrets, on
 // an event someone outside it can cause.
 var outsideTriggers = map[string]bool{"pull_request_target": true, "workflow_run": true, "repository_dispatch": true,
-	"issues": true, "issue_comment": true, "discussion": true, "discussion_comment": true, "fork": true, "watch": true, "gollum": true}
+	"issues": true, "issue_comment": true, "commit_comment": true, "discussion": true, "discussion_comment": true, "fork": true, "watch": true, "gollum": true}
 
 var (
 	swallow  = regexp.MustCompile(`\|\|\s*(true|:|exit\s+0|echo)|\bset\s+\+e|--passWithNoTests|--pass-with-no-tests|--no-verify|\bexit\s+0\b`)

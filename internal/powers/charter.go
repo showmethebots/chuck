@@ -206,7 +206,7 @@ func pkgIn(list []string, name string) bool {
 }
 
 // alwaysKernel are kernel in every repo, as they are risk paths in every
-// repo (config's alwaysRisk).
+// repo (config's AlwaysRisk).
 var alwaysKernel = []*regexp.Regexp{mustGlob(".claude/**"), mustGlob(".github/**")}
 
 func mustGlob(g string) *regexp.Regexp {

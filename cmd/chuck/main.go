@@ -7,14 +7,17 @@
 //
 //	chuck run       start the server (default)
 //	chuck validate [loop.json ...]  check config/chuck.yaml and any loop.json files given, then exit
-//	chuck repo doctor --code-owner <login> owner/repo
+//	chuck repo doctor [flags] owner/repo
 //	                                 read a repo and say whether it is ready for chuck (#96), then exit
-//	chuck repo add [flags] owner/repo
-//	                                 plan a repo's setup, changing nothing (#115), then exit
+//	chuck repo add [--apply] [flags] owner/repo
+//	                                 plan or make a repo's setup for chuck (#115), then exit
+//	chuck repo new [--apply] [flags] owner/name
+//	                                 plan or create a new repo set up for chuck (#144, #145), then exit
 //	chuck repo org-setup [--apply] org
 //	                                 plan or make an org's one-time gate setup (#114), then exit
 //	chuck warden-check               the warden's rules (#200), which chuck runs in a process of
 //	                                 their own; not for a person
+//	chuck powers-check               the powers check (#196), run the same way
 //
 // Environment, read from the process and then from ./.env if it exists. A
 // variable already set in the process wins over the same one in .env.
@@ -95,11 +98,11 @@ import (
 var version = "dev"
 
 func main() {
-	// chuck starts this one itself, with nothing in its environment, so it
-	// comes before .env is read.
-	if len(os.Args) == 2 && os.Args[1] == wardenproc.Command {
-		if err := wardenproc.Main(os.Stdin, os.Stdout); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "%s: %v\n", wardenproc.Command, err)
+	// chuck starts these itself, with nothing in their environment, so they
+	// come before .env is read.
+	if len(os.Args) == 2 && wardenproc.Is(os.Args[1]) {
+		if err := wardenproc.Main(os.Args[1], os.Stdin, os.Stdout); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "%s: %v\n", os.Args[1], err)
 			os.Exit(1)
 		}
 		return
@@ -304,7 +307,8 @@ func newEngine(c *config.Chuck, getenv func(string) string, store *memory.Store,
 	log.Info("loop on", "apps", src.Order, "tick", r.Tick.Std().String())
 	eng := &engine.Engine{
 		Store: store, GitHub: src, Humans: humans, Builders: r.Builders, Log: log,
-		Tick: r.Tick.Std(), Retention: r.WebhookRetention.Std(), Examine: wardenproc.Runner{}.Examine,
+		CodeOwner: r.CodeOwner, ChuckAppIDs: chuckAppIDs(r.Apps),
+		Tick: r.Tick.Std(), Retention: r.WebhookRetention.Std(), Examine: wardenproc.Runner{}.Examine, Scan: wardenproc.Runner{}.Scan,
 	}
 	// The warden (#200) runs either way: with no key its reviewer is off,
 	// and it says so rather than pass anything.

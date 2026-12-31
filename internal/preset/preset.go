@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -25,10 +26,17 @@ type Stack string
 
 // The stacks with a preset.
 const (
+	Worker Stack = "worker"
 	Node   Stack = "node"
 	Go     Stack = "go"
 	Static Stack = "static"
 )
+
+// All is every stack with a preset, in the order a person picks from, and
+// Choices is how a message lists them.
+var All = []Stack{Worker, Node, Go, Static}
+
+const Choices = "worker, node, go or static"
 
 // The files a preset writes.
 const (
@@ -71,12 +79,58 @@ type stack struct {
 	test string
 	// setup is the workflow steps between the checkout and the test.
 	setup string
-	// risk is what chuck never merges by itself. It covers, at least, what
-	// defines the default test command and what names the dependencies.
+	// risk is what chuck never merges by itself, besides agentRisk. It
+	// covers, at least, what defines the default test command and what names
+	// the dependencies.
 	risk []string
 }
 
+// agentRisk is the rules and tools agents read, at any depth, which are
+// risk paths whatever the stack: without them a builder's change to its own
+// rules could merge on a clean review alone. A .claude that is a link is
+// itself the file.
+var agentRisk = []string{"**/" + AgentsFile, "**/" + ClaudeFile, "**/CLAUDE.local.md", "**/.claude", "**/.claude/**", "**/.mcp.json"}
+
+// inAnyName matches every file and directory with one of the words in its
+// name, in the cases code spells it. Globs are case sensitive.
+func inAnyName(words ...string) []string {
+	var globs []string
+	for _, w := range words {
+		for _, s := range []string{w, strings.ToUpper(w[:1]) + w[1:], strings.ToUpper(w)} {
+			globs = append(globs, "**/*"+s+"*", "**/*"+s+"*/**")
+		}
+	}
+	return globs
+}
+
 var stacks = map[Stack]stack{
+	// A Cloudflare Worker with npm, D1 migrations and Playwright. Its
+	// sign-in checks are its own code, so files named with one of four words
+	// for them are risk paths. So are dot files and the configs of wrangler,
+	// TypeScript and tools that name theirs *.config.*: they can change what
+	// npm run ci runs. Anything else is for the repo to add.
+	Worker: {
+		test: "npm run ci",
+		setup: "      - uses: " + setupNode + "\n" +
+			"        with:\n" +
+			"          node-version: 24\n" +
+			"          package-manager-cache: false\n" +
+			"      - run: npm ci\n" +
+			// Without a Playwright config there may be no Playwright in the
+			// lockfile, and npx would fetch whatever is newest.
+			"      - if: hashFiles('playwright.config.*') != ''\n" +
+			"        run: npx playwright install --with-deps chromium\n",
+		risk: slices.Concat(
+			[]string{"**/.*", "**/.*/**", "**/migrations/**", "**/*.sql"},
+			inAnyName("auth", "access", "identity", "jwt"),
+			[]string{
+				"**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json",
+				"**/node_modules", "**/node_modules/**", "**/binding.gyp",
+				"**/tsconfig*.json", "**/jsconfig*.json", "**/*.config.*", "**/wrangler.*",
+				"**/Dockerfile", // a Worker can run a container
+			},
+		),
+	},
 	Node: {
 		test: "npm run ci",
 		setup: "      - uses: " + setupNode + "\n" +
@@ -104,10 +158,17 @@ func Guess(rootFiles []string) Stack {
 	switch {
 	case slices.Contains(rootFiles, "go.mod"):
 		return Go
+	case slices.Contains(rootFiles, "package.json") && slices.ContainsFunc(rootFiles, isWrangler):
+		return Worker
 	case slices.Contains(rootFiles, "package.json"):
 		return Node
 	}
 	return Static
+}
+
+// isWrangler is whether a file is where wrangler reads a Worker's settings.
+func isWrangler(name string) bool {
+	return name == "wrangler.jsonc" || name == "wrangler.json" || name == "wrangler.toml"
 }
 
 // TestCommand is the stack's default CI test command, "" for a stack with
@@ -153,6 +214,15 @@ type Options struct {
 	Rounds      int
 	// Labels pins label names to ids (loop.json's "labels").
 	Labels map[string]int64
+	// Repo ("owner/name") and Visibility, when known, go into the project
+	// profile (AgentFiles).
+	Repo, Visibility string
+	// OwnCI says the repo keeps CI of its own, so chuck's workflow, and the
+	// test command in it, is not what runs there.
+	OwnCI bool
+	// OtherOwners says the repo's CODEOWNERS names somebody besides
+	// CodeOwner, whose review is then enough for what the rule covers.
+	OtherOwners bool
 }
 
 // File is one file a preset writes.
@@ -171,7 +241,7 @@ var (
 func Files(o Options) ([]File, error) {
 	s, ok := stacks[o.Stack]
 	if !ok {
-		return nil, fmt.Errorf("stack %q: want node, go or static", o.Stack)
+		return nil, fmt.Errorf("stack %q: want "+Choices, o.Stack)
 	}
 	if o.Gate == doctor.GateAuto {
 		o.Gate = doctor.GateChuck
@@ -194,7 +264,7 @@ func Files(o Options) ([]File, error) {
 		return nil, err
 	}
 
-	risk := slices.Clone(s.risk)
+	risk := slices.Concat(agentRisk, s.risk)
 	for _, g := range o.Risk {
 		if err := CheckRisk(g); err != nil {
 			return nil, err
@@ -258,6 +328,57 @@ func workflow(s stack, o Options) ([]byte, error) {
 		"          persist-credentials: false\n" +
 		s.setup +
 		"      - run: " + string(test)), nil
+}
+
+// pinRe is an action at a pinned commit, as chuck writes one.
+var pinRe = regexp.MustCompile(`(uses: [^@\s]+@)[0-9a-f]{40} # v([0-9.]+)`)
+
+// KeepPins gives a workflow Files writes the pins old has for the same
+// actions where old's version is the newer one, so a setup never undoes a
+// bump made in the repo.
+func KeepPins(old, data []byte) []byte {
+	pins := map[string][][]byte{}
+	for _, m := range pinRe.FindAllSubmatch(old, -1) {
+		pins[string(m[1])] = m
+	}
+	return pinRe.ReplaceAllFunc(data, func(use []byte) []byte {
+		m := pinRe.FindSubmatch(use)
+		if pin := pins[string(m[1])]; pin != nil && slices.Compare(version(pin[2]), version(m[2])) > 0 {
+			return pin[0]
+		}
+		return use
+	})
+}
+
+// version is the numbers of a version such as 7.0.1.
+func version(v []byte) []int {
+	var out []int
+	for part := range strings.SplitSeq(string(v), ".") {
+		n, _ := strconv.Atoi(part)
+		out = append(out, n)
+	}
+	return out
+}
+
+// WroteCI reports whether data is a workflow Files writes, for whatever
+// stack, test command, branch and version of the actions. Any other one is
+// the repo's own.
+func WroteCI(data []byte) bool {
+	s := string(data)
+	var o Options
+	_, test, _ := strings.Cut(s[max(strings.LastIndex(s, "\n      - run: "), 0):], "- run: ")
+	_, branch, _ := strings.Cut(s, "\n    branches: [")
+	branch, _, _ = strings.Cut(branch, "]\n")
+	if json.Unmarshal([]byte(test), &o.Test) != nil || json.Unmarshal([]byte(branch), &o.DefaultBranch) != nil {
+		return false
+	}
+	unpinned := func(b []byte) []byte { return pinRe.ReplaceAll(b, []byte("$1")) }
+	for _, st := range stacks {
+		if b, err := workflow(st, o); err == nil && bytes.Equal(unpinned(b), unpinned(data)) {
+			return true
+		}
+	}
+	return false
 }
 
 // loopJSON writes a merge-only loop.json (#89): neither deploy nor

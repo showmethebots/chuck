@@ -42,6 +42,8 @@ func repoAdd(t *testing.T, root []string, args ...string) addRun {
 			return
 		case root != nil && p == "/repos/acme/app":
 			body = map[string]any{"default_branch": "main", "allow_auto_merge": false, "owner": map[string]any{"type": "Organization"}}
+		case root != nil && p == "/repos/acme/app/commits":
+			body = []map[string]any{{"sha": "c0"}}
 		case root != nil && p == "/repos/acme/app/contents":
 			list := []map[string]any{}
 			for _, n := range root {
@@ -123,7 +125,7 @@ func TestRepoAddDefaults(t *testing.T) {
 	for _, want := range []string{
 		"Stack: go (guessed from the repo's files)\n", "  priority:p0\n", "  loop:ready\n",
 		"Allow auto-merge: turn on\n", "merge-gate: not set -> chuck\n",
-		"----- .github/CODEOWNERS (replaces the repo's) -----\n", "----- .github/workflows/ci.yml (new file) -----\n",
+		"----- .github/CODEOWNERS (changes the repo's) -----\n", "----- .github/workflows/ci.yml (new file) -----\n",
 		"Nothing was changed. Run again with --apply",
 	} {
 		if !strings.Contains(plan, want) {
@@ -141,6 +143,35 @@ func TestRepoAddDefaults(t *testing.T) {
 	}
 }
 
+func TestRepoAddAgentFiles(t *testing.T) {
+	r := repoAdd(t, []string{"go.mod"}, "acme/app")
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	version, skills, err := preset.Skills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The lock and the agent files in full, the skill files by name.
+	if got := r.planned(t, preset.SkillsLock); got != string(skills[0].Data) {
+		t.Errorf("lock:\n%s", got)
+	}
+	for _, path := range []string{preset.AgentsFile, preset.ClaudeFile, preset.ProfileFile} {
+		r.planned(t, path)
+	}
+	for _, s := range skills[1:] {
+		if !strings.Contains(r.stdout, "  "+s.Path+" (new file)\n") {
+			t.Errorf("no %s in:\n%s", s.Path, r.stdout)
+		}
+	}
+	if !strings.Contains(r.stdout, "agent-skills "+version) || strings.Contains(r.stdout, "----- "+preset.SkillsDir+"/") {
+		t.Errorf("skills:\n%s", r.stdout)
+	}
+	if strings.Contains(r.stdout, "Kept") {
+		t.Errorf("kept files in a repo with none:\n%s", r.stdout)
+	}
+}
+
 func TestRepoAddStack(t *testing.T) {
 	for _, c := range []struct {
 		root []string
@@ -148,6 +179,7 @@ func TestRepoAddStack(t *testing.T) {
 		want string
 	}{
 		{[]string{"go.mod", "package.json"}, nil, "Stack: go (guessed from the repo's files)"},
+		{[]string{"package.json", "wrangler.jsonc"}, nil, "Stack: worker (guessed from the repo's files)"},
 		{[]string{"package.json"}, nil, "Stack: node (guessed from the repo's files)"},
 		{[]string{"README.md"}, nil, "Stack: static (guessed from the repo's files)"},
 		{[]string{"go.mod"}, []string{"--stack", "node"}, "Stack: node (as asked)"},
@@ -194,12 +226,13 @@ func TestRepoAddGate(t *testing.T) {
 			t.Errorf("CODEOWNERS lacks %s:\n%s", p, owners)
 		}
 	}
-	if strings.HasPrefix(owners, "* ") || strings.Contains(owners, "\n* ") {
-		t.Errorf("a chuck gate owns everything:\n%s", owners)
+	// The repo's own rule for every file is kept, and said to hold chuck.
+	if !strings.HasSuffix(owners, "\n* @old @cwinters8\n") || !strings.Contains(r.stdout, "Note: A code owner rule for every file stays") {
+		t.Errorf("CODEOWNERS:\n%s", owners)
 	}
 
 	r = repoAdd(t, []string{"go.mod"}, "--gate", "owner", "acme/app")
-	if owners := r.planned(t, preset.CodeownersFile); owners != "* @cwinters8\n" {
+	if owners := r.planned(t, preset.CodeownersFile); owners != "* @cwinters8\n* @old @cwinters8\n" {
 		t.Errorf("CODEOWNERS %q", owners)
 	}
 	if !strings.Contains(r.stdout, "merge-gate: not set -> owner\n") || r.loop(t).AutoMerge {
@@ -215,7 +248,6 @@ func TestRepoAddBadFlags(t *testing.T) {
 		"-builder":  {"--builder", "tinker", "--builder", "usher"},
 		"--deploy":  {"--deploy"},
 		"--wip":     {"--wip", "0"},
-		"--apply":   {"--apply"},
 	} {
 		r := repoAdd(t, []string{"go.mod"}, append(args, "acme/app")...)
 		if r.code == 0 || !strings.Contains(r.stderr, flag) || len(r.calls) != 0 || r.stdout != "" {

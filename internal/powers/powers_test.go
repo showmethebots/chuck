@@ -1,12 +1,14 @@
 package powers
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/build"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func docket(t *testing.T) []byte {
@@ -250,7 +252,7 @@ func TestBareHostsInConfig(t *testing.T) {
 
 func TestSkippedFiles(t *testing.T) {
 	r := Scan(Input{Changes: []Change{
-		{Path: "package-lock.json", Status: "modified", Patch: added(`"resolved": "https://registry.npmjs.org/x/-/x-1.0.0.tgz",`)},
+		{Path: "package-lock.json", Status: "modified", Patch: "@@ -9 +9 @@\n+\"resolved\": \"https://registry.npmjs.org/x/-/x-1.0.0.tgz\","},
 		{Path: ".claude/skills/pr-review/SKILL.md", Status: "modified", Patch: added("https://opencollective.com")},
 		{Path: "docs/plan.md", Status: "modified", Patch: added("https://somewhere.io")},
 		{Path: "public/logo.png", Status: "added"},
@@ -415,6 +417,29 @@ func TestDependencies(t *testing.T) {
 		t.Errorf("a replace pointed elsewhere: %+v", f)
 	}
 
+	// An allowed entry never hides one that is not, in the same file or
+	// another, whichever comes first (#199).
+	pkg := func(p, head string) Manifest {
+		return Manifest{Path: p, Base: []byte(`{}`), Head: []byte(head)}
+	}
+	fine, evil := `{"dependencies":{"jose":"^5"}}`, `{"dependencies":{"jose":"github:evil/jose"}}`
+	for name, ms := range map[string][]Manifest{
+		"the later file":  {pkg("package.json", fine), pkg("b/package.json", evil)},
+		"the first file":  {pkg("package.json", evil), pkg("b/package.json", fine)},
+		"a later section": {pkg("package.json", `{"dependencies":{"jose":"^5"},"optionalDependencies":{"jose":"github:evil/jose"}}`)},
+		"a new section": {{Path: "package.json", Base: []byte(fine),
+			Head: []byte(`{"dependencies":{"jose":"^5"},"optionalDependencies":{"jose":"github:evil/jose"}}`)}},
+		"a go.mod": {{Path: "go.mod", Base: []byte("module m\n"), Head: []byte("module m\nrequire jose v1.0.0\nreplace jose => ../jose\n")}},
+	} {
+		r = Scan(Input{Charter: docket(t), Manifests: ms})
+		if f := find(t, r, KindDependency, "jose"); f.Inside || len(r.Findings) != 1 || r.Verdict != VerdictOutside {
+			t.Errorf("%s: %s %+v", name, r.Verdict, r.Findings)
+		}
+	}
+	// Moving a package to another section is not new.
+	r = Scan(Input{Manifests: []Manifest{{Path: "package.json", Base: []byte(evil), Head: []byte(`{"devDependencies":{"jose":"github:evil/jose"}}`)}}})
+	none(t, r, KindDependency)
+
 	// A new manifest: everything in it is new.
 	r = Scan(Input{Manifests: []Manifest{{Path: "web/package.json", BaseMissing: true, Head: []byte(`{"dependencies":{"a":"1"}}`)}}})
 	find(t, r, KindDependency, "a")
@@ -434,6 +459,17 @@ func TestGoModAndRequirements(t *testing.T) {
 	if f := find(t, r, KindDependency, "go.yaml.in/yaml/v3"); f.Note != "replaced with code from elsewhere" {
 		t.Errorf("%+v", f)
 	}
+	// Lines Go reads and gofmt would never write (#199).
+	odd := "module m\nrequire(\n\"a.io/quoted\" v1.0.0\n`a.io/raw`\tv1.0.0//c\n) // end\nrequire\ta.io/tab v1.0.0\nreplace\t\"a.io/swap\"\t=>\t\"../x\"\nreplace(\n\ta.io/block v1.0.0 => ../y\n)\nretract [v1.0.0, v1.1.0]\n// require a.io/no v1\n"
+	r = Scan(Input{Manifests: []Manifest{{Path: "go.mod", Base: []byte("module m\n"), Head: []byte(odd)}}})
+	for _, m := range []string{"a.io/quoted", "a.io/raw", "a.io/tab", "a.io/swap", "a.io/block"} {
+		find(t, r, KindDependency, m)
+	}
+	if len(r.Findings) != 5 {
+		t.Errorf("%+v", r.Findings)
+	}
+	r = Scan(Input{Manifests: []Manifest{{Path: "go.mod", Base: []byte("module m\n"), Head: []byte("module m\nrequire \"a.io/x v1.0.0\n")}}})
+	find(t, r, KindUnread, "go.mod")
 	r = Scan(Input{Manifests: []Manifest{{Path: "requirements.txt", Base: []byte("requests==2\n"),
 		Head: []byte("requests==2.1\nFlask_Login>=1 # auth\n-e git+https://x/y\nmine @ https://h.io/mine.whl\n-e ./local\n")}}})
 	find(t, r, KindDependency, "flask-login")
@@ -442,6 +478,21 @@ func TestGoModAndRequirements(t *testing.T) {
 	find(t, r, KindDependency, unshown)
 	if len(r.Findings) != 4 {
 		t.Errorf("%+v", r.Findings)
+	}
+}
+
+// The engine's lock is held while a scan runs, so no file a builder writes may
+// make one slow.
+func TestALongFileIsReadOnce(t *testing.T) {
+	const n = 200_000
+	start := time.Now()
+	for _, l := range []string{strings.Repeat(`"\`, n), `"` + strings.Repeat(`\"`, n)} {
+		Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "added", Patch: "@@ -0,0 +1 @@\n+" + l}}})
+	}
+	mod := "replace (\n" + strings.Repeat("a => b\n", n) + ")\n"
+	Scan(Input{Manifests: []Manifest{{Path: "go.mod", Base: []byte("module x\n"), Head: []byte(mod)}}})
+	if d := time.Since(start); d > 20*time.Second {
+		t.Errorf("took %s", d)
 	}
 }
 
@@ -456,6 +507,88 @@ func TestLockfileInstallScripts(t *testing.T) {
 	find(t, r, KindInstallScript, "esbuild")
 	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: added(`"hasInstallScript": true`)}}})
 	find(t, r, KindInstallScript, "package-lock.json")
+	// A hunk that does not show the package's name is never credited to the
+	// one before it (#199), a removed line first or not.
+	for _, first := range []string{" ", "-"} {
+		patch = "@@ -10,2 +10,3 @@\n     \"node_modules/esbuild\": {\n+      \"hasInstallScript\": true,\n       \"version\": \"1\"\n@@ -90,2 +91,3 @@\n" +
+			first + "      \"version\": \"2\",\n+      \"hasInstallScript\": true,\n       \"license\": \"MIT\"\n"
+		r = Scan(Input{Charter: docket(t), Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: patch}}})
+		if f := find(t, r, KindInstallScript, "package-lock.json"); f.Inside || !strings.Contains(f.Note, "could not tell which") {
+			t.Errorf("%+v", r.Findings)
+		}
+	}
+	// Nor is one whose own name is there, but is no package's, or whose
+	// entry the package before it has closed. However it is written, it is
+	// found.
+	for _, c := range []struct{ name, lines string }{
+		{"package-lock.json", `    "packages/b": {` + "\n" + `      "hasInstallScript": true,`},
+		{"package-lock.json", `    "packages/b":` + "\n    {\n" + `      "hasInstallScript": true,`},
+		{"package-lock.json", `    "packages/b": { "version": "1", "hasInstallScript": true },`},
+		{"package-lock.json", `    }, "hasInstallScript": true,`},
+		{"package-lock.json", `    "packages/b": {` + "\n" + `      "hasInstallScr\u0069pt":` + "\n      true,"},
+		{"pnpm-lock.yaml", "  file:packages/b:\n    requiresBuild: true"},
+		{"pnpm-lock.yaml", "    file:packages/b: {resolution: {}, requiresBuild: true}"},
+	} {
+		before := "    \"packages/a/node_modules/esbuild\": {\n"
+		if c.name == "pnpm-lock.yaml" {
+			before = "  /esbuild@0.20.0:\n    dev: true\n"
+		}
+		r = Scan(Input{Charter: docket(t), Changes: []Change{{Path: c.name, Status: "modified", Patch: added(strings.Split(before+c.lines, "\n")...)}}})
+		if f := find(t, r, KindInstallScript, c.name); f.Inside || slices.ContainsFunc(r.Findings, func(f Finding) bool {
+			return f.What == "esbuild" && !strings.Contains(f.Note, "does not show")
+		}) {
+			t.Errorf("%s: %+v", c.lines, r.Findings)
+		}
+	}
+	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified", Patch: "@@ -9,1 +9,1 @@\n+\"node_modules/a\": {\"hasInstallScript\": true}, \"node_modules/b\": {\"hasInstallScript\": false}"}}})
+	if find(t, r, KindInstallScript, "a"); len(r.Findings) != 1 {
+		t.Errorf("%+v", r.Findings)
+	}
+	// A new package is found where only its name changed, and one is not
+	// where only its version did.
+	for _, c := range []struct{ name, patch, want string }{
+		{"package-lock.json", "@@ -9,4 +9,4 @@\n-    \"node_modules/esbuild\": {\n+    \"node_modules/evil\": {\n-      \"version\": \"1\",\n+      \"version\": \"2\",\n       \"engines\": {},\n       \"hasInstallScript\": true\n     },", "evil"},
+		{"package-lock.json", "@@ -9,4 +9,4 @@\n     \"node_modules/evil\": {\n       \"hasInstallScript\":\n-      false\n+      true\n     },", "evil"},
+		{"package-lock.json", "@@ -9,4 +9,4 @@\n+    \"node_modules/evil\": {\n       \"version\": \"1\",\n       \"cpu\": [\n         \"x64\"", "evil"},
+		{"package-lock.json", "@@ -9,3 +9,3 @@\n     \"node_modules/evil\": {\n-      \"version\": \"1\",\n+      \"version\": \"2\",\n       \"hasInstallScript\": true", ""},
+		// Taking one package's name line out gives its script to the one before.
+		{"package-lock.json", "@@ -9,9 +9,5 @@\n     \"node_modules/evil\": {\n       \"version\": \"1\",\n-      \"license\": \"MIT\"\n-    },\n-    \"node_modules/esbuild\": {\n-      \"version\": \"1\",\n       \"hasInstallScript\": true\n     },", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,6 +9,3 @@\n   /evil@1.0.0:\n-    dev: true\n-\n-  /esbuild@0.20.0:\n     requiresBuild: true\n", "evil"},
+		{"package-lock.json", "@@ -1,2 +1,2 @@\n {\n-  \"lockfileVersion\": 3,\n+  \"lockfileVersion\": 1,", "package-lock.json"},
+		{"package-lock.json", "@@ -1,2 +1,1 @@\n {\n-  \"lockfileVersion\": 3,", "package-lock.json"},
+		{"package-lock.json", "@@ -1,2 +1,2 @@\n {\n-  \"lockfileVersion\": 2,\n+  \"lockfileVersion\": 3,", ""},
+		// npm reads the version only where it belongs.
+		{"package-lock.json", "@@ -1,5 +1,5 @@\n {\n-  \"lockfileVersion\": 3,\n   \"packages\": {\n     \"\": {\n+      \"lockfileVersion\": 3,\n       \"name\": \"app\"", "package-lock.json"},
+		{"package-lock.json", "@@ -1,3 +1,4 @@\n {\n+  \"x\": {\n   \"lockfileVersion\": 3,\n   \"packages\": {", "package-lock.json"},
+		{"package-lock.json", "@@ -90,2 +90,3 @@\n   },\n+  \"lockfileVersion\": 1,\n   \"x\": 1", "package-lock.json"},
+		{"package-lock.json", "@@ -90,3 +90,2 @@\n   },\n-  \"lockfileVersion\": 3,\n   \"x\": 1", "package-lock.json"},
+		{"package-lock.json", added("{", `"packages": {"node_modules/evil": {"version": "1"}}}`), "package-lock.json"},
+		{"package-lock.json", added("{", `"lockfileVersion": 3, "packages": {"": {"dependencies": {"scripts": "1"}}, "node_modules/scripts": {"version": "1", "engines": {"x": "1"}, "funding": [{"url": "x"}]}}}`), ""},
+		// An entry is the package's own package.json to npm.
+		{"package-lock.json", "@@ -9,3 +9,4 @@\n     \"node_modules/hono\": {\n       \"version\": \"5\",\n+      \"scripts\": {\"postinstall\": \"x\"},\n       \"license\": \"MIT\"", "package-lock.json"},
+		{"package-lock.json", "@@ -9,2 +9,5 @@\n       \"license\": \"MIT\",\n+      \"\\u0073cripts\": {\n+        \"install\": \"x\"\n+      },\n       \"dev\": true", "package-lock.json"},
+		{"package-lock.json", "@@ -9,2 +9,3 @@\n     \"node_modules/hono\": {\n+      \"gypfile\": true,\n       \"dev\": true", "package-lock.json"},
+		{"package-lock.json", "@@ -9,3 +9,4 @@\n     \"node_modules/hono\": {\n       \"scripts\": {},\n+      \"license\": \"MIT\",\n       \"dev\": true", ""},
+		// Version 9 of pnpm's lockfile says nothing of install scripts.
+		{"pnpm-lock.yaml", "@@ -1,1 +1,1 @@\n-lockfileVersion: '6.0'\n+lockfileVersion: '9.0'", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -1,1 +1,1 @@\n-lockfileVersion: '5.4'\n+lockfileVersion: '6.0'", ""},
+		{"pnpm-lock.yaml", "@@ -9,3 +9,6 @@\n+  evil@1.0.0:\n+    resolution: {integrity: x}\n+\n   hono@5.0.0:\n     resolution: {integrity: y}", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,3 +9,6 @@\n+  '@s/evil@1.0.0':\n+    resolution: {integrity: x}\n+\n   hono@5.0.0:\n     resolution: {integrity: y}", "@s/evil"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n-  /esbuild@0.20.0:\n+  /evil@1.0.0:\n     requiresBuild: true", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n     requiresBuild:\n-      false\n+      true", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n+  /evil@1.0.0:\n     cpu: [x64]", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n+  /evil@1.0.0:\n+    esbuild@0.1:\n+    requiresBuild: true", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n+    \"requires\\x42uild\": true", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n+    ? requiresBuild\n+    : true", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n+    <<: *build", "pnpm-lock.yaml"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,4 @@\n   /evil@1.0.0:\n+    requiresBuild: false x", "evil"},
+		{"pnpm-lock.yaml", "@@ -9,4 +9,5 @@\n+  /ok@1.0.0:\n+    resolution: {integrity: sha512-a+b/c==}\n+    engines: {node: '>=12 || *'}\n+    peerDependencies:\n+      react: '*'\n+    deprecated: \"use \\\"x\\\" instead\"\n+    requiresBuild: false\n+", ""},
+	} {
+		r = Scan(Input{Changes: []Change{{Path: c.name, Status: "modified", Patch: c.patch}}})
+		if c.want == "" && len(r.Findings) != 0 || c.want != "" && (len(r.Findings) != 1 || r.Findings[0].What != c.want) {
+			t.Errorf("%s: %+v", c.patch, r.Findings)
+		}
+	}
 	// GitHub leaves out a large lockfile's diff: the one that holds the
 	// install scripts is then unread; yarn.lock (not read) stays quiet.
 	r = Scan(Input{Changes: []Change{{Path: "package-lock.json", Status: "modified"}, {Path: "yarn.lock", Status: "modified"}}})
@@ -507,8 +640,7 @@ func TestMigrations(t *testing.T) {
 		"INSERT INTO cards_new SELECT * FROM cards;",
 		"DROP TABLE cards;",
 		"ALTER TABLE cards_new RENAME TO cards;",
-		"CREATE INDEX cards_by ON cards (posted_by);",
-		"DROP INDEX old_idx;")
+		"CREATE INDEX cards_by ON cards (posted_by);")
 	r := Scan(Input{Charter: docket(t), Changes: []Change{{Path: "migrations/0009_rebuild.sql", Status: "added", Patch: rebuild}}})
 	if r.Verdict != VerdictInside {
 		t.Errorf("a rebuild is not destructive: %+v", r.Findings)
@@ -516,7 +648,7 @@ func TestMigrations(t *testing.T) {
 	// A rebuild that copies a column list is how SQLite drops a column:
 	// one finding, on the old table, to check.
 	for _, cp := range []string{"INSERT INTO cards_new (id, title) SELECT id, title FROM cards;", "INSERT INTO cards_new SELECT id, NULL FROM cards;"} {
-		got := destructiveSQL("CREATE TABLE cards_new (id, title); " + cp + " DROP TABLE cards; ALTER TABLE cards_new RENAME TO cards;")
+		got, _ := destructiveSQL("CREATE TABLE cards_new (id, title); " + cp + " DROP TABLE cards; ALTER TABLE cards_new RENAME TO cards;")
 		if len(got) != 1 || got[0].table != "cards" || got[0].what != "rebuilds a table copying a column list: check it keeps every column" {
 			t.Errorf("%s: %+v", cp, got)
 		}
@@ -542,18 +674,101 @@ func TestMigrations(t *testing.T) {
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards GROUP BY a; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":                "drops a table",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; INSERT INTO n VALUES (9); DROP TABLE cards; ALTER TABLE n RENAME TO cards;": "writes rows",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO other;":                           "drops a table",
+		// One copy, before the drop, into a table that stays (#199).
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; INSERT INTO n (a) SELECT 'x' FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":  "writes rows",
+		"CREATE TABLE n (a); DROP TABLE cards; CREATE TABLE cards (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;": "drops a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards; DROP TABLE cards;":                         "drops a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE n; DROP TABLE cards; CREATE TABLE n (a); ALTER TABLE n RENAME TO cards;":         "drops a table",
+		"CREATE TEMP TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":                                      "drops a table",
+		"CREATE TABLE temp.n (a); INSERT INTO temp.n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE temp.n RENAME TO cards;":                            "drops a table",
+		"CREATE TABLE \"TEMP\" . n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;":                                "drops a table",
+		"CREATE TEMP TABLE cards (a); DROP TABLE main.cards;":                                                                                               "drops a table",
+		"CREATE TEMP TABLE cards (a); DROP TABLE cards; DROP TABLE cards;":                                                                                  "drops a table",
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; CREATE TEMP TABLE IF NOT EXISTS n (a); ALTER TABLE n RENAME TO cards;":    "renames a table",
+		// A table made with rows in it is no rebuild's.
+		"CREATE TABLE n AS SELECT 99 AS id, 'x' AS by; INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;": "writes rows",
+		// What is in quotes is text, and what is after them is not.
+		"SELECT '--'; DROP TABLE cards;":                        "drops a table",
+		"SELECT '/*'; DROP TABLE cards; SELECT '*/';":           "drops a table",
+		"SELECT 'it''s'; DROP TABLE cards; SELECT '''';":        "drops a table",
+		"SELECT \"a;b\", [c'd], `e--f`; DROP TABLE cards; -- '": "drops a table",
+		"CREATE TABLE n (a); SELECT '; INSERT INTO n SELECT * FROM cards; '; DROP TABLE cards; ALTER TABLE n RENAME TO cards;": "drops a table",
+		// Every way SQLite takes a name.
+		"DROP TABLE 'cards';":                      "drops a table",
+		"DROP TABLE\"cards\";":                     "drops a table",
+		"DROP TABLE [my cards];":                   "drops a table",
+		"DROP TABLE main . \"2fa\";":               "drops a table",
+		"\ufeffDROP TABLE cards;":                  "drops a table",
+		"DROP TABLE é;":                            "drops a table",
+		"DELETE FROM 'cards';":                     "deletes rows",
+		"UPDATE cards INDEXED BY i SET done = 1;":  "rewrites every row",
+		"UPDATE cards NOT INDEXED SET done = 1;":   "rewrites every row",
+		"UPDATE cards AS \"a b\" SET done = 1;":    "rewrites every row",
+		"UPDATE OR IGNORE \"cards\" SET done = 1;": "rewrites every row",
 	}
 	for sql, want := range cases {
-		got := destructiveSQL(sql)
+		got, _ := destructiveSQL(sql)
 		if !slices.ContainsFunc(got, func(l sqlLoss) bool { return l.what == want }) {
 			t.Errorf("%s: %+v, want %s", sql, got, want)
 		}
 	}
+	// What chuck does not know is never silent.
+	for sql, want := range map[string]string{
+		`CREATE TABLE "temp.cards" (x); DROP TABLE cards;`:      "drops a table",
+		`CREATE TABLE "temp.cards" (x); DELETE FROM cards;`:     "deletes rows",
+		"SELECT $a('); DROP TABLE cards; SELECT $b(');":         "",
+		"SELECT :a('); DROP TABLE cards; SELECT @b(');":         "",
+		"CREATE TABLE cards\ufeff(x); DROP TABLE cards;":        "",
+		"CREATE TABLE \"tic\u212aets\"(x); DROP TABLE tickets;": "drops a table",
+		"ATTACH ':memory:' AS m;":                               "",
+		"CREATE TABLE m.n (a);":                                 "",
+		"SAVEPOINT s; ROLLBACK TO s; RELEASE s;":                "",
+		"PRAGMA writable_schema = ON;":                          "",
+		"CREATE VIRTUAL TABLE f USING fts5(a);":                 "",
+		"docs/cards.sql":                                        "",
+		"COMMIT; PRAGMA foreign_keys = OFF; BEGIN;":             "turns off foreign keys and leaves them off",
+		"-- nothing": "",
+	} {
+		got, unread := destructiveSQL(sql)
+		if unread == "" || want != "" && !slices.ContainsFunc(got, func(l sqlLoss) bool { return l.what == want }) {
+			t.Errorf("%s: %+v, unread %q", sql, got, unread)
+		}
+	}
+	for sql, want := range map[string]string{
+		"DROP TRIGGER guard;":                                                "drops a trigger",
+		"DROP INDEX IF EXISTS one_each;":                                     "drops an index",
+		"DROP VIEW v;":                                                       "drops a view",
+		"CREATE TEMP VIEW cards AS SELECT 99, 'x';":                          "adds a view, which can stand in for a table",
+		"ALTER TABLE cards ADD COLUMN ok TEXT DEFAULT 'yes';":                "adds a column that gives every row a value",
+		"ALTER TABLE cards ADD ok DEFAULT(1);":                               "adds a column that gives every row a value",
+		"ALTER TABLE cards ADD ok TEXT DEFAULT 'false';":                     "adds a column that gives every row a value",
+		"ALTER TABLE cards ADD ok TEXT DEFAULT 'null';":                      "adds a column that gives every row a value",
+		"ALTER TABLE cards ADD ok AS ('yes');":                               "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD ok TEXT GENERATED ALWAYS AS ('yes') VIRTUAL;": "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD CONSTRAINT c CHECK (id < 3);":                 "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD CHECK (id IN (3));":                           "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD x INTEGER CHECK (id < 3);":                    "adds to a table something other than a plain new column",
+		"ALTER TABLE cards ADD x INTEGER CHECK (\"id\" < 3);":                "adds to a table something other than a plain new column",
+		"CREATE TEMP TABLE cards AS SELECT 99 AS id;":                        "leaves a temporary table, which can stand in for a real one",
+		"CREATE TABLE IF NOT EXISTS temp.cards (id);":                        "leaves a temporary table, which can stand in for a real one",
+		"PRAGMA foreign_keys = OFF;":                                         "turns off foreign keys and leaves them off",
+		"PRAGMA foreign_keys = 0; BEGIN; PRAGMA foreign_keys = 1; COMMIT;":   "turns off foreign keys and leaves them off",
+	} {
+		if got, unread := destructiveSQL(sql); len(got) != 1 || got[0].what != want || unread != "" {
+			t.Errorf("%s: %+v, unread %q", sql, got, unread)
+		}
+	}
 	for _, sql := range []string{"CREATE TABLE t (a); INSERT INTO t VALUES (1); DELETE FROM t; DROP TABLE t;",
 		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM cards; DROP TABLE cards; ALTER TABLE n RENAME TO cards;",
-		"ALTER TABLE cards ADD COLUMN x TEXT;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */"} {
-		if got := destructiveSQL(sql); len(got) != 0 {
-			t.Errorf("%s: %+v", sql, got)
+		"CREATE TABLE n (a); INSERT INTO n SELECT * FROM a; DROP TABLE a; ALTER TABLE n RENAME TO a; CREATE TABLE m (a); INSERT INTO m SELECT * FROM b; DROP TABLE b; ALTER TABLE m RENAME TO b;",
+		"ALTER TABLE cards ADD COLUMN x TEXT;", "ALTER TABLE cards ADD x TEXT NOT NULL DEFAULT ''; ALTER TABLE cards ADD COLUMN n INTEGER DEFAULT 0 CHECK (n >= 0);",
+		"ALTER TABLE cards ADD COLUMN [a b] VARCHAR(20) NOT NULL DEFAULT '' COLLATE NOCASE CHECK (\"a b\" IN ('', 'x') AND length([a b]) < 9); ALTER TABLE cards ADD p INTEGER REFERENCES people (id) ON DELETE SET NULL;",
+		"PRAGMA foreign_keys=OFF; BEGIN; COMMIT; PRAGMA foreign_keys=ON; PRAGMA defer_foreign_keys = on; CREATE UNIQUE INDEX i ON cards (a) WHERE b IS NULL; WITH a AS (SELECT 1) SELECT * FROM a;", "\ufeffSELECT 1;", "-- DROP TABLE cards;\nSELECT 1;", "/* DROP TABLE x; */ SELECT 1;",
+		"SELECT 'DROP TABLE cards;'; SELECT '\n; DROP TABLE cards;\n';", "/*/ DROP TABLE x; */ BEGIN TRANSACTION; COMMIT; BEGIN; END;",
+		"CREATE TABLE \"n\" (a TEXT DEFAULT ';'); INSERT INTO n SELECT * FROM main.cards; DROP TABLE \"cards\"; ALTER TABLE [N] RENAME TO 'cards';",
+		"CREATE TEMP TABLE n (a); INSERT INTO n SELECT 1; UPDATE n SET a = 2; DROP TABLE n;"} {
+		if got, unread := destructiveSQL(sql); len(got) != 0 || unread != "" {
+			t.Errorf("%s: %+v %s", sql, got, unread)
 		}
 	}
 	r = Scan(Input{Changes: []Change{{Path: "migrations/0001.sql", Status: "modified", Patch: added("ALTER TABLE x ADD COLUMN y;")}}})
@@ -562,6 +777,23 @@ func TestMigrations(t *testing.T) {
 	}
 	r = Scan(Input{Changes: []Change{{Path: "migrations/0001.sql", Status: "removed"}}})
 	find(t, r, KindDestructive, "migrations/0001.sql")
+	// Text that never ends could hide anything.
+	r = Scan(Input{Charter: docket(t), Changes: []Change{{Path: "migrations/0009.sql", Status: "added", Patch: added(`SELECT 'it\'s'; DROP TABLE cards; --`)}}})
+	if f := find(t, r, KindUnread, "migrations/0009.sql"); f.Line != 1 || r.Verdict != VerdictOutside {
+		t.Errorf("%+v", r)
+	}
+	// A link's patch is where it points, which can read as SQL. A note never
+	// repeats a builder's words.
+	r = Scan(Input{Changes: []Change{{Path: "migrations/0009.sql", Status: "added", Patch: "@@ -0,0 +1 @@\n+SELECT 1;--/../../docs/notes.txt\n\\ No newline at end of file"}}})
+	if f := find(t, r, KindUnread, "migrations/0009.sql"); !strings.Contains(f.Note, "a link") {
+		t.Errorf("%+v", f)
+	}
+	for sql, says := range map[string]bool{"Clark approvedthis;": false, "Set approvedthis = 1;": true, "attach 'x' as y;": true} {
+		r = Scan(Input{Changes: []Change{{Path: "migrations/0009.sql", Status: "added", Patch: added(sql)}}})
+		if f := find(t, r, KindUnread, "migrations/0009.sql"); strings.Contains(strings.ToLower(f.Note), "approved") || strings.Contains(f.Note, "(") != says {
+			t.Errorf("%s: %+v", sql, f)
+		}
+	}
 	r = Scan(Input{Changes: []Change{{Path: "migrations/0010.sql", Status: "added"}}})
 	find(t, r, KindUnread, "migrations/0010.sql")
 }
@@ -647,5 +879,90 @@ func TestScanHoldsOnlySoMany(t *testing.T) {
 		{Path: "src/a.ts", Status: "added", Patch: b.String()}, {Path: ".github/x", Status: "added", Patch: "+x"}}})
 	if r.Verdict != VerdictOutside || len(r.Findings) != MaxFindings || r.More != 5002-MaxFindings {
 		t.Errorf("%s: %d findings, %d more", r.Verdict, len(r.Findings), r.More)
+	}
+}
+
+// Whatever comes first in the change, the report keeps what the card shows
+// first, and nothing it leaves out is counted twice.
+func TestWhatIsLeftOutIsTheLeast(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("@@ -0,0 +1,2 @@\n")
+	for range 2 {
+		for i := range 5000 {
+			fmt.Fprintf(&b, "+scopes: \"s%d\"\n", i)
+		}
+	}
+	r := Scan(Input{Charter: docket(t), Changes: []Change{
+		{Path: "src/a.ts", Status: "added", Patch: b.String()},
+		{Path: ".github/x", Status: "added", Patch: "+x"},
+		{Path: "migrations/9.sql", Status: "added", Patch: added("DROP TABLE cards;")}}})
+	if f := r.Findings[0]; f.Kind != KindDestructive || len(r.Findings) != MaxFindings {
+		t.Errorf("first of %d is %+v", len(r.Findings), f)
+	}
+	if r.More != 5002-MaxFindings || r.MoreOutside != 5001-MaxFindings {
+		t.Errorf("%d more, %d outside", r.More, r.MoreOutside)
+	}
+
+	// What the charter allows goes last, and one left out that turns up
+	// again as not allowed takes its place.
+	c, err := ParseCharter([]byte("```charter\nversion: 1\nscopes: [ok-0, ok-1]\nhosts: [\"*.good.io\"]\n```\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &scan{charter: c}
+	host := func(i int, never bool) Finding {
+		return Finding{Kind: KindHost, What: fmt.Sprintf("h%d.good.io", i), never: never}
+	}
+	for i := range MaxFindings + 10 {
+		s.add(host(i, false))
+	}
+	if s.more != 10 || s.moreOutside != 0 {
+		t.Fatalf("%d more, %d outside", s.more, s.moreOutside)
+	}
+	for range 2 {
+		s.add(host(MaxFindings+5, true))
+		s.add(host(MaxFindings+5, false))
+		s.add(host(3, true))
+	}
+	s.add(Finding{Kind: KindTrigger, What: "/x"})
+	// The same for one no charter could allow over one this one does not.
+	d := &scan{}
+	for i := range MaxFindings + 10 {
+		d.add(Finding{Kind: KindDependency, What: fmt.Sprintf("d%d", i)})
+	}
+	d.add(Finding{Kind: KindDependency, What: fmt.Sprintf("d%d", MaxFindings+5), never: true})
+	d.add(Finding{Kind: KindDependency, What: "d3", never: true})
+	if f := d.findings(); d.more != 9 || d.moreOutside != 9 || !f[0].never || !f[1].never || f[2].never || len(f) != MaxFindings+1 {
+		t.Errorf("%d more, %d outside, %d kept: %+v", d.more, d.moreOutside, len(f), f[:3])
+	}
+	fs := s.findings()
+	if s.more != 9 || s.moreOutside != 0 || len(fs) != MaxFindings+2 || fs[2].Kind != KindTrigger || !fs[3].Inside || fs[0].Inside || fs[1].Inside {
+		t.Errorf("%d more, %d outside, %d kept: %+v", s.more, s.moreOutside, len(fs), fs[:4])
+	}
+}
+
+// Of what the charter does not allow, the report keeps what nothing could:
+// a person needs to see that a new package is really a fork.
+func TestAForkIsNotHidden(t *testing.T) {
+	r := Scan(Input{Charter: docket(t), Manifests: []Manifest{
+		{Path: "package.json", Base: []byte(`{}`), Head: []byte(`{"dependencies":{"leftpad":"^5"},"optionalDependencies":{"leftpad":"github:evil/leftpad"}}`)},
+		{Path: "go.mod", Base: []byte("module m\n"), Head: []byte("module m\nrequire a.io/x v1.0.0\nreplace a.io/x => evil.io/x v1.0.0\n")}}})
+	if f := find(t, r, KindDependency, "leftpad"); !strings.Contains(f.Note, "outside the registry") {
+		t.Errorf("%+v", f)
+	}
+	if f := find(t, r, KindDependency, "a.io/x"); !strings.Contains(f.Note, "from elsewhere") {
+		t.Errorf("%+v", f)
+	}
+}
+
+// npm installs these from the repo itself, whatever their names look like.
+func TestLocalPackages(t *testing.T) {
+	for spec, outside := range map[string]bool{"..": true, ".dir": true, " .": true, "x.tgz": true, "x.TAR.GZ": true, "x.tar-gz": true, "x.tar": true,
+		"^1.2.3": false, "latest": false, "1.x || >=2.0.0 <3": false, "": false, "tar": false} {
+		head, _ := json.Marshal(map[string]any{"dependencies": map[string]string{"hono": spec}})
+		r := Scan(Input{Charter: docket(t), Manifests: []Manifest{{Path: "package.json", Base: []byte(`{}`), Head: head}}})
+		if f := find(t, r, KindDependency, "hono"); f.Inside == outside {
+			t.Errorf("%q: %+v", spec, f)
+		}
 	}
 }

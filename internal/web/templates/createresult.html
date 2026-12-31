@@ -1,0 +1,27 @@
+{{define "main"}}
+<p><a href="/repos">All repos</a> · <a href="/repos/new">Create a repo</a></p>
+<h1>Create {{.Owner}}/{{.Name}}</h1>
+{{if .NotRevoked}}{{template "notrevoked"}}{{end}}
+{{if .A.Why}}<p class="notice">Nothing was applied: {{if .A.Made}}the repo is unchanged{{else}}no repo was created{{end}}. {{.A.Why}}</p>
+{{else}}
+{{if not .A.Made}}<p class="notice">Creating the repo failed, so nothing after it ran. If GitHub made it all the same, a new plan says so.</p>
+{{else if .A.Failed}}<p class="notice">The repo was made, but a step after that failed.</p>
+{{else}}<p class="clear">The repo was created as planned.</p>{{end}}
+{{if .A.Made}}<h2>Repo</h2>
+<p><a href="https://github.com/{{.Owner}}/{{.Name}}">https://github.com/{{.Owner}}/{{.Name}}</a></p>{{end}}
+{{template "applysteps" .}}
+{{if .A.Made}}{{template "doctorafter" .}}{{end}}
+{{end}}
+{{if .A.Result.Seeded}}{{if .A.Failed}}
+<form class="act" method="post" action="/repos/{{.Owner}}/{{.Name}}/setup">
+{{template "setupagain" .}}
+<p class="brief">The first commit is in, so Set up does what is left.</p>
+<button type="submit">Show a plan for the rest</button>
+</form>
+{{end}}{{else if or .A.Why .A.Failed}}
+<form class="act" method="post" action="/repos/new">
+{{template "createagain" .}}{{if .A.Made}}<input type="hidden" name="finish" value="1">{{end}}
+<button type="submit">Show a {{if .A.Made}}plan for the rest{{else}}new plan{{end}}</button>
+</form>
+{{end}}
+{{end}}

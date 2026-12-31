@@ -43,6 +43,7 @@ make skills-check
 | `cmd/chuck/main.go` `retiredConfig` | `config/README.md` |
 | `internal/setupapp/manifest.json` (the `chuck-setup` App's permissions) | this profile's `## Identity model` paragraph on GitHub identity |
 | `cmd/chuck/main.go` (env vars and defaults) | its package doc comment, `Dockerfile` `ENV`, `deploy/entrypoint.sh`, `deploy/litestream.yml`, `deploy/smoke-restore.sh`, `deploy/fly.toml` `[env]`, `Makefile` `run`, `docs/phase-0-human-steps.md` (secret and env names), `.env.example` (names checked against the doc comment by `cmd/chuck/dotenv_test.go`), `README.md` "Running locally" |
+| `AGENTS.md` invariants, `internal/github/app.go` permissions, `internal/setupapp/manifest.json`, `cmd/chuck/main.go` env vars, `go.mod` modules, public routes, image and CI tools, `.github/workflows/` job permissions and the secrets they name | `.claude/charter.md` (what chuck may do; Clark signs any change to it, and its `Held by` test names are checked by `TestCharterRulesNameRealTests`) |
 | `Makefile` targets | `README.md` "Development", this profile's `## Mechanical checks` |
 | `AGENTS.md` invariants, `internal/github/webhook.go` (the order and scope of the webhook checks), `internal/github/app.go` `StagePermissions`, `.github/workflows/hook-ranges.yml` | `README.md` "Design choices worth a look" |
 | Top-level and `internal/` directories, `cmd/chuck` subcommands | `README.md` "Layout" |
@@ -244,7 +245,14 @@ alone. Its Apply (#142) is one that writes: labels, Allow auto-merge,
 `merge-gate`, the `chuck-setup` branch and a pull request, all as that person.
 The POST only names the held plan, so no browser text reaches a write, and
 `repoadd.Apply` reads the repo again and writes nothing unless it gives that
-same plan.
+same plan. `chuck repo add --apply` (#149) makes the same writes through it,
+from a terminal, as whoever finished its device sign-in. `chuck repo new
+--apply` (#145) does too, through `repoadd.ApplyNew`: it creates a repo in an
+org whose `merge-gate` property is set up, and pushes its one seed commit to
+`main` over git's HTTP protocol, only while the repo has no ref. The Create
+form (#143) is the same from the dashboard, with Set up's sign-ins, held plan
+and POST. It plans no repo that is already there, except an empty one when the
+person asks to finish it.
 `cmd/chuck` mounts none of it unless the engine was built, so
 every `${VAR}` outside `setup_app`, the OAuth client pair included, resolved.
 
@@ -358,6 +366,7 @@ in the spec's "Identities", "Who can merge", "The Claude proxy" and
 | `internal/engine/**` | authorization, client-data, secrets |
 | `internal/doctor/**` | authorization, secrets |
 | `internal/preset/**` | authorization, supply-chain |
+| `agentskills.go` | supply-chain |
 | `internal/worker/**` | auth-session, authorization, client-data, secrets |
 | `cmd/**` | secrets, client-data |
 | `deploy/**` | auth-session, secrets, supply-chain |
@@ -400,7 +409,8 @@ setup App") is apart from these: it asks for write access to repository
 administration, contents, workflows, issues, pull requests, repository
 custom properties and organization administration, and admin on organization
 custom properties, and for read access to Actions, environments and secret
-names (doctor's secrets check, #140)
+names (doctor's secrets check, #140; chuck's own App has none of those, so the
+doctor it runs before assigning work calls them "not checked", #168)
 (`internal/setupapp/manifest.json`); chuck acts with it only through a person's user access token,
 and chuck holds its client id and client secret but no private key.
 Deploys authenticate to Fly with an app-scoped `FLY_API_TOKEN` deploy
@@ -445,11 +455,12 @@ which `make deploy` sends to Fly's remote builder.
 - **open:** worker egress is not enforced yet. `chuck-worker`'s allowlist
   proxy (#62) is report-only: it logs hosts off the run's allowlist and
   lets them through, so a prompt-injected run can still send what it
-  holds to any host over HTTPS: its GitHub token and, for validate, the
-  repo's `LOOP_ENV_<OWNER>_<REPO>` test credentials. The Fly policy on
-  `chuck-workers` closes every port but tcp 443 and DNS, with no
-  destination limit. #68 hardens the proxy's private-range check before
-  it enforces. Until then, give validate throwaway test credentials only.
+  holds to any public host over HTTPS: its GitHub token and, for
+  validate, the repo's `LOOP_ENV_<OWNER>_<REPO>` test credentials. Only
+  private addresses and the Machine's own are refused already (#68). The
+  Fly policy on `chuck-workers` closes every port but tcp 443 and DNS,
+  with no destination limit. Until the proxy enforces, give validate
+  throwaway test credentials only.
 - **accepted:** with `auto_merge` on in a repo's `loop.json`, a clean
   fresh review merges a pull request that changes no risk path with no
   person (Clark, 2026-12-14). A prompt-injected review that reports no

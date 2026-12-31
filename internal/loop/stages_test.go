@@ -150,7 +150,7 @@ func TestEveryPromptRendersWithContext(t *testing.T) {
 	common := []string{"## Context", "- Repository: showmethebots/demos", "- Issue: #12", "- Pull request: #13", "loop mode"}
 	extra := map[config.Stage][]string{
 		config.StageIntake:   {"- Attempt: 2", "### End-to-end tests in the suite", "#4 AC-1: shows the banner", "Supersedes: #N AC-n"},
-		config.StageReview:   {"- Review round: 2", "pr-review", "provenance"},
+		config.StageReview:   {"- Review round: 2", "pr-review", "provenance", "`#N AC-n: ...`", "`#N: ...`"},
 		config.StageValidate: {"- Attempt: 2", "- Dev deployment: https://demos-dev.example.com (commit 0123456789abcdef0123456789abcdef01234567)", "npm ci", "npx playwright test", "home page loads"},
 	}
 	for _, s := range config.Stages {

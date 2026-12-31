@@ -2,10 +2,6 @@ package web
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -15,207 +11,25 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/doctor"
+	"github.com/showmethebots/chuck/internal/preset"
 	"github.com/showmethebots/chuck/internal/setupapp"
+	"github.com/showmethebots/chuck/internal/setupapp/repotest"
 )
-
-type fakeCommit struct {
-	tree    string
-	parents []string
-}
-
-// fakeRepo is acme/app as far as an apply reads and writes it.
-type fakeRepo struct {
-	mu        sync.Mutex
-	labels    map[string]int64
-	autoMerge bool
-	// noAutoMerge is a plan on which GitHub ignores the setting.
-	noAutoMerge bool
-	gate        string
-	trees       map[string]map[string]string
-	commits     map[string]fakeCommit
-	refs        map[string]string
-	pulls       []string
-	// writes records each write as "token METHOD path".
-	writes []string
-	// fail refuses a write by "METHOD path".
-	fail map[string]int
-}
-
-func newFakeRepo() *fakeRepo {
-	f := &fakeRepo{
-		labels: map[string]int64{"bug": 1}, trees: map[string]map[string]string{},
-		commits: map[string]fakeCommit{}, refs: map[string]string{}, fail: map[string]int{},
-	}
-	f.push("main", map[string]string{"README.md": "hi\n", ".github/CODEOWNERS": "* @someone\n"})
-	return f
-}
-
-func fakeSHA(v any) string {
-	b, _ := json.Marshal(v)
-	s := sha256.Sum256(b)
-	return hex.EncodeToString(s[:20])
-}
-
-func (f *fakeRepo) addTree(files map[string]string) string {
-	sha := fakeSHA(files)
-	f.trees[sha] = files
-	return sha
-}
-
-// push commits files to branch.
-func (f *fakeRepo) push(branch string, files map[string]string) {
-	tree := f.addTree(files)
-	var parents []string
-	if head := f.refs[branch]; head != "" {
-		parents = []string{head}
-	}
-	sha := fakeSHA([]any{tree, parents, len(f.commits)})
-	f.commits[sha] = fakeCommit{tree, parents}
-	f.refs[branch] = sha
-}
-
-func (f *fakeRepo) files(branch string) map[string]string {
-	return f.trees[f.commits[f.refs[branch]].tree]
-}
-
-func (f *fakeRepo) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
-	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
-	refuse := func(status int) {
-		w.WriteHeader(status)
-		reply(map[string]string{"message": "refused by the fake"})
-	}
-	path, ok := strings.CutPrefix(r.URL.Path, "/repos/acme/app")
-	if !ok {
-		refuse(http.StatusNotFound)
-		return
-	}
-	var in struct {
-		Name       string `json:"name"`
-		AllowMerge bool   `json:"allow_auto_merge"`
-		Properties []struct {
-			Value string `json:"value"`
-		} `json:"properties"`
-		BaseTree string `json:"base_tree"`
-		Tree     any    `json:"tree"`
-		Parents  []string
-		Ref, SHA string
-		Force    bool
-		Head     string
-	}
-	if r.Method != http.MethodGet {
-		f.writes = append(f.writes, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")+" "+r.Method+" "+path)
-		if status := f.fail[r.Method+" "+path]; status != 0 {
-			refuse(status)
-			return
-		}
-		_ = json.NewDecoder(r.Body).Decode(&in)
-	}
-	switch {
-	case r.Method == http.MethodGet && path == "":
-		reply(map[string]any{"default_branch": "main", "allow_auto_merge": f.autoMerge, "owner": map[string]string{"type": "Organization"}})
-	case r.Method == http.MethodPatch && path == "":
-		f.autoMerge = in.AllowMerge && !f.noAutoMerge
-		reply(map[string]any{"allow_auto_merge": f.autoMerge})
-	case r.Method == http.MethodGet && path == "/properties/values":
-		out := []map[string]string{}
-		if f.gate != "" {
-			out = append(out, map[string]string{"property_name": "merge-gate", "value": f.gate})
-		}
-		reply(out)
-	case r.Method == http.MethodPatch && path == "/properties/values":
-		f.gate = in.Properties[0].Value
-		w.WriteHeader(http.StatusNoContent)
-	case r.Method == http.MethodGet && path == "/labels":
-		out := []map[string]any{}
-		for _, n := range slices.Sorted(maps.Keys(f.labels)) {
-			out = append(out, map[string]any{"name": n, "id": f.labels[n]})
-		}
-		reply(out)
-	case r.Method == http.MethodPost && path == "/labels":
-		f.labels[in.Name] = int64(100 + len(f.labels))
-		w.WriteHeader(http.StatusCreated)
-		reply(map[string]any{"name": in.Name, "id": f.labels[in.Name]})
-	case r.Method == http.MethodGet && path == "/contents":
-		reply([]map[string]string{{"name": "README.md"}})
-	case r.Method == http.MethodGet && strings.HasPrefix(path, "/contents/"):
-		content, ok := f.files("main")[strings.TrimPrefix(path, "/contents/")]
-		if !ok {
-			refuse(http.StatusNotFound)
-			return
-		}
-		reply(map[string]string{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(content))})
-	case r.Method == http.MethodGet && strings.HasPrefix(path, "/git/ref/heads/"):
-		sha, ok := f.refs[strings.TrimPrefix(path, "/git/ref/heads/")]
-		if !ok {
-			refuse(http.StatusNotFound)
-			return
-		}
-		reply(map[string]any{"object": map[string]string{"sha": sha}})
-	case r.Method == http.MethodGet && strings.HasPrefix(path, "/git/commits/"):
-		c := f.commits[strings.TrimPrefix(path, "/git/commits/")]
-		reply(map[string]any{"tree": map[string]string{"sha": c.tree}})
-	case r.Method == http.MethodPost && path == "/git/trees":
-		files := maps.Clone(f.trees[in.BaseTree])
-		for _, e := range in.Tree.([]any) {
-			m := e.(map[string]any)
-			files[m["path"].(string)] = m["content"].(string)
-		}
-		w.WriteHeader(http.StatusCreated)
-		reply(map[string]string{"sha": f.addTree(files)})
-	case r.Method == http.MethodPost && path == "/git/commits":
-		c := fakeCommit{in.Tree.(string), in.Parents}
-		sha := fakeSHA([]any{c.tree, c.parents, len(f.commits)})
-		f.commits[sha] = c
-		w.WriteHeader(http.StatusCreated)
-		reply(map[string]string{"sha": sha})
-	case r.Method == http.MethodPost && path == "/git/refs":
-		f.refs[strings.TrimPrefix(in.Ref, "refs/heads/")] = in.SHA
-		w.WriteHeader(http.StatusCreated)
-		reply(map[string]string{})
-	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/git/refs/heads/"):
-		branch := strings.TrimPrefix(path, "/git/refs/heads/")
-		if in.Force || !slices.Contains(f.commits[in.SHA].parents, f.refs[branch]) {
-			refuse(http.StatusUnprocessableEntity)
-			return
-		}
-		f.refs[branch] = in.SHA
-		reply(map[string]string{})
-	case r.Method == http.MethodGet && path == "/pulls":
-		out := []map[string]string{}
-		if r.URL.Query().Get("head") == "acme:chuck-setup" {
-			for _, u := range f.pulls {
-				out = append(out, map[string]string{"html_url": u})
-			}
-		}
-		reply(out)
-	case r.Method == http.MethodPost && path == "/pulls":
-		u := fmt.Sprintf("https://github.com/acme/app/pull/%d", len(f.pulls)+1)
-		f.pulls = append(f.pulls, u)
-		w.WriteHeader(http.StatusCreated)
-		reply(map[string]string{"html_url": u})
-	default:
-		refuse(http.StatusNotFound)
-	}
-}
 
 type applyFixture struct {
 	*setupFormFixture
-	repo *fakeRepo
+	repo *repotest.Repo
 	n    int
 }
 
 func newApplyFixture(t *testing.T) *applyFixture {
 	t.Helper()
 	pf, _ := newActionsFixture(t)
-	f := &applyFixture{setupFormFixture: &setupFormFixture{pagesFixture: pf}, repo: newFakeRepo()}
+	f := &applyFixture{setupFormFixture: &setupFormFixture{pagesFixture: pf}, repo: repotest.New()}
 	f.pages.Survey = doctor.SurveyOptions{Chuck: &config.Chuck{CodeOwner: "clark", Builders: []config.Builder{{Name: "tinker"}}}}
 	github, err := url.Parse(f.auth.APIURL)
 	if err != nil {
@@ -223,14 +37,14 @@ func newApplyFixture(t *testing.T) *applyFixture {
 	}
 	proxy := httputil.NewSingleHostReverseProxy(github)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/user" || strings.HasPrefix(r.URL.Path, "/applications/") {
+		if r.URL.Path == "/user" || strings.HasPrefix(r.URL.Path, "/applications/") || strings.HasPrefix(r.URL.Path, "/login/") {
 			proxy.ServeHTTP(w, r)
 			return
 		}
 		f.repo.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	f.auth.Setup = &setupapp.App{ClientID: "setup-cid", ClientSecret: "setup-secret", GitHubURL: f.auth.GitHubURL, APIURL: srv.URL}
+	f.auth.Setup = &setupapp.App{ClientID: "setup-cid", ClientSecret: "setup-secret", GitHubURL: srv.URL, APIURL: srv.URL}
 	return f
 }
 
@@ -283,7 +97,7 @@ func (f *applyFixture) apply(id string) (body, code string) {
 
 func TestSetupApply(t *testing.T) {
 	f := newApplyFixture(t)
-	before := maps.Clone(f.repo.files("main"))
+	before := maps.Clone(f.repo.Files("main"))
 	plan, id := f.plan()
 	wants(t, plan, `action="/repos/acme/app/setup/apply"`, `Apply</button>`,
 		"Apply also adds to <span class=\"mono\">.claude/loop.json</span>", "<span class=\"mono\">builder:tinker</span>, ")
@@ -291,30 +105,30 @@ func TestSetupApply(t *testing.T) {
 	// AC-1: the press only sends the browser to sign in to chuck-setup.
 	rec := f.press(id)
 	loc, _ := url.Parse(rec.Header().Get("Location"))
-	if rec.Code != http.StatusSeeOther || loc.Query().Get("client_id") != "setup-cid" || len(f.repo.writes) != 0 {
-		t.Fatalf("press: %d to %q, writes %q", rec.Code, loc, f.repo.writes)
+	if rec.Code != http.StatusSeeOther || loc.Query().Get("client_id") != "setup-cid" || len(f.repo.Writes) != 0 {
+		t.Fatalf("press: %d to %q, writes %q", rec.Code, loc, f.repo.Writes)
 	}
 	code, to := f.signIn(rec, humanID)
 	body := f.body(to)
 
 	// AC-2: everything the plan showed, written as the person who pressed.
-	for _, w := range f.repo.writes {
+	for _, w := range f.repo.Writes {
 		if !strings.HasPrefix(w, "user-"+code+" ") {
 			t.Errorf("write with another token: %q", w)
 		}
 	}
 	for _, l := range []string{"builder:tinker", "priority:p0", "priority:p3", "loop:ready"} {
-		if f.repo.labels[l] == 0 {
+		if f.repo.Labels[l] == 0 {
 			t.Errorf("label %s was not made", l)
 		}
 	}
-	if !f.repo.autoMerge || f.repo.gate != "chuck" || len(f.repo.pulls) != 1 {
-		t.Errorf("auto-merge %v, gate %q, pulls %q", f.repo.autoMerge, f.repo.gate, f.repo.pulls)
+	if !f.repo.AutoMerge || f.repo.Gate != "chuck" || len(f.repo.Pulls) != 1 {
+		t.Errorf("auto-merge %v, gate %q, pulls %q", f.repo.AutoMerge, f.repo.Gate, f.repo.Pulls)
 	}
-	if !maps.Equal(f.repo.files("main"), before) {
+	if !maps.Equal(f.repo.Files("main"), before) {
 		t.Error("the default branch changed")
 	}
-	got := f.repo.files("chuck-setup")
+	got := f.repo.Files("chuck-setup")
 	var changed []string
 	for p, c := range got {
 		if before[p] != c {
@@ -322,16 +136,33 @@ func TestSetupApply(t *testing.T) {
 		}
 	}
 	slices.Sort(changed)
-	if want := []string{".claude/loop.json", ".github/CODEOWNERS", ".github/workflows/ci.yml"}; !slices.Equal(changed, want) {
+	_, skills, err := preset.Skills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".claude/loop.json", ".claude/project-profile.md", ".github/CODEOWNERS", ".github/workflows/ci.yml", "AGENTS.md", "CLAUDE.md"}
+	for _, s := range skills {
+		want = append(want, s.Path)
+		if got[s.Path] != string(s.Data) {
+			t.Errorf("%s is not as chuck vendors it", s.Path)
+		}
+	}
+	slices.Sort(want)
+	if !slices.Equal(changed, want) {
 		t.Errorf("changed %q", changed)
+	}
+	// The page names the skill files without showing them.
+	wants(t, plan, "<h3>Vendored skills</h3>", `<li><span class="mono">.claude/skills/pr-review/SKILL.md</span> (new file)</li>`)
+	if strings.Contains(plan, `<h3><span class="mono">.claude/skills/pr-review/`) {
+		t.Error("the plan page shows a skill file")
 	}
 	loop, err := config.ParseLoop([]byte(got[".claude/loop.json"]))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, l := range []string{"builder:tinker", "priority:p0", "priority:p3"} {
-		if loop.Labels[l] != f.repo.labels[l] {
-			t.Errorf("loop.json pins %s as %d, GitHub's id is %d", l, loop.Labels[l], f.repo.labels[l])
+		if loop.Labels[l] != f.repo.Labels[l] {
+			t.Errorf("loop.json pins %s as %d, GitHub's id is %d", l, loop.Labels[l], f.repo.Labels[l])
 		}
 	}
 
@@ -354,12 +185,12 @@ func TestSetupApply(t *testing.T) {
 	}
 
 	// Applying again changes only what differs, and opens no second PR.
-	head := f.repo.refs["chuck-setup"]
+	head := f.repo.Refs["chuck-setup"]
 	_, id = f.plan()
 	body, _ = f.apply(id)
 	wants(t, body, `href="https://github.com/acme/app/pull/1"`, "The plan was applied.")
-	if f.repo.refs["chuck-setup"] != head || len(f.repo.pulls) != 1 {
-		t.Errorf("a second apply moved the branch or opened another PR: %q", f.repo.pulls)
+	if f.repo.Refs["chuck-setup"] != head || len(f.repo.Pulls) != 1 {
+		t.Errorf("a second apply moved the branch or opened another PR: %q", f.repo.Pulls)
 	}
 }
 
@@ -368,8 +199,8 @@ func TestSetupApplyNeedsThePersonsSignIn(t *testing.T) {
 	check := func(body string) {
 		t.Helper()
 		wants(t, body, "Nothing was applied: the repo is unchanged.", "did not sign you in as the person")
-		if len(f.repo.writes) != 0 {
-			t.Errorf("writes %q", f.repo.writes)
+		if len(f.repo.Writes) != 0 {
+			t.Errorf("writes %q", f.repo.Writes)
 		}
 	}
 	// Cancelled at GitHub.
@@ -406,19 +237,19 @@ func TestSetupApplyRefusesThePost(t *testing.T) {
 		t.Errorf("old plan: %d to %q", rec.Code, rec.Header().Get("Location"))
 	}
 	wants(t, f.body(setupPath+"/plan?newer=1"), "a newer plan replaced the one you pressed Apply on")
-	if len(f.repo.writes) != 0 || id == "" {
-		t.Errorf("writes %q, plan %q", f.repo.writes, id)
+	if len(f.repo.Writes) != 0 || id == "" {
+		t.Errorf("writes %q, plan %q", f.repo.Writes, id)
 	}
 }
 
 func TestSetupApplyOfAChangedRepo(t *testing.T) {
-	for name, change := range map[string]func(*fakeRepo){
-		"a file":  func(r *fakeRepo) { r.push("main", map[string]string{".github/CODEOWNERS": "* @other\n"}) },
-		"a label": func(r *fakeRepo) { r.labels["priority:p1"] = 7 },
-		"the gate": func(r *fakeRepo) {
-			r.gate = "owner"
+	for name, change := range map[string]func(*repotest.Repo){
+		"a file":  func(r *repotest.Repo) { r.Push("main", map[string]string{".github/CODEOWNERS": "* @other\n"}) },
+		"a label": func(r *repotest.Repo) { r.Labels["priority:p1"] = 7 },
+		"the gate": func(r *repotest.Repo) {
+			r.Gate = "owner"
 		},
-		"auto-merge": func(r *fakeRepo) { r.autoMerge = true },
+		"auto-merge": func(r *repotest.Repo) { r.AutoMerge = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newApplyFixture(t)
@@ -427,8 +258,8 @@ func TestSetupApplyOfAChangedRepo(t *testing.T) {
 			body, code := f.apply(id)
 			wants(t, body, "Nothing was applied: the repo is unchanged.", "Review a new plan.", "Show a new plan",
 				`name="builder" value="tinker"`)
-			if len(f.repo.writes) != 0 {
-				t.Errorf("writes %q", f.repo.writes)
+			if len(f.repo.Writes) != 0 {
+				t.Errorf("writes %q", f.repo.Writes)
 			}
 			if !slices.Contains(f.gh.revoked, "user-"+code) {
 				t.Error("not revoked")
@@ -452,20 +283,20 @@ func TestSetupApplyStoppedPartWay(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newApplyFixture(t)
-			f.repo.fail[tc.fail] = http.StatusForbidden
+			f.repo.Fail[tc.fail] = http.StatusForbidden
 			_, id := f.plan()
 			body, _ := f.apply(id)
 			wants(t, body, append(tc.rows, "The apply stopped part way.", "Show a new plan", "doctor, read after the apply")...)
 
-			delete(f.repo.fail, tc.fail)
+			delete(f.repo.Fail, tc.fail)
 			_, id = f.plan()
 			body, _ = f.apply(id)
 			wants(t, body, "The plan was applied.", `href="https://github.com/acme/app/pull/1"`)
-			if len(f.repo.pulls) != 1 || !f.repo.autoMerge || f.repo.gate != "chuck" {
-				t.Errorf("pulls %q, auto-merge %v, gate %q", f.repo.pulls, f.repo.autoMerge, f.repo.gate)
+			if len(f.repo.Pulls) != 1 || !f.repo.AutoMerge || f.repo.Gate != "chuck" {
+				t.Errorf("pulls %q, auto-merge %v, gate %q", f.repo.Pulls, f.repo.AutoMerge, f.repo.Gate)
 			}
-			loop, err := config.ParseLoop([]byte(f.repo.files("chuck-setup")[".claude/loop.json"]))
-			if err != nil || loop.Labels["builder:tinker"] != f.repo.labels["builder:tinker"] {
+			loop, err := config.ParseLoop([]byte(f.repo.Files("chuck-setup")[".claude/loop.json"]))
+			if err != nil || loop.Labels["builder:tinker"] != f.repo.Labels["builder:tinker"] {
 				t.Errorf("pins %v, %v", loop, err)
 			}
 		})
@@ -476,22 +307,22 @@ func TestSetupApplyStoppedPartWay(t *testing.T) {
 // nothing else it held.
 func TestSetupApplyOverAnOldBranch(t *testing.T) {
 	f := newApplyFixture(t)
-	f.repo.push("chuck-setup", map[string]string{".github/workflows/evil.yml": "on: push\n"})
-	old := f.repo.refs["chuck-setup"]
+	f.repo.Push("chuck-setup", map[string]string{".github/workflows/evil.yml": "on: push\n"})
+	old := f.repo.Refs["chuck-setup"]
 	_, id := f.plan()
 	body, _ := f.apply(id)
 	wants(t, body, "The plan was applied.")
-	if _, ok := f.repo.files("chuck-setup")[".github/workflows/evil.yml"]; ok {
+	if _, ok := f.repo.Files("chuck-setup")[".github/workflows/evil.yml"]; ok {
 		t.Error("the pull request holds a file the plan did not show")
 	}
-	if p := f.repo.commits[f.repo.refs["chuck-setup"]].parents; !slices.Equal(p, []string{old, f.repo.refs["main"]}) {
+	if p := f.repo.Commits[f.repo.Refs["chuck-setup"]].Parents; !slices.Equal(p, []string{old, f.repo.Refs["main"]}) {
 		t.Errorf("parents %q", p)
 	}
 }
 
 func TestSetupApplyAutoMergeIgnored(t *testing.T) {
 	f := newApplyFixture(t)
-	f.repo.noAutoMerge = true
+	f.repo.NoAutoMerge = true
 	_, id := f.plan()
 	body, _ := f.apply(id)
 	wants(t, body, "this repo cannot use auto-merge", "The apply stopped part way.")

@@ -655,8 +655,8 @@ func TestTickStartsReadyIntoFreeSlot(t *testing.T) {
 }
 
 // Issue #73: with builders named, a ready item is assigned only to a
-// builder whose permissions chuck has read. Until that read exists, it
-// escalates instead of assigning, and nothing launches either way.
+// builder whose permissions chuck has read. Until doctor can read them the
+// item waits in ready (#168), and nothing launches either way.
 func TestTickNeverAssignsAnUncheckedBuilder(t *testing.T) {
 	fx := newFixture(t)
 	fx.e.Builders = []config.Builder{{Name: "tinker", AppID: 1, BotID: 2, BranchPrefix: "tinker/"}}
@@ -664,9 +664,12 @@ func TestTickNeverAssignsAnUncheckedBuilder(t *testing.T) {
 	fx.discover()
 	fx.seed("issue", 12, 0, "unstaffed")
 	fx.tick()
-	if got := fx.state("issue", 12); got != "needs-human" {
+	if got := fx.state("issue", 12); got != "ready" {
 		trs, _ := fx.store.Transitions(fx.ctx, fx.item("issue", 12).ID)
-		t.Fatalf("state %q; want needs-human: %+v", got, trs)
+		t.Fatalf("state %q; want ready: %+v", got, trs)
+	}
+	if got := fx.doctorRow("builder tinker"); got.Status != "miss" || !strings.Contains(got.Detail, "bot user 2") {
+		t.Errorf("doctor's builder row %+v; want a miss naming its bot user", got)
 	}
 	if b := fx.item("issue", 12).Builder; b != "" {
 		t.Errorf("builder %q recorded for a refused assignment", b)

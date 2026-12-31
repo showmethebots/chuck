@@ -575,3 +575,24 @@ func TestIssueBodyEditedAt(t *testing.T) {
 		}
 	}
 }
+
+// Get hands doctor GitHub's body as it came, and GitHub's own words when it
+// refuses (#168): doctor tells a missing permission from any other 403 by
+// them.
+func TestGetIsTheRawBody(t *testing.T) {
+	f, c := newClient(t)
+	f.ok("GET /repos/showmethebots/demos/rulesets?includes_parents=true", `[{"id":1}]`)
+	b, err := c.Get(context.Background(), "/repos/showmethebots/demos/rulesets?includes_parents=true")
+	if err != nil || strings.TrimSpace(string(b)) != `[{"id":1}]` {
+		t.Fatalf("%q %v", b, err)
+	}
+	f.routes["GET /repos/showmethebots/demos/actions/secrets"] = func(w http.ResponseWriter, _ call) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"Resource not accessible by integration"}`))
+	}
+	_, err = c.Get(context.Background(), "/repos/showmethebots/demos/actions/secrets")
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != http.StatusForbidden || ae.Message != "Resource not accessible by integration" {
+		t.Errorf("%v; want GitHub's refusal", err)
+	}
+}

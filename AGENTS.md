@@ -28,7 +28,7 @@ delete it rather than rewrite it.
   references, and validation
   errors never quote a resolved value.
 - **`loop.json` is a risk path.** `.claude/**` and `.github/**` are risk
-  paths in every repo whatever its `risk_paths` lists (`alwaysRisk` in
+  paths in every repo whatever its `risk_paths` lists (`AlwaysRisk` in
   `internal/config`), so no repo can configure its way to auto-merging a
   change to its own loop config or workflows.
 - **Shipped migrations are immutable.** To change the schema, add a new file
@@ -90,8 +90,27 @@ delete it rather than rewrite it.
   comment of its own"). A failure status (findings a sweep left
   before #73) cannot be approved past. A hold is never a model's
   confidence. The risk-path hold matters because a consumer repo's
-  `CODEOWNERS` covers only `.claude/**` and `.github/**`: it is what keeps
+  `CODEOWNERS` may cover only `.claude/**` and `.github/**`: it is what keeps
   a worker's verdict from merging a migration or a dependency change.
+- **chuck assigns only in a repo where no doctor check misses (#168).**
+  `loop.startNext` gives a ready issue to a builder only with a
+  `Facts.Doctor` that has no miss; none at all (doctor did not run or did
+  not finish) assigns nothing. A miss holds the issue in `ready` and changes
+  nothing else: work already given out keeps its state. A read that fails is
+  a miss. The one exception is `doctor.NotChecked`, which is never shown as a
+  pass and holds nothing: for the secrets and the default token scope, only
+  when GitHub's own words say chuck's App lacks the permission
+  (`engine.noPermission`), and for a bypass list, only when GitHub leaves it
+  out of a ruleset it did return. A `self_start` builder's PR is
+  not an assignment and does not wait on it.
+- **An issue that depends on another waits for it (#176).** `loop.startNext`
+  gives out a ready issue only when GitHub says every issue its approved
+  body names under `Depends on` is closed, or is a plan whose every part is
+  (`Facts.DependsClosed`). A plan the issue is itself part of
+  (`Facts.OwnPlans`) holds it only when it names nothing else. One that is
+  open or was not read, or words `loop.DependsOn` cannot read an issue from
+  (`Depends.Unread`), hold that issue alone, and the next ready one is
+  looked at. The body is `items.criteria`, never the live issue.
 - **State is committed before effects.** `internal/engine` writes every
   change and its transition row in one transaction before any GitHub
   call, with the effects on the row as pending, then runs them in order
@@ -111,6 +130,10 @@ delete it rather than rewrite it.
   anything. Every command it starts goes through `runner.startCmd`, so
   git, `validate.setup` and claude run in the namespace, where the proxy
   is the only reachable address (`TestConfineRootEndToEnd`, root-only).
+  The proxy refuses private addresses, 100.64/10 and the Machine's own,
+  report-only or not, except the ones `CHUCK_URL` has at start
+  (`allowAddr`), and Fly's API socket (`/.fly/api`) must refuse the
+  `worker` user before anything starts (#68).
   A run that cannot be confined posts an error and starts nothing. Only
   a `chuck-worker` started as anything but root (tests, a laptop) runs
   unconfined, and its log says so; the image has no `USER` line. The
@@ -204,8 +227,22 @@ delete it rather than rewrite it.
   A repo apply from the dashboard (#142) writes only the plan the page
   showed: the POST names that held plan and carries none of it, and
   `repoadd.Apply` plans again and writes nothing unless the two are equal
-  (`TestSetupApplyOfAChangedRepo`). It commits only to `repoadd.HeadBranch`,
-  never the default branch, and never forces a ref.
+  (`TestSetupApplyOfAChangedRepo`). `chuck repo add --apply` (#149) makes the
+  plan it printed through that same call, in the one device sign-in. The Create
+  form (#143) holds and names its plan the same way, for `repoadd.ApplyNew`
+  (`TestCreateOfARepoThatExists`). An apply
+  commits only to `repoadd.HeadBranch`,
+  never the default branch, and never forces a ref. The one exception is a
+  new repo's seed commit (`chuck repo new --apply`, #145, and Create): `PushFirst` can
+  only create a branch, in a repo that has no ref
+  (`TestPushFirstOnlyIntoAnEmptyRepo`). It goes in under `merge-gate`
+  `owner`, set before it and changed after it, so the repo always has a gate
+  and no org ruleset is touched (`TestRepoNewApply`).
+  A setup never replaces a repo's own CI, and refuses chuck's gate on a `ci`
+  job that may never report or can pass by being skipped. It drops no code
+  owner rule that names anybody but `code_owner`, and the plan says which go
+  (#191, `TestARepoKeepsItsOwnCI`, `TestNoGateOnCIThatNeverReports`,
+  `TestKeepCodeowners`).
   What an apply reads is saved for, and shown to, only the person whose
   sign-in read it, and a repo it could not read keeps no earlier result
   (`repo_checks`, #140).
@@ -273,7 +310,8 @@ delete it rather than rewrite it.
   (`TestLoopNeverImportsPowers`), and it sets no status, label or comment
   (`TestPowersScanIsShadow`). The package does no I/O
   (`TestPackageImportsNoIO`). A finding's name comes from the PR's files
-  and is shown as text, never as a link. Letting it decide anything is a
+  and is shown as text, never as a link. It runs in a process of its own,
+  as the warden's rules do below. Letting it decide anything is a
   change to the gate, and needs its own issue.
 - **The warden decides nothing and sees no prose (#200).**
   `internal/warden` judges, in shadow, an open loop PR that changes the kernel:
@@ -290,8 +328,10 @@ delete it rather than rewrite it.
   into the kernel is judged as new (`TestArrivals`). It runs in its own
   loop and never takes the engine's lock (`TestWardenHoldsNoLock`). Its
   rules read files a builder wrote, so they run only in a process of their
-  own, with none of chuck's environment and a limit on memory and time
-  (`internal/wardenproc`, `TestAProcessThatDies`). Its key,
+  own, with none of chuck's environment, a user of its own when chuck is
+  root, and a limit on memory and time that the kernel keeps
+  (`internal/wardenproc`, `TestAProcessThatDies`, `TestProcessHoldsLittle`).
+  Its key,
   `OPENAI_API_KEY`, is chuck's own, goes only to `openai.Base` and never
   reaches a worker, and every call is recorded at the most it can cost
   before it is sent, under `warden.monthly_usd`. Letting its verdict decide

@@ -50,6 +50,11 @@ type Result struct {
 	// PR is the setup pull request's address, "" when the plan needs none
 	// or the apply did not get that far.
 	PR string
+	// Seeded says a new repo's first commit is in (ApplyNew).
+	Seeded bool
+	// Unchanged says the apply only found the pull request open already,
+	// holding these files. Updated says it was open and its branch moved.
+	Unchanged, Updated bool
 }
 
 // applier is one apply in progress.
@@ -61,6 +66,18 @@ type applier struct {
 	// ids are the pinned labels' ids, those of new labels added as made.
 	ids map[string]int64
 	pr  string
+	// found says the pull request was open already, moved that its branch
+	// was written.
+	found, moved bool
+	// new pushes the first commit of a repo being created, and seeded says
+	// it is in.
+	new    Creator
+	seeded bool
+}
+
+type step struct {
+	name string
+	run  func(context.Context) error
 }
 
 // Apply makes the changes shown names, as the person behind rd and w. It
@@ -75,19 +92,8 @@ func Apply(ctx context.Context, rd doctor.Reader, w Writer, c *config.Chuck, sho
 	if !reflect.DeepEqual(now, shown) {
 		return Result{}, ErrChanged
 	}
-	a := &applier{
-		rd: rd, w: w, plan: now,
-		base: "/repos/" + url.PathEscape(now.Owner) + "/" + url.PathEscape(now.Repo),
-		ids:  map[string]int64{},
-	}
-	for name, id := range now.options.Labels {
-		a.ids[name] = id
-	}
+	a := newApplier(rd, w, now)
 
-	type step struct {
-		name string
-		run  func(context.Context) error
-	}
 	var steps []step
 	if n := len(now.Labels); n > 0 {
 		steps = append(steps, step{fmt.Sprintf("Make %d %s", n, plural(n, "label")), a.makeLabels})
@@ -98,13 +104,34 @@ func Apply(ctx context.Context, rd doctor.Reader, w Writer, c *config.Chuck, sho
 		steps = append(steps, step{"Turn on Allow auto-merge", a.allowAutoMerge})
 	}
 	if now.GateBefore != now.GateAfter {
-		steps = append(steps, step{"Set merge-gate to " + now.GateAfter, a.setGate})
+		steps = append(steps, step{"Set merge-gate to " + now.GateAfter, a.setGate(now.GateAfter)})
 	}
 	if len(now.Files) > 0 || len(now.Pins) > 0 {
 		steps = append(steps, step{"Open the setup pull request", a.openPR})
 	}
 
 	var out Result
+	out.Steps, err = runSteps(ctx, steps, func(Step) {})
+	out.PR = a.pr
+	out.Unchanged = err == nil && len(steps) == 1 && a.found && !a.moved
+	out.Updated = err == nil && a.found && a.moved
+	return out, err
+}
+
+func newApplier(rd doctor.Reader, w Writer, plan *Plan) *applier {
+	a := &applier{
+		rd: rd, w: w, plan: plan,
+		base: "/repos/" + url.PathEscape(plan.Owner) + "/" + url.PathEscape(plan.Repo),
+		ids:  map[string]int64{},
+	}
+	for name, id := range plan.options.Labels {
+		a.ids[name] = id
+	}
+	return a
+}
+
+// runSteps runs steps until one fails, and calls said with how each ended.
+func runSteps(ctx context.Context, steps []step, said func(Step)) (out []Step, err error) {
 	for _, s := range steps {
 		st := Step{Name: s.name, State: StepNotRun}
 		if err == nil {
@@ -113,9 +140,9 @@ func Apply(ctx context.Context, rd doctor.Reader, w Writer, c *config.Chuck, sho
 				st.State, st.Why = StepFailed, err.Error()
 			}
 		}
-		out.Steps = append(out.Steps, st)
+		out = append(out, st)
+		said(st)
 	}
-	out.PR = a.pr
 	return out, err
 }
 
@@ -132,6 +159,12 @@ func (a *applier) makeLabels(ctx context.Context) error {
 			ID int64 `json:"id"`
 		}
 		err := a.w.Do(ctx, http.MethodPost, a.base+"/labels", map[string]string{"name": name}, &made)
+		// An org can give every new repo labels of its own.
+		if statusOf(err) == http.StatusUnprocessableEntity {
+			if e := a.w.Do(ctx, http.MethodGet, a.base+"/labels/"+url.PathEscape(name), nil, &made); e == nil {
+				err = nil
+			}
+		}
 		if err == nil && made.ID <= 0 && slices.Contains(a.plan.Pins, name) {
 			err = errors.New("GitHub gave no id")
 		}
@@ -160,13 +193,26 @@ func (a *applier) allowAutoMerge(ctx context.Context) error {
 	return nil
 }
 
-func (a *applier) setGate(ctx context.Context) error {
+func (a *applier) setGate(gate string) func(context.Context) error {
+	return func(ctx context.Context) error { return a.putGate(ctx, gate) }
+}
+
+func (a *applier) putGate(ctx context.Context, gate string) error {
 	type value struct {
 		Name  string `json:"property_name"`
 		Value string `json:"value"`
 	}
 	return a.w.Do(ctx, http.MethodPatch, a.base+"/properties/values",
-		map[string][]value{"properties": {{"merge-gate", a.plan.GateAfter}}}, nil)
+		map[string][]value{"properties": {{"merge-gate", gate}}}, nil)
+}
+
+// statusOf is the status GitHub refused a call with, or 0.
+func statusOf(err error) int {
+	var s interface{ HTTPStatus() int }
+	if errors.As(err, &s) {
+		return s.HTTPStatus()
+	}
+	return 0
 }
 
 // files is what the pull request holds: the plan's files, with the ids of
@@ -204,8 +250,7 @@ func (a *applier) ref(ctx context.Context, branch string) (string, error) {
 		} `json:"object"`
 	}
 	err := a.w.Do(ctx, http.MethodGet, a.base+"/git/ref/heads/"+escapeRef(branch), nil, &r)
-	var status interface{ HTTPStatus() int }
-	if errors.As(err, &status) && status.HTTPStatus() == http.StatusNotFound {
+	if statusOf(err) == http.StatusNotFound {
 		return "", nil
 	}
 	if err == nil && r.Object.SHA == "" {
@@ -222,17 +267,18 @@ func escapeRef(branch string) string {
 	return strings.Join(parts, "/")
 }
 
-func (a *applier) treeOf(ctx context.Context, commit string) (string, error) {
+func (a *applier) commitOf(ctx context.Context, commit string) (tree, message string, err error) {
 	var c struct {
-		Tree struct {
+		Message string `json:"message"`
+		Tree    struct {
 			SHA string `json:"sha"`
 		} `json:"tree"`
 	}
-	err := a.w.Do(ctx, http.MethodGet, a.base+"/git/commits/"+url.PathEscape(commit), nil, &c)
+	err = a.w.Do(ctx, http.MethodGet, a.base+"/git/commits/"+url.PathEscape(commit), nil, &c)
 	if err == nil && c.Tree.SHA == "" {
 		err = errors.New("GitHub named no tree for " + commit)
 	}
-	return c.Tree.SHA, err
+	return c.Tree.SHA, strings.TrimSpace(c.Message), err
 }
 
 // make posts one git object and returns its sha.
@@ -250,7 +296,8 @@ func (a *applier) make(ctx context.Context, kind string, in any) (string, error)
 // pushFiles puts HeadBranch at the default branch's files plus the plan's.
 // A branch already there keeps its history and is moved only forward, and
 // anything else it held is left out, so the pull request holds only what
-// the page showed.
+// the plan showed. The exception is an open pull request whose last commit no
+// apply made: replacing that would undo someone's change, so it fails.
 func (a *applier) pushFiles(ctx context.Context) error {
 	files, err := a.files()
 	if err != nil {
@@ -263,7 +310,7 @@ func (a *applier) pushFiles(ctx context.Context) error {
 	if base == "" {
 		return fmt.Errorf("the repo has no commit on %s yet: push one first", a.plan.Branch)
 	}
-	baseTree, err := a.treeOf(ctx, base)
+	baseTree, _, err := a.commitOf(ctx, base)
 	if err != nil {
 		return err
 	}
@@ -287,9 +334,12 @@ func (a *applier) pushFiles(ctx context.Context) error {
 	}
 	parents := []string{base}
 	if head != "" {
-		headTree, err := a.treeOf(ctx, head)
+		headTree, message, err := a.commitOf(ctx, head)
 		if err != nil || headTree == tree {
 			return err
+		}
+		if a.found && message != PRTitle {
+			return errors.New("the pull request already open has a commit no setup made, which this would undo: merge it, or close it to start over")
 		}
 		if head != base {
 			parents = []string{head, base}
@@ -299,6 +349,7 @@ func (a *applier) pushFiles(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	a.moved = true
 	if head == "" {
 		return a.w.Do(ctx, http.MethodPost, a.base+"/git/refs",
 			map[string]string{"ref": "refs/heads/" + HeadBranch, "sha": commit}, nil)
@@ -309,9 +360,6 @@ func (a *applier) pushFiles(ctx context.Context) error {
 
 // openPR pushes the files and opens the pull request unless one is open.
 func (a *applier) openPR(ctx context.Context) error {
-	if err := a.pushFiles(ctx); err != nil {
-		return err
-	}
 	type pull struct {
 		URL string `json:"html_url"`
 	}
@@ -321,13 +369,15 @@ func (a *applier) openPR(ctx context.Context) error {
 		return err
 	}
 	if len(open) > 0 {
-		a.pr = open[0].URL
-		return nil
+		a.pr, a.found = open[0].URL, true
+	}
+	if err := a.pushFiles(ctx); err != nil || a.found {
+		return err
 	}
 	var made pull
 	if err := a.w.Do(ctx, http.MethodPost, a.base+"/pulls", map[string]string{
 		"title": a.plan.Title, "head": HeadBranch, "base": a.plan.Branch,
-		"body": "Sets this repo up for chuck: the CI workflow, `.claude/loop.json` and CODEOWNERS.\n\nOpened from chuck's Set up page.",
+		"body": "Sets this repo up for chuck: the CI workflow, `.claude/loop.json`, CODEOWNERS, the vendored agent skills, and any agent file the repo lacked.\n\nOpened by chuck's setup, as the person who applied it.",
 	}, &made); err != nil {
 		return err
 	}

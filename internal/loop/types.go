@@ -99,6 +99,7 @@ type Item struct {
 	PendingStage  config.Stage
 	Builder       string    // the builder chuck assigned; "" if none
 	NudgedAt      time.Time // when chuck nudged the builder in this state; zero if not
+	ApprovedBody  string    // the body a person approved, which says what it waits for (#176)
 }
 
 // Key names an item whether or not it has been stored yet.
@@ -108,6 +109,9 @@ type Key struct {
 }
 
 func (it Item) Key() Key { return Key{it.Kind, it.Number} }
+
+// OwnPlan says that Issue is part of Plan, at any depth.
+type OwnPlan struct{ Issue, Plan int }
 
 // Repo is what Transition needs to know about the repo and who to trust.
 type Repo struct {
@@ -236,6 +240,9 @@ const (
 	ActionStartIntake DashboardAction = "start_intake"
 	ActionApprove     DashboardAction = "approve"
 	ActionUnapprove   DashboardAction = "unapprove"
+	// ActionRelease takes an issue back from its builder before it hands
+	// off a PR (#184).
+	ActionRelease DashboardAction = "release"
 	// ActionCloseApproach closes a parent that is only an approach (#113):
 	// it never approves anything for building.
 	ActionCloseApproach DashboardAction = "close_approach"
@@ -274,6 +281,11 @@ type DashboardInput struct {
 	RunID int64
 }
 
+// DoctorResult is what doctor (internal/doctor) said of a repo: the checks
+// that missed, by name. Rows to review, and rows chuck's App cannot read,
+// are not in it, since they hold no work.
+type DoctorResult struct{ Misses []string }
+
 // Facts are what the caller read from GitHub and the store for this input.
 type Facts struct {
 	// WIP. ActiveCount counts the items holding a WIP slot, the item
@@ -299,6 +311,16 @@ type Facts struct {
 	// builder whose permissions it has seen.
 	BuilderActive      map[string]int
 	BuilderPermissions map[string]string
+	// Doctor is what doctor said of the repo (#168); nil means it did not
+	// run for this input. chuck assigns nothing without one that has no miss.
+	Doctor *DoctorResult
+	// DependsClosed are the issues, of those the ready ones depend on, that
+	// GitHub says are closed (#176), and plans whose every part is. One not
+	// here is open or was not read, and holds the issue that names it.
+	DependsClosed []int
+	// OwnPlans are the plans among them that the issue which names them is
+	// itself part of. A plan ends after its last part, so none waits for it.
+	OwnPlans []OwnPlan
 	// The linked item: the issue a PR serves, or the PR an in-pr issue
 	// follows.
 	Linked *Item
@@ -420,6 +442,7 @@ const (
 	EffectDestroyMachine   EffectKind = "destroy_machine"
 	EffectOpenRatchetIssue EffectKind = "open_ratchet_issue"
 	EffectBuilderLabel     EffectKind = "builder_label"    // add builder:<Text> to the issue
+	EffectBuilderUnlabel   EffectKind = "builder_unlabel"  // take builder:<Text> off the issue
 	EffectConvertToDraft   EffectKind = "convert_to_draft" // so the builder's next ready for review is a fresh signal
 	EffectNudge            EffectKind = "nudge"            // comment naming the builder:<Text> label
 	// EffectConflict tells builder:<Text> its PR conflicts with its base

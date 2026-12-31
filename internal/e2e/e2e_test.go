@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/doctor/doctortest"
 	"github.com/showmethebots/chuck/internal/engine"
 	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
@@ -257,7 +258,7 @@ func TestOneIssueFromIntakeToDone(t *testing.T) {
 	s.gh.issue(12).title, s.gh.issue(12).body = "Login page", issueBody
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	s.eng = &engine.Engine{Store: st, GitHub: s.gh, Humans: []int64{human}, Log: log,
+	s.eng = &engine.Engine{Store: st, GitHub: s.gh, Humans: []int64{human}, Log: log, CodeOwner: doctortest.CodeOwner,
 		Builders: []config.Builder{{Name: "tinker", AppID: 41, BotID: tinkerBot, BranchPrefix: "tinker/"}},
 		Tick:     150 * time.Millisecond, Retention: 720 * time.Hour}
 	mgr := &worker.Manager{Store: st, Tokens: tokens{}, Verdicts: s.eng, Image: "local",

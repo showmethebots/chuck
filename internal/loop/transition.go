@@ -3,6 +3,7 @@ package loop
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -153,7 +154,8 @@ func (t *txn) changed(k Key) bool {
 }
 
 // startNext fills free WIP slots with the oldest ready items, including any
-// this result just made ready, which are newer than every queued one.
+// this result just made ready, which are newer than every queued one. One
+// that waits for another issue is passed over for the next (#176).
 func (t *txn) startNext() {
 	queue := []Item{}
 	for _, r := range t.f.Ready {
@@ -173,6 +175,7 @@ func (t *txn) startNext() {
 			queue = append(queue, c.Item)
 		}
 	}
+	held := "" // why the item this input is for stays ready
 	for _, r := range queue {
 		if len(t.cfg.Builders) == 0 {
 			// unstaffed is not active, so it needs no WIP slot.
@@ -181,12 +184,66 @@ func (t *txn) startNext() {
 			continue
 		}
 		if t.active >= t.cfg.WIPLimit {
-			return
+			break
+		}
+		if why := t.doctorHold(); why != "" {
+			// Everything ready waits as it is; the next tick asks again.
+			if r.Key() == t.item.Key() {
+				held = why
+			}
+			break
+		}
+		if why := t.dependsHold(r); why != "" {
+			if r.Key() == t.item.Key() {
+				held = why
+			}
+			continue
 		}
 		// An item already moved this round moves once; replace its change.
 		t.dropChange(r.Key())
 		t.assign(r)
 	}
+	if held != "" && len(t.res.Changes) == 0 {
+		t.res.Reason = held
+	}
+}
+
+// dependsHold says what a ready item waits for, or "" when GitHub says
+// every issue it depends on is closed (#176). It names the first that is
+// not: chuck reads no further.
+func (t *txn) dependsHold(r Item) string {
+	body := r.ApprovedBody
+	if t.approved != nil && *t.approved == r.Key() && t.f.ApprovalBody != nil {
+		body = *t.f.ApprovalBody // what this input approved
+	}
+	d := DependsOn(t.repo.FullName, r.Number, body)
+	if d.Unread != "" {
+		return "not assigned: " + d.Unread
+	}
+	own := 0
+	for _, n := range d.Issues {
+		if slices.Contains(t.f.OwnPlans, OwnPlan{Issue: r.Number, Plan: n}) {
+			own++
+		} else if !slices.Contains(t.f.DependsClosed, n) {
+			return fmt.Sprintf("not assigned: waits for #%d", n)
+		}
+	}
+	if own > 0 && own == len(d.Issues) {
+		return "not assigned: " + OnlyOwnPlan
+	}
+	return ""
+}
+
+// doctorHold says why the repo may not be given work now, or "" when
+// doctor ran and no check missed (#168).
+func (t *txn) doctorHold() string {
+	switch d := t.f.Doctor; {
+	case d == nil:
+		return "not assigned: doctor has not checked the repo"
+	case len(d.Misses) > 0:
+		return "not assigned: doctor misses " + strings.Join(d.Misses, ", ")
+	}
+	return ""
 }
 
 // assign gives a ready item a builder: of the builders whose permissions
@@ -366,7 +423,7 @@ func (t *txn) closeApproach(item *Item, actor string) {
 
 // unapprove takes back an approval no builder has picked up yet (#104):
 // the item waits for approval again. Once assigned, the builder has the
-// work; close it out or close its PR instead.
+// work: release takes it back, or its PR is closed.
 func (t *txn) unapprove(item *Item, reason string) {
 	switch {
 	case item == nil:
@@ -1206,7 +1263,21 @@ func (t *txn) riskPaths() []string {
 		return []string{tooManyFiles}
 	}
 	files := append(append([]string(nil), t.f.PR.ChangedFiles...), t.f.PR.PreviousNames...)
-	return t.cfg.RiskPathsHit(files)
+	hit := t.cfg.RiskPathsHit(files)
+	for i, f := range hit {
+		hit[i] = showPath(f)
+	}
+	return hit
+}
+
+// showPath is a file name as a reason shows it. A builder picks the name,
+// and git allows line breaks and control characters in one, so a name that
+// holds any is quoted with them escaped (#106).
+func showPath(f string) string {
+	if strings.ContainsFunc(f, func(r rune) bool { return !strconv.IsPrint(r) }) {
+		return strconv.Quote(f)
+	}
+	return f
 }
 
 func (t *txn) validateVerdict(v *ValidateVerdict) {
@@ -1293,6 +1364,8 @@ func (t *txn) dashboard(item *Item, a DashboardInput) {
 		t.approve(item)
 	case ActionUnapprove:
 		t.unapprove(item, "approval withdrawn by "+a.Actor)
+	case ActionRelease:
+		t.release(item, a.Actor)
 	case ActionCloseApproach:
 		t.closeApproach(item, a.Actor)
 	case ActionReintake:
@@ -1367,6 +1440,33 @@ func (t *txn) runStage(item *Item, stage config.Stage) {
 	t.res.Reason = c.Reason
 }
 
+// release takes an issue back from its builder before the handoff (#184).
+// It waits for a person, holding no slot, so the next ready issue starts;
+// Re-queue puts it back in ready, still approved.
+func (t *txn) release(item *Item, actor string) {
+	if !t.is(item, KindIssue, StateBuilding) {
+		return
+	}
+	t.move(*item, StateNeedsHuman, "taken back from "+builderName(item.Builder)+" by "+actor, false)
+	t.escalatedFromReady()
+	t.unlabelBuilder(*item)
+}
+
+func builderName(b string) string {
+	if b == "" {
+		return "its builder"
+	}
+	return b
+}
+
+// unlabelBuilder takes builder:<name> off an issue that waits for a builder
+// again: the label is what tells a builder the work is its own.
+func (t *txn) unlabelBuilder(it Item) {
+	if it.Builder != "" {
+		t.effect(Effect{Kind: EffectBuilderUnlabel, Item: it.Key(), Text: it.Builder})
+	}
+}
+
 func (t *txn) requeue(item *Item) {
 	if !t.is(item, "", StateNeedsHuman) {
 		return
@@ -1380,8 +1480,9 @@ func (t *txn) requeue(item *Item) {
 		t.skip("nothing to re-queue to: %s is no longer a loop state", to)
 		return
 	}
-	if to == StateBuilding && item.Builder == "" {
-		// chuck no longer builds: the item waits for a builder instead.
+	if to == StateBuilding && (item.Builder == "" || t.active >= t.cfg.WIPLimit) {
+		// chuck no longer builds, and with no slot free the builder may not
+		// have it back now (#184): the item waits in ready instead.
 		to = StateReady
 	}
 	// A stale tick escalates without stopping the Machine, so a worker can
@@ -1427,6 +1528,11 @@ func (t *txn) requeue(item *Item) {
 	}
 	// building waits for the builder's handoff: nothing to launch.
 	t.move(*item, to, "re-queued", to != StateBuilding)
+	if to == StateReady {
+		// Also after Take it back: its own unlabel may have failed, and
+		// this newer row ends its retries.
+		t.unlabelBuilder(*item)
+	}
 }
 
 // --- tick ---

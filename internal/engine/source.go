@@ -19,7 +19,7 @@ type RepoAPI interface {
 	IssueComments(ctx context.Context, number int) ([]github.IssueComment, error)
 	IssueEvents(ctx context.Context, number int) ([]github.IssueEvent, error)
 	IssueBodyEditedAt(ctx context.Context, number int) (time.Time, error)
-	SubIssues(ctx context.Context, number int) ([]int, error)
+	SubIssues(ctx context.Context, number int) ([]github.Issue, error)
 	OpenIssuesWithLabel(ctx context.Context, label string) ([]github.Issue, error)
 	OpenIssues(ctx context.Context) ([]github.Issue, bool, error)
 	PullRequest(ctx context.Context, number int) (github.PR, error)
@@ -35,6 +35,8 @@ type RepoAPI interface {
 	MergeBase(ctx context.Context, base, head string) (string, error)
 	UserByID(ctx context.Context, id int64) (github.User, error)
 	AppBySlug(ctx context.Context, slug string) (github.AppInfo, error)
+	// Get is a plain read, for doctor (#168).
+	Get(ctx context.Context, path string) ([]byte, error)
 
 	AddLabel(ctx context.Context, number int, label string) error
 	CreateIssue(ctx context.Context, title, body string, labels []string) (github.Issue, error)

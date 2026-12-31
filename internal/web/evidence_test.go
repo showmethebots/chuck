@@ -2,8 +2,10 @@ package web
 
 import (
 	"bytes"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/showmethebots/chuck/internal/memory"
@@ -113,6 +115,26 @@ func TestEvidenceFilenameCannotBreakTheHeader(t *testing.T) {
 	ServeEvidence(rec, memory.Evidence{Path: ".."}, textBytes)
 	if got := rec.Result().Header.Get("Content-Disposition"); got != "inline" {
 		t.Fatalf("Content-Disposition with no filename = %q", got)
+	}
+}
+
+// The policy itself, not only that pages carry it: everything loads from
+// chuck alone and inline script is refused, since no script-src or other
+// fetch directive loosens default-src.
+func TestPageCSPAllowsOnlyChuckItself(t *testing.T) {
+	got := map[string]string{}
+	for _, d := range strings.Split(PageCSP, ";") {
+		name, val, _ := strings.Cut(strings.TrimSpace(d), " ")
+		got[name] = val
+	}
+	want := map[string]string{
+		"default-src":     "'self'",
+		"base-uri":        "'none'",
+		"form-action":     "'self' " + githubOrigin,
+		"frame-ancestors": "'none'",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("PageCSP = %q", PageCSP)
 	}
 }
 

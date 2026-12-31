@@ -20,6 +20,7 @@ func (e *Engine) TickOnce(ctx context.Context) {
 	e.init()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.powersSpent = 0
 	e.discover(ctx)
 	e.processWebhooks(ctx)
 	repos, err := e.Store.Repos(ctx)
@@ -187,6 +188,12 @@ func (e *Engine) refreshConfig(ctx context.Context, rc *repoCtx) (*repoCtx, erro
 func (e *Engine) tickRepo(ctx context.Context, rc *repoCtx) {
 	// Discovery read loop.json moments ago; rc carries what it found.
 	name := rc.loop.FullName
+
+	// Doctor reads the repo afresh on every tick, so a repo it holds is
+	// given work again once it is fixed, and its page is never older (#168).
+	if len(rc.cfg.Builders) > 0 {
+		e.doctorResult(ctx, rc, true)
+	}
 
 	// Events GitHub never delivered. It does not retry a failed delivery,
 	// so what a missed webhook would have done is found here instead.

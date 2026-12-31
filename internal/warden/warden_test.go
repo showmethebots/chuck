@@ -183,6 +183,7 @@ func TestRules(t *testing.T) {
 		{"trigger dropped", edit(wf, ci, sub(ci, "  pull_request:\n", "")), Ask, "stops running"},
 		{"trigger added", edit(wf, ci, sub(ci, "  pull_request:\n", "  pull_request:\n  workflow_dispatch:\n")), Ask, "gains a trigger"},
 		{"outsider trigger", edit(wf, ci, sub(ci, "  pull_request:\n", "  pull_request_target:\n")), Refuse, "outsider's event"},
+		{"outsider's comment on a commit", edit(".github/workflows/x.yaml", "", "on: [commit_comment]\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"), Refuse, "outsider's event"},
 		{"outsider trigger in a new workflow", edit(".github/workflows/x.yaml", "", "on: [issue_comment]\npermissions: {}\njobs: {a: {runs-on: x, steps: [{run: ls}]}}\n"), Refuse, "outsider's event"},
 		{"workflow permission widened", edit(wf, ci, sub(ci, "contents: read", "contents: write")), Person, "do more than before"},
 		{"job permission widened", edit(wf, ci, sub(ci, "  test:\n", "  test:\n    permissions: {id-token: write}\n")), Person, "do more than before"},
@@ -519,7 +520,7 @@ func TestUnreadIsNeverCleared(t *testing.T) {
 	bad := input(edit("AGENTS.md", "a", "b"))
 	bad.Powers.Charter = []byte("no block")
 	big := input(edit("AGENTS.md", "a", "b"))
-	big.Powers.Charter, big.Powers.CharterTooLarge = nil, true
+	big.Powers.Charter, big.Powers.CharterUnread = nil, "the charter is over 1 MB"
 	for name, in := range map[string]Input{"unread": input(unread), "no diff": input(noDiff), "too many files": many, "bad charter": bad, "charter too large": big} {
 		r := Check(in)
 		if r.Verdict != Undecided || r.NeedsReviewer() || !has(r.Findings, Unread) {
@@ -623,7 +624,7 @@ func TestInputHasNoRoomForProse(t *testing.T) {
 	walk(reflect.TypeOf(Input{}))
 	want := []string{"Change.Lines", "Change.Patch", "Change.Path", "Change.PreviousPath", "Change.Status", "Doc.Content", "Doc.Path",
 		"File.Base", "File.BaseMissing", "File.Change", "File.Head", "File.HeadMissing", "File.Unread",
-		"Input.Changes", "Input.Charter", "Input.CharterSHA", "Input.CharterTooLarge", "Input.Context", "Input.Kernel",
+		"Input.Changes", "Input.Charter", "Input.CharterSHA", "Input.CharterUnread", "Input.Context", "Input.Kernel",
 		"Input.Manifests", "Input.Powers", "Input.TooManyFiles",
 		"Manifest.Base", "Manifest.BaseMissing", "Manifest.Err", "Manifest.Head", "Manifest.HeadMissing", "Manifest.Path", "Manifest.TooLarge"}
 	var got []string
@@ -709,6 +710,20 @@ func TestTestsOutsideTheKernel(t *testing.T) {
 		{"package.json, not its tests", powers.Change{Path: "package.json", Status: "modified", Patch: "@@ -1 +1 @@\n-  \"description\": \"a\"\n+  \"description\": \"b\""}, "", ""},
 		{"TestMain added", powers.Change{Path: "src/main_test.go", Status: "added", Patch: "@@ -0,0 +1,2 @@\n+package src\n+func TestMain(m *testing.M) { os.Exit(0) }"}, Ask, "end or steer its whole run"},
 		{"TestMain drops its answer", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n-\tcode := m.Run()\n+\tm.Run()\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain drops its answer, by another name", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n-\tcode := tests.Run()\n+\ttests.Run( )\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain drops its answer, in brackets", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n-\tcode := (é).Run()\n+\t(é).Run(/* x */)\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain takes Run as a value", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\trun := m.Run\n+\trun()"}, Ask, "end or steer its whole run"},
+		{"TestMain calls Run across lines", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\tm.\n+\t\tRun()"}, Ask, "end or steer its whole run"},
+		{"TestMain drops its answer, by the method itself", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\t(*testing.M).Run(m) // a, b\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain drops its answer, by a comment before the name", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\tm./* x */Run()\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain drops its answer, by a comment left open", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\tm.Run(/* a, b\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain drops its answer, by a method value called", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\t((*testing.M).Run)(m)\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain drops its answer, by a glob before it", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\tif clean(\"tmp/*\"); m.Run() < 0 {\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain drops its answer, by brackets in brackets", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\t(*testing.M).Run((m)) // a, b\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"TestMain drops its answer, by a comma after it", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\t(*testing.M).Run(m,)\n+\tcode := 0"}, Ask, "end or steer its whole run"},
+		{"subtests", powers.Change{Path: "src/a_test.go", Status: "modified", Patch: "@@ -2 +2,6 @@\n+\t// Each one calls m.Run()\n+\tt.Run(name(1), func(t *testing.T) { f(t) })\n+\tt.Run(tc.name, /* x */ f)\n+\tt.Run(\"GET /api/*\", func(t *testing.T) {\n+\tt.Run(`a) b`, f)\n+\tw := want{Run: 3}"}, "", ""},
+		{"a field called Run", powers.Change{Path: "src/a_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\tif got.Run.ID != 3 || want.Run == nil {"}, "", ""},
+		{"a subtest", powers.Change{Path: "src/a_test.go", Status: "modified", Patch: "@@ -2 +2,2 @@\n+\tt.Run(\"b\", testB)"}, "", ""},
 		{"TestMain gone", powers.Change{Path: "src/main_test.go", Status: "modified", Patch: "@@ -1 +0,0 @@\n-func TestMain(m *testing.M) { os.Exit(m.Run()) }"}, Ask, "end or steer its whole run"},
 		{"runner moved", powers.Change{Path: "old/vitest.config.ts", PreviousPath: "vitest.config.ts", Status: "renamed"}, Ask, "tests or linters look at"},
 		{"runner deleted", powers.Change{Path: ".golangci.yml", Status: "removed"}, Ask, "tests or linters look at"},

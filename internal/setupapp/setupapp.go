@@ -296,11 +296,7 @@ func (a *App) send(req *http.Request, path string, want int, out any) error {
 	defer func() { _ = resp.Body.Close() }()
 	ok := resp.StatusCode == want || want == 0 && resp.StatusCode >= 200 && resp.StatusCode < 300
 	if !ok {
-		var e struct {
-			Message string `json:"message"`
-		}
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e)
-		return &APIError{Method: req.Method, Path: path, Status: resp.StatusCode, Message: clip(e.Message)}
+		return &APIError{Method: req.Method, Path: path, Status: resp.StatusCode, Message: clip(reason(resp.Body))}
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil
@@ -309,6 +305,29 @@ func (a *App) send(req *http.Request, path string, want int, out any) error {
 		return fmt.Errorf("%s %s: %w", req.Method, path, err)
 	}
 	return nil
+}
+
+// reason is why GitHub refused a call. For some, such as a repo name that is
+// taken, only the list of errors beside the message says it.
+func reason(body io.Reader) string {
+	var e struct {
+		Message string            `json:"message"`
+		Errors  []json.RawMessage `json:"errors"`
+	}
+	_ = json.NewDecoder(io.LimitReader(body, 64<<10)).Decode(&e)
+	out := e.Message
+	for _, raw := range e.Errors {
+		var one struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(raw, &one) != nil {
+			_ = json.Unmarshal(raw, &one.Message)
+		}
+		if one.Message != "" {
+			out += " (" + one.Message + ")"
+		}
+	}
+	return out
 }
 
 func (a *App) client() *http.Client {

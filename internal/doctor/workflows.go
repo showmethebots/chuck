@@ -20,12 +20,14 @@ type workflow struct {
 }
 
 type job struct {
-	Name        string    `yaml:"name"`
-	If          yaml.Node `yaml:"if"`
-	Permissions yaml.Node `yaml:"permissions"`
-	Uses        string    `yaml:"uses"`
-	Strategy    yaml.Node `yaml:"strategy"`
-	Steps       []step    `yaml:"steps"`
+	Name            string    `yaml:"name"`
+	If              yaml.Node `yaml:"if"`
+	Needs           yaml.Node `yaml:"needs"`
+	ContinueOnError yaml.Node `yaml:"continue-on-error"`
+	Permissions     yaml.Node `yaml:"permissions"`
+	Uses            string    `yaml:"uses"`
+	Strategy        yaml.Node `yaml:"strategy"`
+	Steps           []step    `yaml:"steps"`
 }
 
 type step struct {
@@ -37,19 +39,39 @@ type step struct {
 // triggers is the events a workflow runs on, each with its config node.
 func (w *workflow) triggers() map[string]*yaml.Node {
 	out := map[string]*yaml.Node{}
-	switch w.On.Kind {
+	on := aliased(&w.On)
+	switch on.Kind {
 	case yaml.ScalarNode:
-		out[w.On.Value] = nil
+		out[on.Value] = nil
 	case yaml.SequenceNode:
-		for _, n := range w.On.Content {
-			out[n.Value] = nil
+		for _, n := range on.Content {
+			out[aliased(n).Value] = nil
 		}
 	case yaml.MappingNode:
-		for i := 0; i+1 < len(w.On.Content); i += 2 {
-			out[w.On.Content[i].Value] = w.On.Content[i+1]
+		for i := 0; i+1 < len(on.Content); i += 2 {
+			out[on.Content[i].Value] = aliased(on.Content[i+1])
 		}
 	}
 	return out
+}
+
+// aliased is what n stands for when it is a YAML alias, and n otherwise.
+func aliased(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		return n.Alias
+	}
+	return n
+}
+
+// texts is a filter's patterns: GitHub takes one alone as well as a list.
+type texts []string
+
+func (t *texts) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && n.Tag != "!!null" {
+		*t = texts{n.Value}
+		return nil
+	}
+	return n.Decode((*[]string)(t))
 }
 
 // workflows reads and parses every workflow on the default branch. A file
@@ -94,6 +116,87 @@ func jobName(id string, j job) string {
 	return id
 }
 
+// oneCheck says the job reports one check, by the name the file gives it: not
+// a reusable or matrix job, nor one named by an expression.
+func (j job) oneCheck() bool {
+	return j.Uses == "" && j.Strategy.Kind == 0 && !strings.Contains(j.Name, "${{")
+}
+
+// PullRequestChecks is the checks a workflow reports on a pull request, as
+// far as the file alone says. One that does not parse reports none.
+func PullRequestChecks(data []byte) []string {
+	var w workflow
+	if yaml.Unmarshal(data, &w) != nil {
+		return nil
+	}
+	if _, ok := w.triggers()["pull_request"]; !ok {
+		return nil
+	}
+	var names []string
+	for id, j := range w.Jobs {
+		if j.oneCheck() {
+			names = append(names, jobName(id, j))
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// GateJobs is one entry for each job of a workflow that reports the check
+// called name on the head of a pull request into branch: why a gate cannot
+// wait for it, or "" when it can. GitHub waits forever for a check whose
+// workflow a filter skipped, and takes a job that was skipped as passed.
+func GateJobs(data []byte, branch, name string) []string {
+	var w workflow
+	if yaml.Unmarshal(data, &w) != nil {
+		return nil
+	}
+	r := &run{}
+	r.repo.DefaultBranch = branch
+	var why string
+	t := w.triggers()
+	if n, ok := t["pull_request"]; ok {
+		switch runs, always := r.pullRuns(n); {
+		case !runs:
+			why = "does not run on pull requests into " + branch
+		case !always:
+			why = "does not run on every pull request (on.pull_request has a filter), and the gate would wait for it forever"
+		}
+	} else {
+		// The other events GitHub counts a check of for a pull request.
+		reports := slices.ContainsFunc([]string{"pull_request_target", "pull_request_review", "deployment", "deployment_status"},
+			func(e string) bool { _, ok := t[e]; return ok })
+		if n, ok := t["push"]; ok && !reports {
+			reports, _ = r.pushOnLanes(n)
+		}
+		if !reports {
+			return nil
+		}
+		why = "does not run on pull_request"
+	}
+	var out []string
+	for id, j := range w.Jobs {
+		if !j.oneCheck() || jobName(id, j) != name {
+			continue
+		}
+		always := j.If.Kind == yaml.ScalarNode && strings.Trim(j.If.Value, "${} ") == "always()"
+		switch {
+		case why != "":
+			out = append(out, why)
+		case j.If.Kind != 0 && !always:
+			out = append(out, "has an if, and GitHub takes a job that was skipped as passed")
+		case j.Needs.Kind != 0 && !always:
+			out = append(out, "is skipped when a job it needs fails, which GitHub takes as passed (it wants if: always(), and to fail then)")
+		case j.ContinueOnError.Kind != 0 && j.ContinueOnError.Value != "false":
+			out = append(out, "has continue-on-error, so it can pass when it fails")
+		default:
+			out = append(out, "")
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // actionsGlob compiles a workflow branch filter: ** crosses "/", * does not.
 func actionsGlob(p string) *regexp.Regexp {
 	q := regexp.QuoteMeta(p)
@@ -123,12 +226,12 @@ func (r *run) pushOnLanes(n *yaml.Node) (runs, partial bool) {
 		return true, false
 	}
 	var cfg struct {
-		Branches       []string `yaml:"branches"`
-		BranchesIgnore []string `yaml:"branches-ignore"`
-		Tags           []string `yaml:"tags"`
-		TagsIgnore     []string `yaml:"tags-ignore"`
-		Paths          []string `yaml:"paths"`
-		PathsIgnore    []string `yaml:"paths-ignore"`
+		Branches       texts `yaml:"branches"`
+		BranchesIgnore texts `yaml:"branches-ignore"`
+		Tags           texts `yaml:"tags"`
+		TagsIgnore     texts `yaml:"tags-ignore"`
+		Paths          texts `yaml:"paths"`
+		PathsIgnore    texts `yaml:"paths-ignore"`
 	}
 	if n.Decode(&cfg) != nil {
 		return true, true
@@ -192,7 +295,7 @@ func (r *run) pullRequestJobs() (jobs []pullJob, unknown []string, err error) {
 		}
 		for id, j := range w.Jobs {
 			name := jobName(id, j)
-			if j.Uses != "" || j.Strategy.Kind != 0 || strings.Contains(name, "${{") {
+			if !j.oneCheck() {
 				unknown = append(unknown, path+": job "+id+" has a name a static read cannot decide (reusable, matrix or expression)")
 				continue
 			}
@@ -214,7 +317,7 @@ func (r *run) checkSecrets() {
 		err = json.Unmarshal(b, &s)
 	}
 	if err != nil {
-		r.miss(c, readErr("the repository secrets", err), FixAdmin)
+		r.unread(c, "the repository secrets", err, FixAdmin)
 		return
 	}
 	if s.Total > 0 {
@@ -232,7 +335,7 @@ func (r *run) checkSecrets() {
 			err = json.Unmarshal(b, &org)
 		}
 		if err != nil {
-			r.miss(c, readErr("the organization secrets", err), FixAdmin)
+			r.unread(c, "the organization secrets", err, FixAdmin)
 			return
 		}
 		if org.Total > 0 {
@@ -250,10 +353,11 @@ func (r *run) checkSecrets() {
 		err = json.Unmarshal(b, &envs)
 	}
 	if err != nil {
-		r.miss(c, readErr("the environments", err), FixAdmin)
+		r.unread(c, "the environments", err, FixAdmin)
 		return
 	}
-	var bad []string
+	var bad, hidden []string
+	var hiddenErr error
 	for _, e := range envs.Environments {
 		en := url.PathEscape(e.Name)
 		b, err := r.rd.Get(r.ctx, r.path("/environments/%s/secrets", en))
@@ -264,7 +368,7 @@ func (r *run) checkSecrets() {
 			err = json.Unmarshal(b, &es)
 		}
 		if err != nil {
-			r.miss(c, readErr("environment "+e.Name+"'s secrets", err), FixAdmin)
+			r.unread(c, "environment "+e.Name+"'s secrets", err, FixAdmin)
 			return
 		}
 		if es.Total == 0 {
@@ -280,6 +384,10 @@ func (r *run) checkSecrets() {
 		if err == nil {
 			err = json.Unmarshal(b, &pol)
 		}
+		if r.refused(err) {
+			hidden, hiddenErr = append(hidden, e.Name), err
+			continue
+		}
 		if err != nil || len(pol.Policies) != 1 || pol.Policies[0].Name != r.repo.DefaultBranch ||
 			(pol.Policies[0].Type != "" && pol.Policies[0].Type != "branch") {
 			bad = append(bad, e.Name)
@@ -289,12 +397,16 @@ func (r *run) checkSecrets() {
 		r.miss(c, "environments with secrets not limited to "+r.repo.DefaultBranch+" alone: "+strings.Join(bad, ", "), FixAdmin)
 		return
 	}
+	if len(hidden) > 0 {
+		r.unread(c, "the branch policy of these environments: "+strings.Join(hidden, ", "), hiddenErr, FixAdmin)
+		return
+	}
 	r.pass(c, "no repository or organization secrets; every environment with secrets is limited to "+r.repo.DefaultBranch)
 }
 
 // privilegedTriggers run in the base repo's context on events anyone can
 // cause.
-var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "repository_dispatch", "issues", "discussion", "discussion_comment", "pull_request_review", "pull_request_review_comment"}
+var privilegedTriggers = []string{"pull_request_target", "workflow_run", "issue_comment", "repository_dispatch", "issues", "discussion", "discussion_comment", "pull_request_review", "pull_request_review_comment", "commit_comment", "gollum", "fork"}
 
 var (
 	exprRe = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
@@ -308,7 +420,7 @@ var (
 	// safeEvent is the few event fields that are numbers.
 	safeEvent  = regexp.MustCompile(`^\s*github\.event\.(?:pull_request\.number|issue\.number|number|workflow_run\.id)\s*$`)
 	safeRef    = regexp.MustCompile(`^\s*\$\{\{\s*(?:github\.sha|github\.base_ref|github\.event\.pull_request\.base\.(?:sha|ref)|github\.event\.repository\.default_branch)\s*\}\}\s*$`)
-	branchCode = regexp.MustCompile(`head|merge|refs/pull|workflow_run|client_payload|inputs\.|issue|comment`)
+	branchCode = regexp.MustCompile(`head|merge|refs/pull|workflow_run|client_payload|inputs\.|issue|comment|forkee`)
 )
 
 func writeScopes(n yaml.Node) (scopes []string) {
@@ -362,6 +474,7 @@ func (r *run) checkWorkflows() {
 		return
 	}
 	defWrite := false
+	var defErr error // why chuck's server could not read the default
 	if b, err := r.rd.Get(r.ctx, r.path("/actions/permissions/workflow")); err == nil {
 		var p struct {
 			Default string `json:"default_workflow_permissions"`
@@ -369,6 +482,9 @@ func (r *run) checkWorkflows() {
 		defWrite = json.Unmarshal(b, &p) != nil || p.Default != "read"
 	} else {
 		defWrite = true // unreadable: assume the wide default
+		if r.opt.Server {
+			defErr = err
+		}
 	}
 	paths := make([]string, 0, len(wfs))
 	for p := range wfs {
@@ -376,7 +492,7 @@ func (r *run) checkWorkflows() {
 	}
 	slices.Sort(paths)
 
-	var wide, wideReview, danger, dangerReview []string
+	var wide, wideReview, wideUnread, danger, dangerReview []string
 	for _, p := range paths {
 		w := wfs[p]
 		ids := make([]string, 0, len(w.Jobs))
@@ -392,7 +508,10 @@ func (r *run) checkWorkflows() {
 			}
 			var ws []string
 			if perms.Kind == 0 {
-				if defWrite {
+				switch {
+				case defErr != nil:
+					ws = []string{"it sets no permissions, and chuck " + readErr("the repo's default token scope", defErr)}
+				case defWrite:
 					ws = []string{"the repo's default token scope is write"}
 				}
 			} else {
@@ -402,9 +521,15 @@ func (r *run) checkWorkflows() {
 				continue
 			}
 			msg := fmt.Sprintf("%s job %s: %s", p, id, strings.Join(ws, ", "))
-			if j.If.Kind != 0 && strings.Contains(j.If.Value, "github.ref") {
+			switch {
+			case perms.Kind == 0 && r.refused(defErr):
+				wideUnread = append(wideUnread, p+" job "+id)
+			case perms.Kind == 0 && defErr != nil:
+				// A failed read is a miss whatever the job's if says.
+				wide = append(wide, msg)
+			case j.If.Kind != 0 && strings.Contains(j.If.Value, "github.ref"):
 				wideReview = append(wideReview, msg+" (its if mentions the ref; a static read cannot decide)")
-			} else {
+			default:
 				wide = append(wide, msg)
 			}
 		}
@@ -422,8 +547,26 @@ func (r *run) checkWorkflows() {
 			break
 		}
 	}
-	r.settle(scope, "no job that can run on another ref holds write or id-token", wide, wideReview)
+	if len(wideUnread) > 0 {
+		unread := "chuck's App has no permission to read the repo's default token scope, which these jobs use: " + strings.Join(wideUnread, ", ")
+		if len(wide)+len(wideReview) == 0 {
+			r.add(scope, NotChecked, unread, FixWriter)
+		} else {
+			// The row says the worse thing, and this beside it.
+			r.settle(scope, "", appendIf(wide, unread), appendIf(wideReview, unread))
+		}
+	} else {
+		r.settle(scope, "no job that can run on another ref holds write or id-token", wide, wideReview)
+	}
 	r.settle(trig, "no privileged-trigger workflow checks out branch code or puts event text in a shell", danger, dangerReview)
+}
+
+// appendIf adds s to a list that already says something.
+func appendIf(list []string, s string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	return append(list, s)
 }
 
 // settle turns lists of misses and reviews into one row.
@@ -515,11 +658,11 @@ func (r *run) pullRuns(n *yaml.Node) (runs, always bool) {
 		return true, true
 	}
 	var cfg struct {
-		Branches       []string `yaml:"branches"`
-		BranchesIgnore []string `yaml:"branches-ignore"`
-		Paths          []string `yaml:"paths"`
-		PathsIgnore    []string `yaml:"paths-ignore"`
-		Types          []string `yaml:"types"`
+		Branches       texts `yaml:"branches"`
+		BranchesIgnore texts `yaml:"branches-ignore"`
+		Paths          texts `yaml:"paths"`
+		PathsIgnore    texts `yaml:"paths-ignore"`
+		Types          texts `yaml:"types"`
 	}
 	if n.Decode(&cfg) != nil {
 		return true, false
@@ -535,6 +678,10 @@ func (r *run) pullRuns(n *yaml.Node) (runs, always bool) {
 	}
 	if slices.ContainsFunc(cfg.BranchesIgnore, func(p string) bool { return actionsGlob(p).MatchString(def) }) {
 		runs = false
+	}
+	// A pattern actionsGlob does not read could match or not.
+	if slices.ContainsFunc(slices.Concat(cfg.Branches, cfg.BranchesIgnore), func(p string) bool { return strings.ContainsAny(p, `[]+\`) }) {
+		return runs, false
 	}
 	// A new head is an opened or a synchronize event.
 	newHeads := len(cfg.Types) == 0 || (slices.Contains(cfg.Types, "opened") && slices.Contains(cfg.Types, "synchronize"))

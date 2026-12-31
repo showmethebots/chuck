@@ -15,8 +15,6 @@ import (
 	"github.com/showmethebots/chuck/internal/doctor"
 )
 
-var all = []Stack{Node, Go, Static}
-
 func files(t *testing.T, o Options) map[string]string {
 	t.Helper()
 	fs, err := Files(o)
@@ -88,7 +86,7 @@ func TestDoctorPassesOnEveryPreset(t *testing.T) {
 	chuck := &config.Chuck{Builders: []config.Builder{
 		{Name: "usher", AppID: 5, BotID: 9, BranchPrefix: "builders/usher/"},
 	}}
-	for _, s := range all {
+	for _, s := range All {
 		for _, gate := range []doctor.Gate{doctor.GateChuck, doctor.GateOwner} {
 			for _, builder := range []string{"", "usher"} {
 				t.Run(fmt.Sprintf("%s/%s/%s", s, gate, builder), func(t *testing.T) {
@@ -116,7 +114,7 @@ func TestDoctorPassesOnEveryPreset(t *testing.T) {
 }
 
 func TestLoopJSON(t *testing.T) {
-	for _, s := range all {
+	for _, s := range All {
 		o := opts(s)
 		o.Builder = "usher"
 		o.Labels = map[string]int64{"builder:usher": 1, "priority:p0": 2}
@@ -145,12 +143,100 @@ func TestLoopJSON(t *testing.T) {
 	}
 }
 
+// chuck never merges a change to a file its own setup wrote by itself.
+func TestEveryFileOfASetupIsARiskPath(t *testing.T) {
+	_, skills, err := Skills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range All {
+		o := opts(s)
+		wrote, err := Files(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, err := AgentFiles(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := config.ParseLoop([]byte(files(t, o)[config.LoopFile]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range slices.Concat(wrote, agent, skills) {
+			if !l.IsRiskPath(f.Path) {
+				t.Errorf("%s: %s is not a risk path", s, f.Path)
+			}
+		}
+		for _, p := range []string{"sub/AGENTS.md", "sub/CLAUDE.md", "CLAUDE.local.md", "sub/.claude/settings.json", "sub/.claude", ".mcp.json"} {
+			if !l.IsRiskPath(p) {
+				t.Errorf("%s: %s is not a risk path", s, p)
+			}
+		}
+	}
+}
+
+func TestWorker(t *testing.T) {
+	fs := files(t, opts(Worker))
+	l, err := config.ParseLoop([]byte(fs[config.LoopFile]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		".npmrc", ".dev.vars", "apps/web/.env", ".husky/pre-commit", "migrations/0001_init.sql", "db/seed.sql",
+		"src/auth.ts", "src/lib/requireAuth.ts", "src/AUTH/x.ts", "src/access/policy.ts", "src/AccessPolicy.ts",
+		"src/identity.ts", "test/jwt.test.ts", "src/JWT.ts",
+		"package.json", "apps/web/package-lock.json", "npm-shrinkwrap.json", "node_modules/x/index.js", "binding.gyp",
+		"tsconfig.build.json", "jsconfig.json", "vite.config.ts", "playwright.config.ts", "wrangler.jsonc", "box/Dockerfile",
+	} {
+		if !l.IsRiskPath(p) {
+			t.Errorf("%s is not a risk path", p)
+		}
+	}
+	for _, p := range []string{"src/index.ts", "public/style.css", "README.md", "test/board.test.ts"} {
+		if l.IsRiskPath(p) {
+			t.Errorf("%s is a risk path", p)
+		}
+	}
+
+	var w struct {
+		Permissions map[string]string `yaml:"permissions"`
+		Jobs        map[string]struct {
+			Steps []struct {
+				Uses string `yaml:"uses"`
+				If   string `yaml:"if"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(fs[CIFile]), &w); err != nil {
+		t.Fatal(err)
+	}
+	steps := w.Jobs[CIJob].Steps
+	if len(w.Jobs) != 1 || len(w.Permissions) != 1 || w.Permissions["contents"] != "read" || len(steps) != 5 {
+		t.Fatalf("workflow:\n%s", fs[CIFile])
+	}
+	if steps[2].Run != "npm ci" || steps[3].Run != "npx playwright install --with-deps chromium" || steps[4].Run != "npm run ci" {
+		t.Errorf("steps %+v", steps)
+	}
+	// Only the browser waits on a file: a skipped test step would pass.
+	if steps[3].If != "hashFiles('playwright.config.*') != ''" || steps[2].If+steps[4].If != "" {
+		t.Errorf("steps %+v", steps)
+	}
+}
+
 func TestCodeowners(t *testing.T) {
 	o := opts(Static)
 	o.CodeOwner = "@clark"
 	o.Risk = []string{"Makefile", ".github/**", "infra/**"}
 	want := `/.claude/** @clark
 /.github/** @clark
+/**/AGENTS.md @clark
+/**/CLAUDE.md @clark
+/**/CLAUDE.local.md @clark
+/**/.claude @clark
+/**/.claude/** @clark
+/**/.mcp.json @clark
 /GNUmakefile @clark
 /makefile @clark
 /Makefile @clark
@@ -221,12 +307,28 @@ func TestRefused(t *testing.T) {
 
 func TestGuess(t *testing.T) {
 	for want, root := range map[Stack][]string{
-		Go:     {"go.mod", "package.json"},
+		Go:     {"go.mod", "package.json", "wrangler.toml"},
+		Worker: {"package.json", "wrangler.jsonc"},
 		Node:   {"README.md", "package.json"},
 		Static: {"index.html"},
 	} {
 		if got := Guess(root); got != want {
 			t.Errorf("Guess(%v) = %s, want %s", root, got, want)
 		}
+	}
+	// No package.json, so npm ci would fail.
+	if got := Guess([]string{"wrangler.toml", "index.html"}); got != Static {
+		t.Errorf("wrangler alone: %s", got)
+	}
+}
+
+func TestChoicesNamesEveryStack(t *testing.T) {
+	var names []string
+	for _, s := range All {
+		names = append(names, string(s))
+	}
+	last := len(names) - 1
+	if want := strings.Join(names[:last], ", ") + " or " + names[last]; Choices != want || len(All) != len(stacks) {
+		t.Errorf("Choices %q, want %q; %d stacks", Choices, want, len(stacks))
 	}
 }

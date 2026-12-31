@@ -95,6 +95,34 @@ func TestValidateReportsBadChuckConfig(t *testing.T) {
 	}
 }
 
+// A missing or impossible code_owner stops chuck validate, beside whatever
+// else is wrong (#167).
+func TestValidateCodeOwner(t *testing.T) {
+	for _, tc := range []struct{ name, line string }{
+		{"missing", ""},
+		{"empty", `code_owner: ""`},
+		{"at sign", `code_owner: "@cwinters8"`},
+		{"spaces", "code_owner: not a login"},
+	} {
+		dir := copyShippedConfig(t)
+		p := filepath.Join(dir, "chuck.yaml")
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := strings.Replace(string(b), "code_owner: cwinters8", tc.line, 1)
+		s = strings.Replace(s, "\ntick: 30m", "\ntick: 1s", 1)
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), []string{"validate"}, env(map[string]string{"CHUCK_CONFIG_DIR": dir}), &out, &errOut)
+		if got := errOut.String(); code == 0 || !strings.Contains(got, "code_owner: ") || !strings.Contains(got, "tick: ") {
+			t.Errorf("%s: exit %d, stderr: %s", tc.name, code, got)
+		}
+	}
+}
+
 func TestValidateLoopFiles(t *testing.T) {
 	good := "../../internal/config/testdata/loop/valid/spec-example.json"
 	bad := "../../internal/config/testdata/loop/invalid/wip-zero.json"

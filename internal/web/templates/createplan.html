@@ -1,0 +1,35 @@
+{{define "main"}}
+<p><a href="/repos">All repos</a> · <a href="/repos/new">Create a repo</a></p>
+<h1>Plan for {{.Owner}}/{{.Name}}</h1>
+{{if .Shown.NotRevoked}}{{template "notrevoked"}}{{end}}
+{{if eq .Shown.Taken "commits"}}<p class="notice">{{.Owner}}/{{.Name}} already exists and has commits. Nothing was changed.</p>
+<p>Choose another name, or set that repo up as it is, with these settings.</p>
+<form class="act" method="post" action="/repos/{{.Owner}}/{{.Name}}/setup">
+{{template "setupagain" .}}
+<button type="submit">Plan setting it up</button>
+</form>
+{{else if eq .Shown.Taken "empty"}}<p class="notice">{{.Owner}}/{{.Name}} already exists, {{.F.Visibility}}, with no commits. Nothing was changed.</p>
+<p>Choose another name. If a creation that stopped part way left it, you can finish it instead.</p>
+{{template "finishempty" .}}
+{{else if not .Plan}}<p class="notice">{{.Shown.Why}} There is no plan.</p>
+{{else}}
+{{if .Superseded}}<p class="notice">Nothing was created: a newer plan replaced the one you pressed Create on. Read this one.</p>{{end}}
+<p class="brief">Nothing has been written to GitHub. Stack: <span class="mono">{{.Plan.Stack}}</span>.</p>
+<h2>Repo</h2>
+{{if .Plan.Exists}}<p>Already there, <strong>{{.Plan.Visibility}}</strong>, with no commits. This finishes it.</p>
+{{else}}<p>To create: <span class="mono">{{.Owner}}/{{.Name}}</span>, <strong>{{.Plan.Visibility}}</strong></p>{{end}}
+<h2>First commit</h2>
+<p>Title: <strong>{{.Plan.Title}}</strong>, straight to <span class="mono">{{.Plan.Branch}}</span>, with no pull request</p>
+{{template "planfiles" .}}
+<h2>Settings</h2>
+<dl>
+<dt>merge-gate</dt><dd><span class="mono">{{.Plan.GateAfter}}</span>{{if ne .Plan.GateAfter "owner"}}, but <span class="mono">owner</span> until the first commit is in: chuck's gate needs checks, which no first commit has{{end}}</dd>
+<dt>Allow auto-merge</dt><dd>{{if .Plan.AutoMergeOn}}already on{{else}}will be turned on{{end}}</dd>
+</dl>
+{{if .CanApply}}<form class="act" method="post" action="/repos/{{.Owner}}/{{.Name}}/create/apply">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="plan" value="{{.Shown.ID}}">
+<p class="brief">{{if .Plan.Exists}}Finish{{else}}Create{{end}} signs you in to chuck-setup again, does this as you, reads the repo with doctor, and revokes the sign-in.</p>
+<button type="submit">{{if .Plan.Exists}}Finish{{else}}Create{{end}}</button>
+</form>{{end}}
+{{end}}
+{{end}}

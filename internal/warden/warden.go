@@ -28,7 +28,7 @@ import (
 
 // Version is the warden's version. A report made by another version is made
 // again.
-const Version = 1
+const Version = 2
 
 // Level is what a finding means for the change.
 type Level string
@@ -287,6 +287,9 @@ type Examined struct {
 	Request Request
 	// Err says why there is no call: the change does not fit in one.
 	Err string
+	// Ended says how the process the rules ran in died, for chuck's log;
+	// "" when it did not.
+	Ended string `json:"-"`
 }
 
 // Examine runs the rules, and writes the reviewer's call.
@@ -302,19 +305,20 @@ func Examine(in Input) Examined {
 	return ex
 }
 
-// Unfinished is the answer when the rules used up their memory or time on a
-// change: nothing is cleared, and trying again would end the same.
-func Unfinished(in Input) Examined {
-	r := Report{Version: Version, CharterSHA: in.Powers.CharterSHA, NoCharter: in.Powers.Charter == nil && !in.Powers.CharterTooLarge,
+// Unfinished is the answer when the rules' process died on a change: nothing
+// is cleared, and trying again would end the same. why is fixed words that
+// follow "the rules", ended all chuck knows of it.
+func Unfinished(in Input, why, ended string) Examined {
+	r := Report{Version: Version, CharterSHA: in.Powers.CharterSHA, NoCharter: in.Powers.Charter == nil && in.Powers.CharterUnread == "",
 		Verdict: Undecided, Model: ModelSkipped}
-	r.Findings = []Finding{{Level: Unread, Rule: "the rules ran out of memory or time on this change"}}
-	return Examined{Report: r}
+	r.Findings = []Finding{{Level: Unread, Rule: "the rules " + why + " on this change"}}
+	return Examined{Report: r, Ended: ended}
 }
 
 // Check runs the rules in code. Its verdict is Refused when a rule refuses,
 // and Undecided otherwise: no rule can pass a change on its own.
 func Check(in Input) Report {
-	r := Report{Version: Version, CharterSHA: in.Powers.CharterSHA, NoCharter: in.Powers.Charter == nil && !in.Powers.CharterTooLarge}
+	r := Report{Version: Version, CharterSHA: in.Powers.CharterSHA, NoCharter: in.Powers.Charter == nil && in.Powers.CharterUnread == ""}
 	ch, err := parseCharter(in.Powers.Charter)
 	k := &check{in: in, charter: ch}
 	if size := 0; slices.ContainsFunc(in.Powers.Changes, func(c powers.Change) bool { size += len(c.Patch); return size > maxPatches }) {
@@ -323,7 +327,7 @@ func Check(in Input) Report {
 		return r
 	}
 	k.in = arrivals(in, ch)
-	if in.Powers.CharterTooLarge || err != nil {
+	if in.Powers.CharterUnread != "" || err != nil {
 		k.add(Unread, "the charter on the default branch cannot be read", "", powers.CharterPath)
 	}
 	if in.Powers.TooManyFiles {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +35,7 @@ const base = "/repos/acme/app"
 func newRepo() fakeRepo {
 	return fakeRepo{
 		base:                                 map[string]any{"default_branch": "main", "allow_auto_merge": false, "owner": map[string]any{"type": "Organization"}},
+		base + "/commits?per_page=1":         []map[string]any{{"sha": "c0"}},
 		base + "/contents":                   []map[string]any{{"name": "go.mod"}},
 		base + "/properties/values":          []map[string]any{{"property_name": "merge-gate", "value": "owner"}},
 		base + "/labels?per_page=100&page=1": []map[string]any{},
@@ -93,8 +95,17 @@ func TestPlanForARepoWithNothing(t *testing.T) {
 			t.Errorf("%s: a new file has old content", f.Path)
 		}
 	}
-	if want := []string{preset.CIFile, config.LoopFile, preset.CodeownersFile}; !slices.Equal(paths, want) {
-		t.Errorf("files %q", paths)
+	_, skills, err := preset.Skills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{preset.CIFile, config.LoopFile, preset.CodeownersFile}
+	for _, sk := range skills {
+		want = append(want, sk.Path)
+	}
+	want = append(want, preset.AgentsFile, preset.ClaudeFile, preset.ProfileFile)
+	if !slices.Equal(paths, want) || len(p.Kept) != 0 {
+		t.Errorf("files %q, kept %q", paths, p.Kept)
 	}
 	if p.Stack != preset.Go || p.GateBefore != "owner" || p.GateAfter != "chuck" || p.AutoMergeOn || p.Title != PRTitle || !p.Changes() {
 		t.Errorf("plan %+v", p)
@@ -116,6 +127,7 @@ func setUp(t *testing.T, s Settings) fakeRepo {
 	for _, file_ := range build(t, f, s).Files {
 		f[base+"/contents/"+file_.Path+"?ref=main"] = file(file_.New)
 	}
+	f[skillsDir] = skillDirs(t, "dir")
 	f[base] = map[string]any{"default_branch": "main", "allow_auto_merge": true, "owner": map[string]any{"type": "Organization"}}
 	f[base+"/properties/values"] = []map[string]any{{"property_name": "merge-gate", "value": s.Gate}}
 	return f
@@ -139,8 +151,10 @@ func TestSetUpRepoHasNothingToChange(t *testing.T) {
 func TestNoPartialPlan(t *testing.T) {
 	broken := &doctor.StatusError{Status: 500, Path: "x"}
 	for _, path := range []string{
-		base, base + "/contents", base + "/properties/values", base + "/labels?per_page=100&page=1",
+		base, base + "/commits?per_page=1", base + "/contents", base + "/properties/values", base + "/labels?per_page=100&page=1",
 		base + "/contents/" + preset.CodeownersFile + "?ref=main",
+		skillsDir, base + "/contents/" + preset.SkillsLock + "?ref=main",
+		base + "/contents/" + preset.AgentsFile + "?ref=main",
 	} {
 		f := newRepo()
 		f[path] = broken
@@ -153,6 +167,19 @@ func TestNoPartialPlan(t *testing.T) {
 	delete(f, base)
 	if _, err := Build(context.Background(), f, conf(), "acme", "app", Defaults()); !errors.Is(err, ErrNoRepo) {
 		t.Errorf("missing repo: %v", err)
+	}
+}
+
+// A repo with no commit is refused before anything is written to it, and
+// told apart, with what the Create form needs to finish it.
+func TestRepoWithNoCommit(t *testing.T) {
+	f := newRepo()
+	f[base] = map[string]any{"default_branch": "main", "visibility": "public", "allow_auto_merge": false, "owner": map[string]any{"type": "Organization"}}
+	f[base+"/commits?per_page=1"] = &doctor.StatusError{Status: http.StatusConflict, Path: base + "/commits"}
+	p, err := Build(context.Background(), f, conf(), "acme", "app", Defaults())
+	var refused *Refusal
+	if p != nil || !errors.As(err, &refused) || !refused.NoCommits || refused.Visibility != "public" || !strings.Contains(err.Error(), "`chuck repo new acme/app`") {
+		t.Errorf("plan %v, err %#v", p, err)
 	}
 }
 

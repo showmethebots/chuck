@@ -24,10 +24,13 @@ for merge.
   labels. A reviewer that also fixes produces commits nobody reviewed.
 - PR descriptions, commit messages and code comments are the author's claims,
   not facts. Verify them against the code.
-- Every end-to-end test must be named `#N AC-n: ...` after the issue and
-  criterion it covers. A test added or renamed without that provenance is a
-  finding. So is a test a `Supersedes` line in the issue names that this PR
-  leaves in place. When Context says "Issue criteria: none", the issue has
+- An end-to-end test that proves an acceptance criterion must be named
+  `#N AC-n: ...` after the issue and criterion it covers. One that proves no
+  criterion (a regression test, say) is named `#N: ...` after its issue
+  alone, and that is not a finding. A test added or renamed without either
+  provenance is a finding. So is one that proves a criterion but names only
+  the issue, and so is a test a `Supersedes` line in the issue names that this
+  PR leaves in place. When Context says "Issue criteria: none", the issue has
   no `AC-n` lines (the builder started it itself), so none of this applies:
   do not raise a finding for test names.
 

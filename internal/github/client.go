@@ -51,6 +51,16 @@ func segment(s string) (string, error) {
 	return url.PathEscape(s), nil
 }
 
+// Get is the raw body of a GET on path (which starts with "/"), for
+// doctor's reads before chuck assigns work (#168). The token is chuck's own.
+func (c *Client) Get(ctx context.Context, path string) ([]byte, error) {
+	var raw json.RawMessage
+	if err := c.call(ctx, http.MethodGet, path, nil, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 func (c *Client) repoPath(format string, a ...any) string {
 	return "/repos/" + url.PathEscape(c.Owner) + "/" + url.PathEscape(c.Repo) + fmt.Sprintf(format, a...)
 }
@@ -229,7 +239,10 @@ type Issue struct {
 	// ParentIssueURL is the API URL of the issue this one is a sub-issue
 	// of, or "".
 	ParentIssueURL string `json:"parent_issue_url"`
-	Labels         []struct {
+	// RepositoryURL is the API URL of the issue's repo: a sub-issue may be
+	// in another one of the same owner.
+	RepositoryURL string `json:"repository_url"`
+	Labels        []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
 	PullRequest *struct{} `json:"pull_request"`

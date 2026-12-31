@@ -238,6 +238,42 @@ func TestListedNameResolvingToForbiddenAddressFails(t *testing.T) {
 	}
 }
 
+// TestAddressRefusalIsLogged checks that a request refused by address has
+// a refused event, over CONNECT and plain HTTP, for a listed host and, in
+// report-only mode, an unlisted one check had let through; and that a
+// dial that merely fails has none.
+func TestAddressRefusalIsLogged(t *testing.T) {
+	pu, tlsPort, plainPort, rec := setup(t, true)
+	for _, u := range []string{
+		fmt.Sprintf("https://loopback.test:%d/x", tlsPort),
+		fmt.Sprintf("http://loopback.test:%d/x", plainPort),
+		fmt.Sprintf("http://127.0.0.2:%d/x", plainPort),
+	} {
+		_, _, _ = get(t, client(pu), u)
+	}
+	ev := rec.all()
+	if len(ev) != 6 {
+		t.Fatalf("events = %+v, want two for each request", ev)
+	}
+	for i, want := range []string{
+		"CONNECT loopback.test " + strconv.Itoa(tlsPort),
+		"GET loopback.test " + strconv.Itoa(plainPort),
+		"GET 127.0.0.2 " + strconv.Itoa(plainPort),
+	} {
+		e := ev[2*i+1]
+		if !ev[2*i].Allowed || e.Allowed || e.Reason != "no permitted address" || fmt.Sprintf("%s %s %d", e.Method, e.Host, e.Port) != want {
+			t.Errorf("events %+v, want %s let through, then refused by address", ev[2*i:2*i+2], want)
+		}
+	}
+	code, _, err := get(t, client(pu), "http://nowhere.test/x")
+	if err != nil || code != http.StatusBadGateway {
+		t.Fatalf("got %d %v", code, err)
+	}
+	if ev := rec.all()[6:]; len(ev) != 1 || !ev[0].Allowed {
+		t.Errorf("a failed lookup logged %+v", ev)
+	}
+}
+
 func TestPlainHTTPForward(t *testing.T) {
 	pu, _, plainPort, rec := setup(t, false)
 	c := client(pu)

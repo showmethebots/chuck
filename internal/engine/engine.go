@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/showmethebots/chuck/internal/config"
+	"github.com/showmethebots/chuck/internal/github"
 	"github.com/showmethebots/chuck/internal/loop"
 	"github.com/showmethebots/chuck/internal/memory"
+	"github.com/showmethebots/chuck/internal/powers"
 	"github.com/showmethebots/chuck/internal/warden"
 )
 
@@ -75,6 +77,11 @@ type Engine struct {
 	// Builders are config/chuck.yaml's builder Apps. A loop.json naming
 	// one not listed is invalid, and the repo is off until it is fixed.
 	Builders []config.Builder
+	// CodeOwner is config/chuck.yaml's code_owner, the login doctor holds a
+	// repo's CODEOWNERS to before chuck assigns work there (#168), and
+	// ChuckAppIDs chuck's App id by the lowercased owner it serves.
+	CodeOwner   string
+	ChuckAppIDs map[string]int64
 	// Tick is config/chuck.yaml's tick; Retention its webhook_retention.
 	Tick      time.Duration
 	Retention time.Duration
@@ -84,6 +91,9 @@ type Engine struct {
 	// their own (wardenproc) since they read a builder's files. Without it
 	// the warden is off.
 	Examine func(context.Context, warden.Input) (warden.Examined, error)
+	// Scan runs the powers check on a change (#196), in a process of its
+	// own the same way. Without it the check runs in chuck's.
+	Scan func(context.Context, powers.Input) (powers.Report, error)
 	// Reviewer and Warden are the warden's model and its settings (#200).
 	// With either nil, RunWarden runs its rules in code alone.
 	Reviewer Reviewer
@@ -104,8 +114,12 @@ type Engine struct {
 	configSHA  map[int64]string
 	// builderChecks caches the builder permission check by bot id.
 	builderChecks map[int64]builderCheck
+	// doctorChecks is doctor's last result by repo id.
+	doctorChecks map[int64]doctorCheck
 	// sleepFn replaces the wait between builder read retries in tests.
 	sleepFn func(ctx context.Context, d time.Duration) error
+	// powersSpent is how long this tick's powers scans have taken.
+	powersSpent time.Duration
 	// wardenOutside is, by item id, what the warden last read of a PR that
 	// does not touch the kernel. Only WardenOnce uses it, without mu.
 	wardenOutside map[int64]string
@@ -134,6 +148,10 @@ func (e *Engine) init() {
 		e.configs = map[int64]*config.Loop{}
 		e.configSHA = map[int64]string{}
 		e.wardenOutside = map[int64]string{}
+		e.doctorChecks = map[int64]doctorCheck{}
+		if e.Scan == nil {
+			e.Scan = func(_ context.Context, in powers.Input) (powers.Report, error) { return powers.Scan(in), nil }
+		}
 		if e.Log == nil {
 			e.Log = slog.New(slog.DiscardHandler)
 		}
@@ -179,6 +197,12 @@ type repoCtx struct {
 	api  RepoAPI
 	loop loop.Repo
 	bot  int64
+	// needed are the issues others depend on and those above, and parts the
+	// sub-issues of the plans among them, as this input, or this tick of the
+	// repo, read them (#176); dependsSpent is what that has taken.
+	needed       map[int]github.Issue // State "" when it could not be read
+	parts        map[int][]github.Issue
+	dependsSpent time.Duration
 }
 
 // isBuilder says whether id is the bot user of a builder in
@@ -238,6 +262,7 @@ func toLoop(it *memory.Item) *loop.Item {
 		State: loop.State(it.State), StateSince: it.StateSince,
 		EscalatedFrom: loop.State(it.EscalatedFrom), PendingStage: config.Stage(it.PendingStage),
 		Builder: it.Builder, NudgedAt: it.NudgedAt,
+		ApprovedBody: it.Criteria,
 	}
 }
 

@@ -2,6 +2,7 @@ package powers
 
 import (
 	"cmp"
+	"hash/maphash"
 	"path"
 	"regexp"
 	"slices"
@@ -11,7 +12,7 @@ import (
 
 // Version is the scanner's version. A report made by another version is
 // made again, so a better scanner re-reads every open PR.
-const Version = 1
+const Version = 2
 
 // Kind is what a finding says the change can newly do.
 type Kind string
@@ -83,6 +84,9 @@ type Report struct {
 	// The verdict counts them all.
 	More        int `json:"more,omitempty"`
 	MoreOutside int `json:"more_outside,omitempty"`
+	// Ended says how the process the scan ran in died, for chuck's log; ""
+	// when it did not.
+	Ended string `json:"-"`
 }
 
 // MaxFindings bounds the findings a report keeps, so one PR cannot bloat
@@ -126,8 +130,10 @@ type Input struct {
 	// there is none. CharterSHA is its blob sha.
 	Charter    []byte
 	CharterSHA string
-	// CharterTooLarge is a charter GitHub would not return inline.
-	CharterTooLarge bool
+	// CharterUnread says, in fixed words, why a charter that is there could
+	// not be read: too large, or not a plain file. "" when it was read or
+	// there is none.
+	CharterUnread string
 }
 
 // manifestNames are the files read whole: their base name.
@@ -141,12 +147,29 @@ func IsManifest(p string) bool {
 	return manifestNames[path.Base(p)] && !strings.Contains("/"+p, "/node_modules/")
 }
 
+// Unfinished is the report when the scan's process died on a change: it
+// clears nothing. why is fixed words that follow "the check", ended all
+// chuck knows of it.
+func Unfinished(in Input, why, ended string) Report {
+	r := Report{Version: Version, CharterSHA: in.CharterSHA, Verdict: VerdictOutside, Ended: ended,
+		Findings: []Finding{{Kind: KindUnread, What: wholePR, Note: "the check " + why + " on it"}}}
+	switch {
+	case in.CharterUnread != "":
+		r.Verdict, r.CharterErr = VerdictBadCharter, in.CharterUnread
+	case in.Charter == nil:
+		r.Verdict = VerdictNoCharter
+	}
+	return r
+}
+
+const wholePR = "the whole PR"
+
 // Scan judges one head of a PR.
 func Scan(in Input) Report {
 	r := Report{Version: Version, CharterSHA: in.CharterSHA}
 	var ch *Charter
-	if in.CharterTooLarge {
-		r.Verdict, r.CharterErr = VerdictBadCharter, "the charter is over 1 MB"
+	if in.CharterUnread != "" {
+		r.Verdict, r.CharterErr = VerdictBadCharter, in.CharterUnread
 	} else if in.Charter == nil {
 		r.Verdict = VerdictNoCharter
 	} else if c, err := ParseCharter(in.Charter); err != nil {
@@ -165,7 +188,7 @@ func Scan(in Input) Report {
 		s.change(c)
 	}
 	if in.TooManyFiles {
-		s.add(Finding{Kind: KindUnread, What: "the whole PR", Note: "GitHub lists at most 3000 files"})
+		s.add(Finding{Kind: KindUnread, What: wholePR, Note: "GitHub lists at most 3000 files"})
 	}
 	r.Findings = s.findings()
 	if r.Verdict == "" {
@@ -213,40 +236,102 @@ type scan struct {
 	// host or name that only moved is not new.
 	removed map[string]map[string]bool
 	found   []Finding
-	seen    map[string]bool // each finding's kind and raw What
-	// more are the findings past maxFound, and moreOutside those of them
-	// the charter does not allow.
+	// seen is where in found each kind and raw What is, or left of its
+	// weight when it was not kept. A file made for it can hold a finding
+	// every two bytes, so it holds only hashes, with a seed no file can know.
+	seen map[uint64]int
+	seed maphash.Seed
+	// held counts the kept findings by rank.
+	held map[rank]int
+	// more are the findings not kept, and moreOutside those of them the
+	// charter does not allow, kernel edits aside.
 	more, moreOutside int
 }
 
-// maxFound bounds the findings a scan holds while it runs: a line of a file
-// made for it can hold one every two bytes. An edit to a kernel file is
-// always kept, one for each file, since the verdict turns on it.
-const maxFound = 2000
+// left stands in seen for a finding of a weight that was not kept.
+func left(weight int) int { return -1 - weight }
 
-// add keeps a finding, the first of its kind and what.
+// rank is where a finding stands on a card: what the charter does not
+// allow, then kernel edits, then the rest, each by kind and, within one,
+// what no charter can allow first.
+type rank struct{ class, kind, grantable int }
+
+func rankOf(f Finding) rank {
+	r := rank{kind: slices.Index(kindOrder, f.Kind), grantable: 1}
+	switch {
+	case f.Inside:
+		r.class = 2
+	case f.Kind == KindKernel:
+		r.class = 1
+	}
+	if f.never {
+		r.grantable = 0
+	}
+	return r
+}
+
+// weight is how much a person needs to see a finding: least what the
+// charter allows, most what no charter can.
+func (f Finding) weight() int {
+	switch {
+	case f.never:
+		return 2
+	case !f.Inside:
+		return 1
+	}
+	return 0
+}
+
+// add keeps one finding of each kind and what: the first of the weightiest,
+// so that an allowed one never hides one that is not, nor a new package
+// the fork it is replaced with. It keeps MaxFindings of each rank, more
+// than a report can ever show of one.
 func (s *scan) add(f Finding) {
 	f.What = clip(f.What, maxEntry)
 	f.Inside = !f.never && s.charter.allows(f)
-	key := string(f.Kind) + "\x00" + f.What
-	if s.seen[key] {
-		return
-	}
-	if len(s.found) >= maxFound && f.Kind != KindKernel {
-		s.more++
-		if !f.Inside {
-			s.moreOutside++
-		}
-		return
-	}
 	if s.seen == nil {
-		s.seen = map[string]bool{}
+		s.seen, s.held, s.seed = map[uint64]int{}, map[rank]int{}, maphash.MakeSeed()
 	}
-	s.seen[key] = true
+	// leave counts a finding that is not kept (by 1), or one that no longer
+	// is left out (by -1).
+	leave := func(weight, by int) {
+		s.more += by
+		if weight > 0 && f.Kind != KindKernel {
+			s.moreOutside += by
+		}
+	}
+	key := maphash.String(s.seed, string(f.Kind)+"\x00"+f.What)
+	at, seen := s.seen[key]
+	kept := seen && at >= 0
+	if seen {
+		was := -1 - at
+		if kept {
+			was = s.found[at].weight()
+		}
+		if f.weight() <= was {
+			return
+		}
+		if !kept {
+			leave(was, -1)
+		}
+	}
+	r := rankOf(f)
+	if !kept && s.held[r] >= MaxFindings {
+		s.seen[key] = left(f.weight())
+		leave(f.weight(), 1)
+		return
+	}
+	s.held[r]++
 	f.What = shownAs(f.Kind, f.What)
 	if f.File != "" && !pathRe.MatchString(f.File) {
 		f.File = unshown
 	}
+	if kept {
+		s.held[rankOf(s.found[at])]--
+		s.found[at] = f
+		return
+	}
+	s.seen[key] = len(s.found)
 	s.found = append(s.found, f)
 }
 
@@ -294,7 +379,8 @@ func shownAs(k Kind, what string) string {
 func (s *scan) findings() []Finding {
 	out := append([]Finding{}, s.found...)
 	slices.SortStableFunc(out, func(a, b Finding) int {
-		return cmp.Compare(slices.Index(kindOrder, a.Kind), slices.Index(kindOrder, b.Kind))
+		x, y := rankOf(a), rankOf(b)
+		return cmp.Or(cmp.Compare(x.class, y.class), cmp.Compare(x.kind, y.kind), cmp.Compare(x.grantable, y.grantable))
 	})
 	return out
 }
@@ -362,14 +448,22 @@ type line struct {
 	op   byte // '+', '-' or ' '
 	text string
 	num  int
+	// first is whether it starts a hunk: the lines before it in the patch
+	// are not next to it in the file.
+	first bool
 }
 
 func patchLines(patch string) []line {
 	var out []line
-	num := 0
+	num, first := 0, true
+	add := func(op byte, text string, num int) {
+		out = append(out, line{op, text, num, first})
+		first = false
+	}
 	for raw := range strings.SplitSeq(patch, "\n") {
 		if m := hunkRe.FindStringSubmatch(raw); m != nil {
 			num, _ = strconv.Atoi(m[1])
+			first = true
 			continue
 		}
 		if raw == "" {
@@ -377,12 +471,12 @@ func patchLines(patch string) []line {
 		}
 		switch raw[0] {
 		case '+':
-			out = append(out, line{'+', raw[1:], num})
+			add('+', raw[1:], num)
 			num++
 		case '-':
-			out = append(out, line{'-', raw[1:], 0})
+			add('-', raw[1:], 0)
 		case ' ':
-			out = append(out, line{' ', raw[1:], num})
+			add(' ', raw[1:], num)
 			num++
 		}
 	}

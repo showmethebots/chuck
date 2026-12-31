@@ -6,8 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/showmethebots/chuck/internal/config"
 	"github.com/showmethebots/chuck/internal/doctor"
@@ -19,17 +22,29 @@ var doctorReader doctor.Reader = doctor.GH{}
 
 // runRepo is `chuck repo <subcommand>`.
 func runRepo(ctx context.Context, args []string, getenv func(string) string, configDir string, stdout, stderr io.Writer) int {
+	// Caught, so that writing to a pipe someone closed (| head) is an error
+	// and not the end of the process, which would skip revoking the sign-in.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	// A closed terminal stops the command as Ctrl-C does, revoke included,
+	// unless nohup asked for it to go on.
+	if !signal.Ignored(syscall.SIGHUP) {
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, syscall.SIGHUP)
+		defer stop()
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "add":
 			return runRepoAdd(ctx, args[1:], getenv, configDir, stdout, stderr)
+		case "new":
+			return runRepoNew(ctx, args[1:], getenv, configDir, stdout, stderr)
 		case "doctor":
 			return runDoctor(ctx, args[1:], getenv, configDir, stdout, stderr)
 		case "org-setup":
 			return runOrgSetup(ctx, args[1:], getenv, configDir, stdout, stderr)
 		}
 	}
-	_, _ = fmt.Fprintln(stderr, "usage: chuck repo add [flags] owner/repo\n       chuck repo doctor [flags] owner/repo\n       chuck repo org-setup [flags] org")
+	_, _ = fmt.Fprintln(stderr, "usage: chuck repo add [flags] owner/repo\n       chuck repo new [flags] owner/name\n       chuck repo doctor [flags] owner/repo\n       chuck repo org-setup [flags] org")
 	return 2
 }
 
@@ -45,7 +60,7 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 	fs.SetOutput(stderr)
 	fs.Usage = func() { _, _ = fmt.Fprint(stderr, doctorUsage); fs.PrintDefaults() }
 	asJSON := fs.Bool("json", false, "print the report as JSON")
-	codeOwner := fs.String("code-owner", "", "GitHub login CODEOWNERS must name (required)")
+	codeOwner := fs.String("code-owner", "", "GitHub login or org/team CODEOWNERS must name (default: code_owner in config/chuck.yaml)")
 	gate := fs.String("gate", "", "merge gate to hold the repo to: owner-reviewed or chuck-gated (default: chuck-gated if the repo requires chuck/loop, else owner-reviewed)")
 	appID := fs.Int64("chuck-app-id", 0, "id of chuck's App, the source chuck/loop must come from (default: from config/chuck.yaml, resolved from the environment)")
 	if err := fs.Parse(args); err != nil {
@@ -54,10 +69,6 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 	owner, repo, ok := cutRepo(fs.Arg(0))
 	if fs.NArg() != 1 || !ok {
 		fs.Usage()
-		return 2
-	}
-	if *codeOwner == "" {
-		_, _ = fmt.Fprintln(stderr, "chuck repo doctor: --code-owner is required")
 		return 2
 	}
 	g := doctor.Gate(*gate)
@@ -69,6 +80,9 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "invalid config in %s:\n%v\n", configDir, err)
 		return 1
+	}
+	if *codeOwner == "" {
+		*codeOwner = cfg.CodeOwner
 	}
 	if *appID == 0 {
 		*appID = chuckAppID(cfg, owner, getenv)
@@ -87,6 +101,21 @@ func runDoctor(ctx context.Context, args []string, getenv func(string) string, c
 		return 1
 	}
 	return 0
+}
+
+// shown is output a person must have seen before anything is applied: err is
+// the first write that failed.
+type shown struct {
+	w   io.Writer
+	err error
+}
+
+func (s *shown) Write(b []byte) (int, error) {
+	n, err := s.w.Write(b)
+	if s.err == nil && err != nil {
+		s.err = fmt.Errorf("the output was cut off: %w", err)
+	}
+	return n, err
 }
 
 // cutRepo splits "owner/repo".
